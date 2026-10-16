@@ -1,0 +1,39 @@
+# macOS
+.DS_Store
+
+# Python environments, caches, and build outputs
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.ipynb_checkpoints/
+.coverage
+.coverage.*
+htmlcov/
+build/
+dist/
+*.egg-info/
+
+# Generated datasets and large experiment artifacts
+/data/generated/
+/data/cache/
+/artifacts/
+/checkpoints/
+*.pt
+*.pth
+*.ckpt
+*.safetensors
+*.onnx
+
+# Local secrets and credentials
+.env
+.env.*
+!.env.example
+.aws/
+.secrets/
+/secrets/
+*.pem
+*.key
