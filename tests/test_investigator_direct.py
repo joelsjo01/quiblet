@@ -85,8 +85,8 @@ def test_invalid_presence_penalty_is_rejected(penalty, prompt_length):
 
 def test_followup_preserves_cases_budget_and_model_identity():
     root = Path(__file__).resolve().parents[1]
-    primary = inv.read(root / "configs/investigator_comparison.json")
-    direct = inv.read(root / "configs/investigator_direct_comparison.json")
+    primary = inv.read(root / "tests/fixtures/investigator_comparison.json")
+    direct = inv.read(root / "tests/fixtures/investigator_direct_comparison.json")
     assert direct["enable_thinking"] is False
     for key in primary.keys() - {"enable_thinking", "models", "interpretation"}:
         assert direct[key] == primary[key]
@@ -101,7 +101,7 @@ def test_followup_preserves_cases_budget_and_model_identity():
 @pytest.mark.parametrize("workspace", [False, True])
 def test_worker_passes_direct_mode_and_keeps_presence_out_of_sampler(tmp_path, monkeypatch, kind, workspace):
     root = Path(__file__).resolve().parents[1]
-    config = inv.read(root / "configs/investigator_direct_comparison.json")
+    config = inv.read(root / "tests/fixtures/investigator_direct_comparison.json")
     response = '{"action":"research","query":"a method paper"}' if workspace else BLOCK
     if workspace:
         config['response_mode'] = 'workspace'

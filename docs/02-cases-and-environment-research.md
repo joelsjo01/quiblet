@@ -5,6 +5,10 @@ The user's clarification supersedes the inference-diagnosis branch below. See
 [the weight-repair revision](#return-to-weight-repair-case-audit-and-direct-edit-comparison)
 and [stage 1, section 14](01-capability-research.md#14-return-to-learned-behavior-and-direct-weight-repair).
 Historical results are retained with their original contracts and limitations.
+The retired inference-failure implementation and its configuration are preserved
+in [the source snapshot before cleanup](https://github.com/joelsjo01/quiblet/tree/4178754b5875e539b555f97169933844785de438).
+They are no longer active commands; the investigator's separate prefix-cache
+optimization remains part of the current runtime.
 
 Stage 2 started 2026-11-11. This document records case selection, the execution
 contract and measured results. Stage 1 selected selective repair of model-update
@@ -952,7 +956,7 @@ is bound temporarily; surrounding code uses installed Transformers 5.22.2 and
 PyTorch 2.15.0. This is a **source-ported mechanism reconstruction on a pretrained
 target**, not a recreation of the original historical environment.
 [Checkpoint card](https://huggingface.co/distilbert/distilgpt2/blob/2290a62682d06624634c1f46a6ad5be0f47f38aa/README.md),
-[configuration](../configs/prefix_cache.json).
+[configuration](https://github.com/joelsjo01/quiblet/blob/4178754b5875e539b555f97169933844785de438/configs/prefix_cache.json).
 
 The conventional experiment crosses fresh/reused cache with whole/chunked
 prefill under buggy, fixed and unmodified installed methods. It also checks the

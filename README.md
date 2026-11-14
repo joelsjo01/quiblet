@@ -33,6 +33,14 @@ and [working principles](AGENTS.md). Detailed evidence and historical commands l
 - [Stage 2: target provenance, software and measured repairs](docs/02-cases-and-environment-research.md).
 - [Stage 3: investigator artifacts, comparisons, failures and costs](docs/03-model-research.md).
 
+The active investigator uses `configs/investigator_research_coding.json`. Retired
+inference-failure experiments, the restricted investigator controller and
+superseded run configurations are preserved in
+[Git history](https://github.com/joelsjo01/quiblet/tree/4178754b5875e539b555f97169933844785de438).
+The current tree retains target preparation, independent checking and conventional
+baselines needed by the open research workspace. Model/data caches, credentials
+and generated experiment artifacts remain local and are excluded from Git.
+
 The local stack is tested on an Apple M4 Mac with Python 3.14. Target experiments
 use PyTorch; investigator inference uses a separate MLX environment and unloads
 before target execution. The worker requires macOS Seatbelt isolation and fails
@@ -52,7 +60,7 @@ Generation and worker model loading are offline. Public literature requests use
 a separate broker; workers have no network, subprocess or private-checker access.
 
 The commands below use the integrated native-tool implementation, verified by
-693 tests and 394 subtests. They assume the existing audited discovery exports
+635 tests and 394 subtests. They assume the existing audited discovery exports
 and local Qwen checkpoint. Use fresh output directories and preserve previous
 artifacts.
 

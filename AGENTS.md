@@ -101,6 +101,8 @@ working this way. They support the result rather than requiring extra ceremony.
 Use the relevant skill for its technical work; load only what the task needs.
 Skills support this mandate and do not select the project capability or stack.
 
+- [ambitious-engineering](.agents/skills/ambitious-engineering/SKILL.md): own
+  substantial engineering work through implementation, execution and verification.
 - [neural-model-investigation](.agents/skills/neural-model-investigation/SKILL.md):
   implement inspection, intervention, reset and replay tools.
 - [investigator-training](.agents/skills/investigator-training/SKILL.md): implement

@@ -11,13 +11,6 @@ def main():
     prep.add_argument("--config", default="configs/dynabench.json")
     prep.add_argument("--data", default="data/cache/dynabench")
     prep.add_argument("--data-only", action="store_true")
-    prefix_prep = commands.add_parser("prefix-prepare")
-    prefix_prep.add_argument("--config", default="configs/prefix_cache.json")
-    prefix_prep.add_argument("--data", default="data/cache/prefix-cache")
-    prefix_run = commands.add_parser("prefix-study")
-    prefix_run.add_argument("--data", default="data/cache/prefix-cache")
-    prefix_run.add_argument("--output", required=True)
-    prefix_run.add_argument("--device", choices=("cpu", "mps"), default="cpu")
     build = commands.add_parser("contrast-build")
     build.add_argument("--data", required=True)
     build.add_argument("--output", required=True)
@@ -47,14 +40,7 @@ def main():
         if name == "replay":
             command.add_argument("--method", default="block_search")
     args = parser.parse_args()
-    if args.command in {"prefix-prepare", "prefix-study"}:
-        from . import prefix_case
-        if args.command == "prefix-prepare":
-            result = prefix_case.prepare(args.config, args.data)
-            print(json.dumps({"data": args.data, "artifacts": len(result["acquisition"])}, indent=2))
-        else:
-            prefix_case.run(args.data, args.output, device=args.device)
-    elif args.command == "prepare":
+    if args.command == "prepare":
         config = read_json(args.config)
         if "reuse_case" in config:
             if args.data_only:

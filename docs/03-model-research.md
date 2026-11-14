@@ -4,6 +4,11 @@ Latest result, November 14: the open research environment is integrated and test
 the supervised Qwen episode ended without a tested strategy. See
 [the completed episode](#completed-episode-and-interpretation) for outcomes,
 costs and the next decision. Earlier protocols below are retained as history.
+The superseded restricted controller and run configurations are preserved in
+[the source snapshot before cleanup](https://github.com/joelsjo01/quiblet/tree/4178754b5875e539b555f97169933844785de438).
+The active investigator configuration is
+[`investigator_research_coding.json`](../configs/investigator_research_coding.json);
+old direct-generation settings used by regression tests live in `tests/fixtures/`.
 
 Started 2026-11-12 with authorization to build and run the first pretrained
 investigator comparison. The user prefers a capable model used sequentially over
@@ -102,7 +107,7 @@ An equal API budget is only the first comparison; a claimed cost advantage would
 also require giving conventional methods the compute saved on model inference.
 
 The generation protocol was frozen before the first model call in
-[`configs/investigator_comparison.json`](../configs/investigator_comparison.json)
+[`configs/investigator_comparison.json`](https://github.com/joelsjo01/quiblet/blob/4178754b5875e539b555f97169933844785de438/configs/investigator_comparison.json)
 and [`artifacts/investigator-protocol.json`](../artifacts/investigator-protocol.json).
 Both models use thinking, seeds 0 and 1, at most 8,192 **total** generated tokens
 (reasoning included), 16,384 tokens including the prompt, 512-token prefill chunks
@@ -347,7 +352,7 @@ selecting the most capable investigator and authorized rerunning both local mode
 Equal output budgets answer a resource-constrained question, not which model can
 best complete this task. The earlier truncations are not capability failures.
 
-The new [configuration](../configs/investigator_capability_comparison.json) uses
+The new [configuration](https://github.com/joelsjo01/quiblet/blob/4178754b5875e539b555f97169933844785de438/configs/investigator_capability_comparison.json) uses
 thinking mode with the same published coding sampling settings and two seeds per
 model. There is **no additional output quota and no wall-clock deadline**. The
 maximum continuation is the pinned checkpoint's native 262,144-token context
@@ -496,7 +501,7 @@ single-generation tests assessed program generation, not this full process. They
 remain useful engineering evidence but must not select or reject an investigator
 as if one-shot execution were the intended end system.
 
-The new [interactive runner](../quiblet/interactive_investigator.py) continues the
+The new [interactive runner](https://github.com/joelsjo01/quiblet/blob/4178754b5875e539b555f97169933844785de438/quiblet/interactive_investigator.py) continues the
 actual completed Gemma and Qwen seed-1 programs. It re-executes those programs on
 fresh discovery exports, then supplies their actual errors and FIT/VERIFY results.
 The model can revise the complete reusable program, inspect any recorded permitted
@@ -523,7 +528,7 @@ Numerical methods run as fixed capability references; their smaller total budget
 do not establish a fair total-cost ranking against multiround model sessions.
 These remain previously inspected development cases from one lineage.
 
-[Configuration](../configs/investigator_interactive_comparison.json): Gemma keeps
+[Configuration](https://github.com/joelsjo01/quiblet/blob/4178754b5875e539b555f97169933844785de438/configs/investigator_interactive_comparison.json): Gemma keeps
 its published sampler; Qwen uses the published general-thinking sampler
 1/.95/20 with presence penalty 1.5 after its observed coding-setting loops.
 [Qwen guidance](https://huggingface.co/Qwen/Qwen3.5-9B/blob/c202236235762e1c871ad0ccb60c8ee5ba337b9a/README.md).

@@ -160,7 +160,7 @@ def test_invalid_loop_evidence_thresholds_are_rejected(thresholds):
 
 def fake_worker(tmp_path, monkeypatch, final, *, tokens=(42,), interactive=True, loop=None, fail=False):
     """Exercise the real worker with a streaming fixture and inspect durable state."""
-    config = inv.read(Path(__file__).resolve().parents[1] / "configs/investigator_direct_comparison.json")
+    config = inv.read(Path(__file__).resolve().parent / "fixtures/investigator_direct_comparison.json")
     config.update(generation_policy="native_context", mlx_memory_limit_bytes="device_recommended")
     if interactive:
         config["response_mode"] = "interactive"

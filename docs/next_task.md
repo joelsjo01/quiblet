@@ -11,7 +11,10 @@ inference-software branch remains stopped.
 The integrated environment exposes actual weights, ordinary Python/numerical
 libraries, reusable modules and recorded source research. The investigator chooses
 its method and can revise experiments; an independent checker accepts only saved
-parameter data. **693 tests and 394 subtests pass.**
+parameter data. **635 tests and 394 subtests pass after repository cleanup.**
+The retired inference-failure study and restricted investigator controller remain
+in Git history; their exclusive tests and superseded run configurations have been
+removed from the current tree. Research results and local artifacts are preserved.
 
 The final Qwen episode completed 45 responses and 33 Python commands in about
 1 hour 47 minutes but produced no tested reusable strategy. Two host interventions
