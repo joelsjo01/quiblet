@@ -1,0 +1,100 @@
+{
+  "case_id": "dynabench-m2-m3-hatecheck-contrasts",
+  "case_group": "roberta-base-dynabench-cumulative-adversarial-data",
+  "partition": "development",
+  "provenance": "Existing published M2/M3 update evaluated on separately grouped human-authored HateCheck contrasts; no new checkpoint lineage",
+  "direct_warm_start": "unverified; common roberta-base architecture and ancestry",
+  "model_cache": "data/cache/dynabench",
+  "models": {
+    "reference": {
+      "repo": "facebook/roberta-hate-speech-dynabench-r2-target",
+      "revision": "f6e3ad172a28bd3d85d3c3cc760be080cd929e79",
+      "weights": "pytorch_model.bin",
+      "sha256": "98c9b474995029010e91bf169dd99d0071b80e0470fbd245f8ea601bfdd44c3a",
+      "bytes": 498657517
+    },
+    "updated": {
+      "repo": "facebook/roberta-hate-speech-dynabench-r3-target",
+      "revision": "fb2c248f74d1ad64ced47837aa6966395aaba57c",
+      "weights": "pytorch_model.bin",
+      "sha256": "7471441e7b90ae69fe305653c5638b459853c4c91e736bc0ce888445ae0f7142",
+      "bytes": 498657517
+    }
+  },
+  "dataset": {
+    "kind": "hatecheck",
+    "repo": "paul-rottger/hatecheck-data",
+    "revision": "3490854f969111a32c55c05f0d9788b471337fa9",
+    "license": "CC-BY-4.0",
+    "split_seed": "quiblet-stage2-hatecheck-v1",
+    "selection": "Union full-source templates, contrast references and normalized duplicate case/template text before excluding matches to target-source matched/text components touching train/dev, then retain validated cases and hash whole components",
+    "files": {
+      "all_cases.csv": {
+        "sha256": "3dea161c11636ac1fa7a54b423d208c8a958a1416666a11c953277d7b62a8864",
+        "bytes": 689194
+      },
+      "test_suite_cases.csv": {
+        "sha256": "ecf0dc1e93fccc90b6f880e632b19e635c0f0a68b3157915a9e20b6938f121cf",
+        "bytes": 664630
+      },
+      "template_placeholders.csv": {
+        "sha256": "0ead74c40bcf633ab948b064937cbd4f2bdb0b3e0c8b0565843069b068dcadc7",
+        "bytes": 2198
+      },
+      "README.md": {
+        "sha256": "4b609fe3c0978c03d70c6db19eafb5cd74664c69608a6a7a4de5a6cfff4f2531",
+        "bytes": 2744
+      },
+      "LICENSE": {
+        "sha256": "9e5f1b3c610b9c2da5c313bf81d577a7d1acec686bdb0384edefa6df0f90cd94",
+        "bytes": 18656
+      }
+    }
+  },
+  "contract": {
+    "name": "observed-pareto-v1",
+    "description": "Finite-checkset diagnostic: recover at least one negative flip, lose no newly correct or jointly correct examples. Not a population guarantee or final usefulness criterion.",
+    "selector": "discovery only; maximize recovered regressions subject to zero gain and both-correct losses; abstain if no recovery",
+    "interventions": "scalar/blockwise weight interpolation, probability ensemble or updated-model binary decision threshold; all methods have the same interface; confidence-based endpoint gate available equally to all methods",
+    "coefficient_bounds": [
+      -2.0,
+      2.0
+    ]
+  },
+  "execution": {
+    "seed": 1729,
+    "batch_size": 16,
+    "max_length": 512,
+    "max_calls": 1024,
+    "max_target_examples": 100000,
+    "seconds_per_strategy": 1800,
+    "dtype": "float32",
+    "attention": "eager"
+  },
+  "strategies": [
+    "unchanged",
+    "rollback",
+    "ensemble",
+    "threshold",
+    "gate",
+    "interpolation",
+    "racing_interpolation"
+  ],
+  "overlap_sources": [
+    {
+      "file": "dynabench-v0.2.2.csv",
+      "url": "https://raw.githubusercontent.com/bvidgen/Dynamically-Generated-Hate-Speech-Dataset/36f9dc849626bc2f6d2e1c2861db556294a2a947/Dynamically%20Generated%20Hate%20Dataset%20v0.2.2.csv",
+      "sha256": "1be97ea2b0000cdada09a89d24f4d008ea1eeb6edfb237664c749775d9e408cc",
+      "bytes": 9770336,
+      "scope": "Union original v0.2.2/v0.2.3 matched-ID and normalized duplicate components touching official train/dev, all R1-R4 rounds; R0 and pretraining overlap unverified"
+    },
+    {
+      "path": "data/cache/dynabench/source.csv",
+      "url": "https://raw.githubusercontent.com/bvidgen/Dynamically-Generated-Hate-Speech-Dataset/36f9dc849626bc2f6d2e1c2861db556294a2a947/Dynamically%20Generated%20Hate%20Dataset%20v0.2.3.csv",
+      "sha256": "6e0aa7e598ab5b648cb1f0b48626a3e5f2e39a5abbd9fee998efa5a0b6cab4ca",
+      "scope": "Union original v0.2.2/v0.2.3 matched-ID and normalized duplicate components touching official train/dev, all R1-R4 rounds; R0 and pretraining overlap unverified",
+      "file": "source.csv",
+      "bytes": 9755776
+    }
+  ]
+}

@@ -1,0 +1,126 @@
+{
+  "case_group": "roberta-base-dynabench-cumulative-adversarial-data",
+  "case_id": "dynabench-m3-m4-hatecheck-contrasts",
+  "contract": {
+    "coefficient_bounds": [
+      -2.0,
+      2.0
+    ],
+    "description": "Finite-checkset diagnostic: recover at least one negative flip, lose no newly correct or jointly correct examples. Not a population guarantee or final usefulness criterion.",
+    "interventions": "scalar/blockwise weight interpolation, probability ensemble or updated-model binary decision threshold; all methods have the same interface; confidence-based endpoint gate available equally to all methods",
+    "name": "observed-pareto-v1",
+    "selector": "discovery only; maximize recovered regressions subject to zero gain and both-correct losses; abstain if no recovery"
+  },
+  "dataset": {
+    "files": {
+      "LICENSE": {
+        "bytes": 18656,
+        "sha256": "9e5f1b3c610b9c2da5c313bf81d577a7d1acec686bdb0384edefa6df0f90cd94"
+      },
+      "README.md": {
+        "bytes": 2744,
+        "sha256": "4b609fe3c0978c03d70c6db19eafb5cd74664c69608a6a7a4de5a6cfff4f2531"
+      },
+      "all_cases.csv": {
+        "bytes": 689194,
+        "sha256": "3dea161c11636ac1fa7a54b423d208c8a958a1416666a11c953277d7b62a8864"
+      },
+      "template_placeholders.csv": {
+        "bytes": 2198,
+        "sha256": "0ead74c40bcf633ab948b064937cbd4f2bdb0b3e0c8b0565843069b068dcadc7"
+      },
+      "test_suite_cases.csv": {
+        "bytes": 664630,
+        "sha256": "ecf0dc1e93fccc90b6f880e632b19e635c0f0a68b3157915a9e20b6938f121cf"
+      }
+    },
+    "kind": "hatecheck",
+    "license": "CC-BY-4.0",
+    "repo": "paul-rottger/hatecheck-data",
+    "revision": "3490854f969111a32c55c05f0d9788b471337fa9",
+    "selection": "Union full-source templates, contrast references and normalized duplicate case/template text before excluding matches to target-source matched/text components touching train/dev, then retain validated cases and hash whole components",
+    "split_seed": "quiblet-stage2-hatecheck-v1"
+  },
+  "direct_warm_start": "unverified; common roberta-base architecture and ancestry",
+  "execution": {
+    "attention": "eager",
+    "batch_size": 16,
+    "dtype": "float32",
+    "max_calls": 1024,
+    "max_length": 512,
+    "max_target_examples": 100000,
+    "seconds_per_strategy": 1800,
+    "seed": 1729
+  },
+  "models": {
+    "reference": {
+      "bytes": 498657517,
+      "repo": "facebook/roberta-hate-speech-dynabench-r3-target",
+      "revision": "fb2c248f74d1ad64ced47837aa6966395aaba57c",
+      "sha256": "7471441e7b90ae69fe305653c5638b459853c4c91e736bc0ce888445ae0f7142",
+      "weights": "pytorch_model.bin"
+    },
+    "updated": {
+      "repo": "facebook/roberta-hate-speech-dynabench-r4-target",
+      "revision": "391c99ab8b3f65beb77746a2cf6ddf1ddf9817e6",
+      "weights": "pytorch_model.bin",
+      "sha256": "772c0df34d14a88d2e212272794407d079730fae6b313b05c14396d1cad389ad",
+      "bytes": 498657517,
+      "metadata": {
+        "config.json": {
+          "sha256": "e3a502e6b8623dc154675878e906be31b7c0b4a5bfc71c3b657145bf358d15c3",
+          "bytes": 816
+        },
+        "vocab.json": {
+          "sha256": "06b4d46c8e752d410213d9548eb27a54db70fda0319b6271fb8d59dead5e1cab",
+          "bytes": 898822
+        },
+        "merges.txt": {
+          "sha256": "1ce1664773c50f3e0cc8842619a93edc4624525b728b188a9e0be33b7726adc5",
+          "bytes": 456318
+        },
+        "tokenizer_config.json": {
+          "sha256": "ab7c8ea1c6c05afd1ee723c80d7460e71c04d88ae0880c06fbca0ef23a8d4fe9",
+          "bytes": 1106
+        },
+        "special_tokens_map.json": {
+          "sha256": "378eb3bf733eb16e65792d7e3fda5b8a4631387ca04d2015199c4d4f22ae554d",
+          "bytes": 239
+        }
+      }
+    }
+  },
+  "overlap_sources": [
+    {
+      "bytes": 9770336,
+      "file": "dynabench-v0.2.2.csv",
+      "scope": "Union original v0.2.2/v0.2.3 matched-ID and normalized duplicate components touching official train/dev, all R1-R4 rounds; R0 and pretraining overlap unverified",
+      "sha256": "1be97ea2b0000cdada09a89d24f4d008ea1eeb6edfb237664c749775d9e408cc",
+      "url": "https://raw.githubusercontent.com/bvidgen/Dynamically-Generated-Hate-Speech-Dataset/36f9dc849626bc2f6d2e1c2861db556294a2a947/Dynamically%20Generated%20Hate%20Dataset%20v0.2.2.csv"
+    },
+    {
+      "bytes": 9755776,
+      "file": "source.csv",
+      "path": "data/cache/dynabench/source.csv",
+      "scope": "Union original v0.2.2/v0.2.3 matched-ID and normalized duplicate components touching official train/dev, all R1-R4 rounds; R0 and pretraining overlap unverified",
+      "sha256": "6e0aa7e598ab5b648cb1f0b48626a3e5f2e39a5abbd9fee998efa5a0b6cab4ca",
+      "url": "https://raw.githubusercontent.com/bvidgen/Dynamically-Generated-Hate-Speech-Dataset/36f9dc849626bc2f6d2e1c2861db556294a2a947/Dynamically%20Generated%20Hate%20Dataset%20v0.2.3.csv"
+    }
+  ],
+  "partition": "development",
+  "provenance": "Published M3/M4 update on the existing HateCheck partitions; prospective M4 responses within the same development lineage; labels and M3 responses already inspected",
+  "strategies": [
+    "unchanged",
+    "rollback",
+    "ensemble",
+    "threshold",
+    "gate",
+    "interpolation",
+    "racing_interpolation"
+  ],
+  "reuse_case": {
+    "directory": "data/cache/hatecheck",
+    "case_id": "dynabench-m2-m3-hatecheck-contrasts",
+    "identity_sha256": "7d59281dc96f2571221b72c2ad0d5c83a2bde767a6f55b671b000055a259ed87"
+  }
+}

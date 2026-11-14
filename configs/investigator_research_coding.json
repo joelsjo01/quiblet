@@ -1,0 +1,48 @@
+{
+  "version": 1,
+  "seeds": [
+    1
+  ],
+  "max_tokens": null,
+  "max_context_tokens": null,
+  "prefill_step_size": 512,
+  "enable_thinking": true,
+  "retries": 0,
+  "seconds_per_generation": null,
+  "mlx_memory_limit_bytes": "device_recommended",
+  "mlx_cache_limit_bytes": 536870912,
+  "process_rss_limit_bytes": null,
+  "models": {
+    "gemma": {
+      "repository": "mlx-community/gemma-4-12B-it-4bit",
+      "revision": "73bcf09092aa277861d5a191b989b666f7f32e8f",
+      "sampling": {
+        "temp": 1.0,
+        "top_p": 0.95,
+        "top_k": 64
+      }
+    },
+    "qwen": {
+      "repository": "mlx-community/Qwen3.5-9B-4bit",
+      "revision": "8b2b98c00a6b4d291155e4890773ca8f769aee53",
+      "sampling": {
+        "temp": 0.6,
+        "top_p": 0.95,
+        "top_k": 20,
+        "min_p": 0.0
+      },
+      "presence_penalty": 0.0
+    }
+  },
+  "interpretation": "One fresh complete development investigation using the published Qwen thinking precise-coding preset, faithful native tool/reasoning history and numerically verified aligned prefix caching. Same target, permitted information, toolbox and independent checker. No extra generation/round/time quota, no paid inference or training. All prior setup failures/costs remain recorded separately. No further sampler/seed fishing in this milestone. This does not isolate a causal sampler effect, establish protected transfer or prove investigator learning.",
+  "generation_policy": "native_context",
+  "response_mode": "workspace",
+  "exact_repetition": {
+    "min_copies": 8,
+    "min_repeated_tokens": 256,
+    "max_period_tokens": 512
+  },
+  "action_protocol": "qwen3_coder",
+  "prefix_cache": true,
+  "sampling_guidance": "https://huggingface.co/Qwen/Qwen3.5-9B/blob/c202236235762e1c871ad0ccb60c8ee5ba337b9a/README.md#best-practices"
+}

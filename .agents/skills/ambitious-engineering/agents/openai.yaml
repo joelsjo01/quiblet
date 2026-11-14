@@ -1,0 +1,4 @@
+interface:
+  display_name: "Ambitious Engineering"
+  short_description: "Full ambition, expert ownership, verified delivery"
+  default_prompt: "Use $ambitious-engineering to carry this work through with full ambition, sound engineering and verified results."

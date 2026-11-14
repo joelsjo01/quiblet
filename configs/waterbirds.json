@@ -1,0 +1,56 @@
+{
+  "version": 1,
+  "backend": "waterbirds_resnet50",
+  "case_id": "ladder-waterbirds-erm-seed0",
+  "case_group": "imagenet-resnet50-ladder-waterbirds-erm",
+  "partition": "development",
+  "objective": "Correct errors of a single published learned classifier while preserving its originally correct predictions. This is not an old/new checkpoint regression task.",
+  "model": {
+    "repo": "shawn24/Ladder",
+    "revision": "93b794d81a52b966acebeea064e264bbd92f216d",
+    "file": "out/Waterbirds/resnet_sup_in1k_attrNo/Waterbirds_ERM_hparams0_seed0/model.pkl",
+    "bytes": 94409322,
+    "sha256": "37bc2fa580a61535e01c038131fb2b4a27e8699188071dacc51a14af54a0633b",
+    "args_file": "out/Waterbirds/resnet_sup_in1k_attrNo/Waterbirds_ERM_hparams0_seed0/args.json",
+    "args_sha256": "31578a7617e0759486102a012ee0afc4d5f577bff4c1697320a01df7d49925f6",
+    "license": "MIT, as declared by the model repository; source LADDER code is CC-BY-4.0",
+    "head_module": "fc",
+    "head_features": 2048,
+    "labels": ["landbird", "waterbird"]
+  },
+  "dataset": {
+    "repo": "pangwei/wilds-waterbirds",
+    "revision": "9df26fc8b17c3e54650b0ee634ab2d7804c638f1",
+    "file": "waterbirds_v1.0.tar.gz",
+    "bytes": 489289072,
+    "sha256": "395444bbd7ca02036173877d72f9e818031e577d44b79e0fda7794c5e0072cc4",
+    "license": "Non-commercial research and educational purposes; retain original CUB/Places image rights.",
+    "published_counts": {"train": 4795, "validation": 1199, "test": 5794},
+    "split_seed": "quiblet-waterbirds-provenance-v1",
+    "selection": "Preserve official train/validation/test assignments. Group equal foreground filenames, available background source filenames and exact RGB images before excluding components related to publisher training or spanning validation and test. Hash each retained validation component into FIT/VERIFY. Retained official test is CHECK only. No outcome-based selection.",
+    "metadata_url": "https://raw.githubusercontent.com/batmanlab/Ladder/47ff4fcb209bf542593dc6aa0f20f538fa33c9bf/data/waterbirds/metadata_waterbirds.csv",
+    "metadata_sha256": "9f0cbeb3157a2a6e52263c6708f91fe122177d492d30872bbe333ec36f7935f8"
+  },
+  "preprocessing": {
+    "resize": [256, 256],
+    "interpolation": "bilinear",
+    "center_crop": 224,
+    "mean": [0.485, 0.456, 0.406],
+    "std": [0.229, 0.224, 0.225],
+    "input": "PIL RGB; resize both dimensions to 256, then center crop. Do not substitute aspect-ratio-preserving Resize(256)."
+  },
+  "execution": {"batch_size": 16, "threads": 4, "seed": 0, "dtype": "float32", "logit_tolerance": {"atol": 0.0001, "rtol": 0.00001}},
+  "sources": [
+    {
+      "file": "networks.py",
+      "url": "https://raw.githubusercontent.com/batmanlab/Ladder/47ff4fcb209bf542593dc6aa0f20f538fa33c9bf/src/codebase/model_factory/networks.py",
+      "sha256": "f0e4f926a062d8b89c4671fc27dd84b2a796291ae7cb36f35a4762c01ab35497"
+    },
+    {
+      "file": "datasets.py",
+      "url": "https://raw.githubusercontent.com/batmanlab/Ladder/47ff4fcb209bf542593dc6aa0f20f538fa33c9bf/src/codebase/dataset_factory/datasets.py",
+      "sha256": "b277072c34bab8bb904657afa463119be4fba4b2c06131fd70341aa435792292"
+    }
+  ],
+  "limits": "Constructed background correlation with genuinely trained weights. One published training run, not an independent population. Pretraining overlap and all near-duplicate relations are not known. No checkpoint or images are selected by repair outcomes. Published LADDER captions, discovered slices, cached test predictions and mitigation heads are excluded."
+}

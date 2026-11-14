@@ -1,0 +1,44 @@
+{
+  "version": 1,
+  "seeds": [
+    1
+  ],
+  "max_tokens": null,
+  "max_context_tokens": null,
+  "prefill_step_size": 512,
+  "enable_thinking": true,
+  "retries": 0,
+  "seconds_per_generation": null,
+  "mlx_memory_limit_bytes": "device_recommended",
+  "mlx_cache_limit_bytes": 536870912,
+  "process_rss_limit_bytes": null,
+  "models": {
+    "gemma": {
+      "repository": "mlx-community/gemma-4-12B-it-4bit",
+      "revision": "73bcf09092aa277861d5a191b989b666f7f32e8f",
+      "sampling": {
+        "temp": 1.0,
+        "top_p": 0.95,
+        "top_k": 64
+      }
+    },
+    "qwen": {
+      "repository": "mlx-community/Qwen3.5-9B-4bit",
+      "revision": "8b2b98c00a6b4d291155e4890773ca8f769aee53",
+      "sampling": {
+        "temp": 1.0,
+        "top_p": 0.95,
+        "top_k": 20
+      },
+      "presence_penalty": 1.5
+    }
+  },
+  "interpretation": "Adaptive interactive continuation of BOTH completed seed-1 programs. Real error/FIT/VERIFY feedback, optional recorded-call inspection, model-selected final revision. No fixed round/output/time quotas below native context. Stop clear exact repetition promptly (at least8copies and256repeatedtokens), or identical action-observation cycles. Qwen uses published general-thinking sampler after witnessed loops; not a pure feedback causal comparison. All earlier attempts retained; numerical baselines are capability references, not an equal-total-cost comparison.",
+  "generation_policy": "native_context",
+  "response_mode": "interactive",
+  "exact_repetition": {
+    "min_copies": 8,
+    "min_repeated_tokens": 256,
+    "max_period_tokens": 512
+  }
+}

@@ -1,86 +1,113 @@
 # Quiblet: engineering and research principles
 
-**Original architecture research is Quiblet's primary purpose.** Invent and
-rigorously test elegant mechanisms that improve small models' capability,
-compositional generalization, or learning efficiency. CIR is the current hypothesis.
-Read relevant sections of [the brief](CIR_codex_prompt.md) before architecture,
-data, training, or evaluation changes.
+Train a small pretrained LLM with RL to generate reusable executable strategies
+for investigating neural models and verifying useful interventions. Read
+[the project plan](docs/PROJECT.md) before changes to the environment, models,
+training, or evaluation.
 
-## 1. Originality and independent thought
+## Core mandate: research AND engineering
 
-- Think from first principles. Question computational assumptions and actively
-  develop your own elegant solutions; do not default to the nearest published recipe.
-- Use primary methods, equations, and released code as foundations, inspiration,
-  critique, and novelty checks. Literature does not define the limits of possible
-  designs. Reuse sound components; reproductions and baselines support discovery.
-- For each proposed contribution, explain what is new, why it could help, failure
-  modes, and a distinguishing experiment. Seek meaningful mechanisms or insights;
-  extra complexity, renamed components, and novelty alone do not establish value.
-- Distinguish facts, literature claims, assumptions, proposals, and measured results.
-  Verify overlap before claiming originality. Propose material departures explicitly;
-  keep exploratory variants distinct from agreed or frozen comparisons.
+Quiblet is BOTH a research and engineering project. Its success requires a
+substantial working system and credible evidence of a useful, distinctive
+capability. Apply these priorities throughout the project:
 
-## 2. Full effort; complete, faithful work
+- **Pursue originality.** Identify the useful behavior we aim to improve, examine
+  the closest existing work and build the experiment that distinguishes our
+  contribution. Established components are welcome; assembling agents alone is
+  insufficient.
+- **Use your capabilities confidently.** Act as an expert research engineer who
+  can own large, coherent implementations. Do not shrink the ambition because of
+  an assumed coding-agent limitation. Let actual evidence and resource constraints
+  determine scope. The small investigator model's capabilities are a separate
+  empirical question.
+- **Take substantial steps.** Carry authorized milestones through implementation,
+  integration, execution and verification. Plans, scaffolds and isolated tiny
+  probes are intermediate work. Keep moving toward the complete intended result.
+- **Make science serve progress.** Use literature and analysis to resolve decisions
+  and improve experiments. When building or measuring answers the question better,
+  do that. Avoid bureaucratic gates, exhaustive surveys and repeated miniature
+  reports. Keep code and documentation minimal and clear; never weaken a design
+  or experiment merely to make it easier or obtain a positive result.
 
-- Do not underestimate your ability. Investigate and debug the real mechanism
-  before declaring it too difficult or substituting an easier approach.
-- Complete authorized work through integration, verification, and documentation.
-  Never silently substitute a partial implementation for the agreed mechanism.
-- Reduce experimental scale when needed; preserve mathematical fidelity,
-  correctness, and decisive controls. Stop or revise when evidence warrants.
+Keep independent checking, fair comparisons and resource limits intact while
+working this way. They support the result rather than requiring extra ceremony.
 
-## 3. Small experiments with clear purposes
+## Research judgment
 
-- Encourage mathematical checks, component probes, overfit tests, and bounded
-  pilots. Define their question, success criteria, and interpretation limits.
-- Component success does not establish architectural success; an incomplete
-  surrogate's failure does not reject CIR. Diagnose integration and optimization
-  faults before drawing scientific conclusions.
-- When testing CIR, preserve feedback into subsequent reasoning; final-only
-  aggregation is a different variant. The initial study trains from scratch with
-  supervision; RL and pretrained-model integration are separate studies.
+- Think independently. Pursue a useful capability with substantial engineering,
+  actual model improvement and measurable value. Use established components when
+  sound; new architectures or RL algorithms are not required.
+- Investigate alternatives and primary sources before committing. Explain each
+  proposed contribution, its rationale, failure modes and distinguishing
+  experiment. Verify prior art before claiming originality.
+- Distinguish proposals, assumptions, literature claims and measured results.
+  Additional agents, complexity and plausible explanations do not establish
+  novelty, understanding or improvement.
+- Keep designs minimal and explain them clearly. Do not weaken an experimental
+  contract for convenience or to obtain a positive result. Small probes establish
+  feasibility; the goal is a complete, rigorously evaluated system.
 
-## 4. Protect correctness and fair evidence
+## Correctness and evidence
 
-- Keep oracle computation, traces, labels, and relevance out of neural inputs and
-  execution. Labels belong in loss/evaluation only.
-- Check interpreter semantics, transform reconstruction, symmetry, renaming,
-  masking, state resets, and consumed-feedback gradients. Establish CPU float32
-  correctness and tiny-dataset learning before scaling.
-- Use independent references and justified tolerances; never relax checks to hide
-  discrepancies. Numerical agreement and model quality are different claims.
-- Split programs before related views; protect locked tests. Freeze main-run
-  endpoints, selection rules, and evaluation protocol before test access.
-- Main comparisons need strong conventional, generic-communication, and
-  no-explicit-mixed controls. Match supervision/tuning; report active parameters,
-  working memory, training cost, and all four worlds' inference cost.
-- Retain configurations, seeds, data identities, and raw evidence. Accept null
-  results. Record revisions honestly; never disguise changes made after test access.
+- Keep the trained investigator distinct from the target models. Define task
+  behavior, permitted observations and interventions, execution bounds, checkpoint
+  resets and replay. Separate execution, checking, training and evaluation.
+- Distinguish observed regressions, proposed explanations, causal evidence and
+  verified repairs. An influential component is not automatically defective.
+  Numerical differences or expected compression trade-offs alone are not bugs.
+- Verify outcomes independently on separate examples. Selective repair must recover
+  the affected behavior while preserving useful adaptation and satisfying declared
+  side-effect and resource constraints. Include healthy controls and abstention.
+- Keep hidden causes, oracle reproductions and reserved answers outside policy
+  inputs. Split mechanisms and checkpoint/training lineages before generating
+  related variants. Freeze selection rules and main comparisons before final tests.
+- Compare strong conventional methods, frozen/SFT/RL investigators and, when
+  relevant, coordinated versus equally many independent workers. Match information
+  and total budgets. Separate investigator learning from target-model improvement.
+- Preserve configurations, versions, seeds, data/checkpoint identities, exact
+  interventions and raw results. Report natural and constructed cases separately.
+  Accept null results and record revisions honestly. Component success is not
+  system success; state the limits of the evidence.
 
-## 5. Simple architecture; explicit contracts
+## Implementation and resources
 
-- Prefer plain PyTorch, one configuration authority, and modules separating data,
-  model semantics, experiments, and reporting. Avoid speculative abstractions.
-- Specify shapes, operand roles, masks, precision, initialization, gradients,
-  state lifetime, and checkpoint/resume contracts.
-- Profile representative end-to-end workloads before optimizing. Eliminate wasted
-  work/transfers while preserving behavior; verify actual backend support.
-- Test consequential behavior and invariants. Keep checks proportional; repeat or
-  broaden them when changes, failures, or unresolved concerns justify it.
+- Prefer simple modules and established tooling. Avoid speculative abstractions.
+  Test consequential invariants proportionally and verify resets and interventions.
+- Establish correct execution/checking and a tiny learning probe before scaling.
+  Profile complete workloads, including target execution, investigator inference,
+  instrumentation, data/case construction, search, tuning, training and evaluation.
+- Work autonomously through authorized work; preserve unrelated edits. Use parallel
+  investigation when useful. Ask only about material uncertainty in scope,
+  correctness, science or resources.
+- Respect the USD 100 initial budget and standing EUR 100 total ceiling, including
+  overhead and failures. Paid resources and substantial training require explicit
+  authorization; honor authorization already given. Measure feasibility before
+  committing the budget. Caching and public checkpoints do not make new compute free.
 
-## 6. Work autonomously within the agreed scope
+## Keep work focused
 
-- Resolve routine choices; finish the authorized phase without repeated permission
-  requests. Ask about material uncertainty in science, correctness, scope, or
-  resources. Continue independent work meanwhile; preserve unrelated edits.
-- Use parallel investigation when it improves speed or independent scrutiny.
-- Respect the EUR 100 total ceiling, including overhead/failures. Paid resources
-  and substantial training require explicit authorization; honor authorization
-  already given. Measure feasibility before committing the budget.
+- Follow the six stages in [docs/PROJECT.md](docs/PROJECT.md). When a stage starts,
+  create its numbered research document directly in /docs using the specified name.
+  Research evidence and alternatives before implementation; small investigative
+  probes are appropriate. Record decisions and material results in that same file.
+- Keep the overall plan in docs/PROJECT.md and a short, flexible status in
+  [docs/next_task.md](docs/next_task.md). Create no future-stage placeholders,
+  duplicate reports or routine diaries. Remove obsolete paths.
+- Communicate plainly and concisely: what changed, why, how it was verified,
+  what the results support and what remains uncertain.
 
-## 7. Keep the repository and communication focused
+## Project skills
 
-- Keep standing rules here, designs in planning documents, and history in research
-  records. Link instead of duplicating. Remove dead paths; preserve reproducibility.
-- Give concise updates. Finish with changes, reasons, checks/results, and material
-  limitations. Be ambitious about execution and precise about conclusions.
+Use the relevant skill for its technical work; load only what the task needs.
+Skills support this mandate and do not select the project capability or stack.
+
+- [neural-model-investigation](.agents/skills/neural-model-investigation/SKILL.md):
+  implement inspection, intervention, reset and replay tools.
+- [investigator-training](.agents/skills/investigator-training/SKILL.md): implement
+  trajectories, SFT/RL, reward integration and training diagnostics.
+- [experiment-comparison](.agents/skills/experiment-comparison/SKILL.md): implement
+  outcome checking, strong baselines and comparisons of complete costs.
+- [huggingface-trackio](.agents/skills/huggingface-trackio/SKILL.md): log and inspect
+  experiment metrics when Trackio is useful.
+- [pdf](.agents/skills/pdf/SKILL.md): inspect actual paper figures, tables and PDF
+  layout when needed. Research notes follow the stage-document workflow above.
