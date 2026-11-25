@@ -5,7 +5,6 @@ Raw tokens, truncations and failures survive independently of code extraction.
 """
 
 import argparse
-import ast
 import hashlib
 import importlib.metadata
 import json
@@ -15,7 +14,7 @@ from pathlib import Path
 import re
 import signal
 import subprocess
-import sys
+import threading
 import time
 
 
@@ -38,41 +37,19 @@ def sha(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def messages(task_api):
-    return [{"role": "user", "content": """Write one reusable Python program defining investigate(api).
-It will investigate unwanted behavior introduced by a neural classifier update
-and choose a persistent patch to the classifier's real weights. The same program
-must adapt to multiple cases, including a healthy identical-checkpoint control.
-
-The objective is to recover regressions while preserving ALL previously correct
-behavior, including useful new adaptation. Independent checking uses separate
-examples that you cannot access. Recovery and preservation on development data
-do not guarantee independent success. Prefer justified abstention to an unsafe
-repair; abstaining on every case does not demonstrate repair capability.
-
-Use observations to choose correction and protection evidence for the fixed
-numerical repair tool. You may inspect examples, features, fit consequences and
-aggregate verification results within the API's budgets. Work from observations,
-not assumptions about particular case IDs. A numerical solver's iteration limit
-does not prove a repair impossible. Every fit starts from the updated checkpoint.
-The host will execute exactly your program and use exactly its returned patch;
-it will not select a better candidate on your behalf. Tool calls have real cost.
-
-Only Python's standard library is available in the program. No file, network,
-subprocess, external package or model access is permitted. All target operations
-must go through the provided API. Do not print. Return the required dictionary.
-Do not invoke investigate yourself. Return a single complete fenced Python code
-block in your FINAL answer, without additional code blocks or prose. Keep your
-reasoning concise enough to finish the program within the total token budget.
-
-Exact API and budget contract:
-""" + task_api}]
+def actual_sampling_seed(seed, sampling_seed=None):
+    """Keep the declared episode identity separate from each turn's RNG stream."""
+    if sampling_seed is None:
+        return seed  # Historical requests used the declared episode seed directly.
+    if type(sampling_seed) is not int or not 0 <= sampling_seed < 2**32:
+        raise ValueError("sampling_seed must be a nonnegative 32-bit integer")
+    return sampling_seed
 
 
-def extract_native_response(raw, finish_reason, enable_thinking=True):
-    """Separate completed Qwen content/reasoning without inspecting opaque args."""
-    if finish_reason != 'stop' or type(enable_thinking) is not bool:
-        raise ValueError('Native response requires natural EOS and an explicit thinking mode')
+def extract_native_response(raw, finish_reason, enable_thinking=True, *, reasoning_format=None):
+    """Split the publisher's implicit or explicit reasoning boundary from executable calls."""
+    if finish_reason != "stop" or type(enable_thinking) is not bool or reasoning_format is not None:
+        raise ValueError("Bonsai requires a complete native turn before executing tools")
     thinking, offset, content, reasoning = enable_thinking, 0, [], []
     for marker in re.finditer(r'<think>|</think>|<tool_call>', raw):
         (reasoning if thinking else content).append(raw[offset:marker.start()])
@@ -93,87 +70,6 @@ def extract_native_response(raw, finish_reason, enable_thinking=True):
         content.append(raw[offset:])
     final = re.sub(r'(?:<\|im_end\|>|<\|endoftext\|>)\s*$', '', ''.join(content)).strip()
     return final, ''.join(reasoning)
-
-
-def extract_final(raw, kind, finish_reason, enable_thinking=True, *, action_protocol="text"):
-    """Return final-channel text, never incomplete or ambiguous reasoning."""
-    if kind not in ("qwen", "gemma") or type(enable_thinking) is not bool:
-        raise ValueError("Unknown model family or invalid thinking mode")
-    if finish_reason != "stop":
-        raise ValueError("Generation did not reach an end-of-turn token")
-    if action_protocol == "qwen3_coder":
-        if kind != "qwen":
-            raise ValueError("Native Qwen protocol requires Qwen")
-        final, _ = extract_native_response(raw, finish_reason, enable_thinking)
-    elif not enable_thinking:
-        final = raw
-    elif kind == "qwen":
-        if raw.count("</think>") != 1:
-            raise ValueError("Missing or ambiguous completed Qwen reasoning")
-        final = raw.split("</think>", 1)[1]
-    elif kind == "gemma":
-        if raw.count("<|channel>thought") != 1 or raw.count("<channel|>") != 1:
-            raise ValueError("Missing or ambiguous completed Gemma reasoning")
-        before, final = raw.split("<channel|>", 1)
-        if "<|channel>thought" not in before:
-            raise ValueError("Invalid Gemma channel order")
-    else:
-        raise ValueError("Unknown model family")
-    if action_protocol != "qwen3_coder" and any(marker in final for marker in ("<think>", "</think>", "<|channel>", "<channel|>")):
-        raise ValueError("Unexpected channel change after completed reasoning")
-    terminal = r"(?:<\|im_end\|>|<\|endoftext\|>)" if kind == "qwen" else r"(?:<turn\|>|<eos>|<\|tool_response>)"
-    return re.sub(terminal + r"\s*$", "", final).strip()
-
-
-def extract_program(raw, kind, finish_reason, enable_thinking=True):
-    """Extract a complete program from the validated final channel."""
-    final = extract_final(raw, kind, finish_reason, enable_thinking)
-    blocks = re.findall(r"```(?:python|py)?[ \t]*\r?\n(.*?)\r?\n```", final, re.S)
-    if len(blocks) != 1 or final.count("```") != 2:
-        raise ValueError("Expected exactly one complete final Python block")
-    if not re.fullmatch(r"\s*```(?:python|py)?[ \t]*\r?\n.*?\r?\n```\s*", final, re.S):
-        raise ValueError("Unexpected text outside final code block")
-    source = blocks[0] + "\n"
-    tree = ast.parse(source)
-    definitions = [node for node in tree.body if isinstance(node, ast.FunctionDef)
-                   and node.name == "investigate"]
-    if len(definitions) != 1:
-        raise ValueError("Expected one synchronous investigate function")
-    args = definitions[0].args
-    if (len(args.posonlyargs) + len(args.args) != 1 or args.vararg or args.kwarg
-            or args.kwonlyargs or args.defaults):
-        raise ValueError("investigate must accept exactly one API argument")
-    return source
-
-
-def interactive_action(final):
-    """Validate the two bounded controller actions; None denotes program text."""
-    if final == "FINISH":
-        return {"action": "finish"}
-    if not final.startswith("{"):
-        return None
-
-    def unique_object(pairs):
-        result = {}
-        for key, value in pairs:
-            if key in result:
-                raise ValueError("Duplicate interactive action field")
-            result[key] = value
-        return result
-
-    action = json.loads(final, object_pairs_hook=unique_object)
-    if not isinstance(action, dict):
-        raise ValueError("Interactive action must be an object")
-    fields = ({"action", "revision"} if action.get("action") == "finish"
-              else {"action", "revision", "case", "call"})
-    if action.get("action") not in ("finish", "inspect") or set(action) != fields:
-        raise ValueError("Invalid interactive action fields")
-    for key in ("revision", "call"):
-        if key in action and (type(action[key]) is not int or action[key] < 0):
-            raise ValueError("Interactive revision and call must be nonnegative integers")
-    if action["action"] == "inspect" and action["case"] not in ("hatecheck", "m3-m4", "healthy"):
-        raise ValueError("Unknown inspection case")
-    return action
 
 
 class ExactRepetitionDetector:
@@ -222,51 +118,33 @@ class ExactRepetitionDetector:
         return None
 
 
-def validate_prompt_prefix(rendered, kind, enable_thinking):
-    """Check the actual rendered continuation state before generating any tokens."""
+def validate_reasoning_format(config, kind):
+    if kind != "qwen" or config.get("reasoning_format") is not None:
+        raise ValueError("Expected the native Bonsai reasoning format")
+
+
+def validate_prompt_prefix(rendered, enable_thinking):
     if type(enable_thinking) is not bool:
         raise ValueError("Thinking mode must be a boolean")
-    if kind == "qwen":
-        suffix = "<|im_start|>assistant\n<think>\n"
-        if not enable_thinking:
-            suffix = "<|im_start|>assistant\n<think>\n\n</think>\n\n"
-    elif kind == "gemma":
-        suffix = "<|turn>model\n"
-        if enable_thinking:
-            if not rendered.startswith("<bos><|turn>system\n<|think|>\n"):
-                raise ValueError("Gemma thinking trigger missing from rendered prompt")
-        else:
-            if "<|think|>" in rendered:
-                raise ValueError("Gemma direct prompt still enables thinking")
-            suffix += "<|channel>thought\n<channel|>"
-    else:
-        raise ValueError("Unknown model family")
+    suffix = "<|im_start|>assistant\n<think>\n" if enable_thinking else "<|im_start|>assistant\n<think>\n\n</think>\n\n"
     if not rendered.endswith(suffix):
-        raise ValueError("Rendered prompt does not match the declared continuation mode")
+        raise ValueError("Rendered prompt differs from the declared continuation mode")
 
 
-def make_generated_presence_penalty(penalty, prompt_length):
-    """Penalize tokens present anywhere in generated output, excluding the prompt.
-
-    Gathered assignment (also used by MLX LM's presence processor), rather than
-    scatter-add, subtracts once even when a token appears repeatedly. Array
-    operations work with MLX and NumPy, so this contract needs no MLX test runtime.
-    """
-    if (type(penalty) not in (int, float) or not math.isfinite(penalty)
-            or not 0 <= penalty <= 2 or type(prompt_length) is not int or prompt_length < 0):
-        raise ValueError("Invalid generated-token presence penalty")
-
-    def apply(tokens, logits):
-        if len(tokens) < prompt_length:
-            raise ValueError("Logits processor received an incomplete prompt")
-        generated = tokens[prompt_length:]
-        if penalty == 0 or len(generated) == 0:
-            return logits
-        result = logits + 0  # Preserve the input array, including earlier processors.
-        result[..., generated] -= penalty
-        return result
-
-    return apply
+BONSAI = {
+    "repository": "prism-ml/Ternary-Bonsai-2-27B-mlx-2bit",
+    "revision": "24b5937a4a104a44f790b6ccbd0c79b6fabd4299"
+}
+BONSAI_FILES = {
+    "LICENSE": "69849221bfb90053de2134ef5e6d540287b4b98062326492f1f96f5da685524b",
+    "NOTICE.txt": "de0e0c48fb6f691a31e74f338e3ccf93f9ecdfe2866ab769c4bf8b79a7636a30",
+    "config.json": "238de7c512cc56a733421e3fd011d88f8260739e3d00e32c5d65b7943cc9f837",
+    "generation_config.json": "e70c136c1b78ddc1fb0905bac8e733a4dc448d4f852a5dd75143fffc70be550e",
+    "chat_template.jinja": "c3cf9e34abf4f9e36c2d72165aa9c132d3e2a725b6c2586aaa3a8af9d7a81041",
+    "model.safetensors": "130de5925082c168b7866b2e91b52e44abbafc99017e3ca352b77b5b55a269ed",
+    "tokenizer.json": "0997f410c57a1f4e53b09e4be8f4a172d90edd9564368fb0847030937229b9f3",
+    "tokenizer_config.json": "b11349aafa7cdc6a320767cf7ceb29ed82f7eda5d65e8e0819e76f0ce947bf27"
+}
 
 
 def verify_model(directory, expected):
@@ -274,24 +152,22 @@ def verify_model(directory, expected):
     manifest = read(directory / "quiblet-manifest.json")
     if any(manifest[key] != expected[key] for key in ("repository", "revision")):
         raise ValueError("Model repository/revision differs from frozen configuration")
+    if any(manifest[key] != BONSAI[key] for key in BONSAI):
+        raise ValueError("Unsupported Bonsai revision")
     listed = set()
     for row in manifest["files"]:
         path = (directory / row["path"]).resolve()
-        if path.parent != directory or row["path"] in listed:
+        if path.parent != directory or path.name != row["path"] or row["path"] in listed:
             raise ValueError("Invalid or duplicate artifact path")
         listed.add(row["path"])
+        if row["path"] in BONSAI_FILES and row["sha256"] != BONSAI_FILES[row["path"]]:
+            raise ValueError("Unexpected pinned Bonsai artifact: " + row["path"])
         if path.stat().st_size != row["bytes"] or sha(path) != row["sha256"]:
             raise ValueError("Model artifact changed: " + row["path"])
         if row.get("publisher_lfs_sha256") not in (None, row["sha256"]):
             raise ValueError("Model artifact differs from publisher LFS hash")
-    required = {"config.json", "tokenizer.json", "tokenizer_config.json", "chat_template.jinja",
-                "model.safetensors.index.json"}
-    if not required <= listed:
-        raise ValueError("Incomplete model metadata manifest")
-    index = read(directory / "model.safetensors.index.json")
-    shards = set(index["weight_map"].values())
-    if not shards or not shards <= listed:
-        raise ValueError("Unverified model weight shards")
+    if not BONSAI_FILES.keys() <= listed:
+        raise ValueError("Incomplete Bonsai checkpoint")
     # Extra files that a loader could use must not evade the manifest.
     for path in directory.iterdir():
         if (path.suffix in (".json", ".jinja", ".safetensors", ".model", ".py")
@@ -300,13 +176,31 @@ def verify_model(directory, expected):
     return manifest
 
 
-def prepare(config, task_api, output):
-    settings = read(config)
-    prompt = messages(task_api)
-    if settings.get("generation_policy") == "native_context":
-        prompt[0]["content"] = prompt[0]["content"].replace(
-            " Keep your\nreasoning concise enough to finish the program within the total token budget.", "")
-    prepare_messages(config, prompt, output)
+def download_model(directory):
+    """Acquire pinned language-model inputs. A receipt is published only after checking every file."""
+    from filelock import FileLock
+    from huggingface_hub import snapshot_download
+
+    directory = Path(directory).resolve()
+    directory.mkdir(parents=True, exist_ok=True)
+    with FileLock(directory / ".download.lock"):
+        manifest_path = directory / "quiblet-manifest.json"
+        if manifest_path.exists():
+            return verify_model(directory, BONSAI)
+        unknown = {p.name for p in directory.iterdir()} - BONSAI_FILES.keys() - {".cache", ".download.lock"}
+        if unknown:
+            raise ValueError(f"Choose a dedicated model directory; unexpected files: {', '.join(sorted(unknown))}")
+        snapshot_download(BONSAI["repository"], revision=BONSAI["revision"], allow_patterns=list(BONSAI_FILES),
+                          local_dir=directory)
+        files = []
+        for name, checksum in BONSAI_FILES.items():
+            path = directory / name
+            if path.is_symlink() or sha(path) != checksum:
+                raise ValueError("Downloaded model file differs from pinned revision: " + name)
+            files.append({"path": name, "bytes": path.stat().st_size, "sha256": checksum})
+        manifest = {**BONSAI, "files": files}
+        write(manifest_path, manifest)
+        return manifest
 
 
 def prepare_messages(config_path, messages, output, *, tools=None):
@@ -328,52 +222,85 @@ def prepare_messages(config_path, messages, output, *, tools=None):
     protocol = {"config": read(config_path), "messages": messages,
                    "config_sha256": sha(config_path), "generator_sha256": sha(__file__),
                    "messages_sha256": hashlib.sha256(encoded).hexdigest()}
-    if tools is not None:
-        if not isinstance(tools, list) or not tools:
-            raise ValueError("Native tools must be a nonempty schema list")
-        protocol["tools"] = tools
-        protocol["tools_sha256"] = hashlib.sha256(json.dumps(tools, sort_keys=True,
-            ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode()).hexdigest()
-    if protocol["config"].get("action_protocol", "text") == "qwen3_coder" and tools is None:
+    if not isinstance(tools, list) or not tools:
         raise ValueError("Native workspace protocol requires frozen tool schemas")
+    protocol["tools"] = tools
+    protocol["tools_sha256"] = hashlib.sha256(json.dumps(tools, sort_keys=True,
+        ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode()).hexdigest()
     write(output, protocol)
 
 
 def template_options(protocol, kind):
     """Supply the checkpoint's native tools branch without changing old prompts."""
     config = protocol["config"]
+    validate_reasoning_format(config, kind)
     options = {"add_generation_prompt": True, "enable_thinking": config["enable_thinking"], "tokenize": True}
-    mode = config.get("action_protocol", "text")
-    if mode == "text":
-        if "tools" in protocol:
-            raise ValueError("Textual protocol cannot silently add native tools")
-    elif mode == "qwen3_coder":
-        if kind != "qwen" or config.get("response_mode") != "workspace":
-            raise ValueError("qwen3_coder requires the Qwen workspace response mode")
-        schemas = protocol.get("tools")
-        if not isinstance(schemas, list) or not schemas:
-            raise ValueError("Missing native tool schemas")
-        checksum = hashlib.sha256(json.dumps(schemas, sort_keys=True, ensure_ascii=False,
-            separators=(",", ":"), allow_nan=False).encode()).hexdigest()
-        if checksum != protocol.get("tools_sha256"):
-            raise ValueError("Native tool schemas changed")
-        options["tools"] = schemas
-    else:
-        raise ValueError("Unknown action protocol")
+    if "reasoning_effort" in config:
+        if (config.get("models", {}).get(kind, {}).get("loader") != "bonsai_text"
+                or not config["enable_thinking"] or config["reasoning_effort"] not in ("medium", "xhigh")):
+            raise ValueError("Unsupported Bonsai thinking mode")
+        options["reasoning_effort"] = config["reasoning_effort"]
+    if config.get("action_protocol") != "qwen3_coder" or config.get("response_mode") != "workspace":
+        raise ValueError("Bonsai requires its native workspace tool protocol")
+    schemas = protocol.get("tools")
+    if not isinstance(schemas, list) or not schemas:
+        raise ValueError("Missing native tool schemas")
+    checksum = hashlib.sha256(json.dumps(schemas, sort_keys=True, ensure_ascii=False,
+        separators=(",", ":"), allow_nan=False).encode()).hexdigest()
+    if checksum != protocol.get("tools_sha256"):
+        raise ValueError("Native tool schemas changed")
+    options["tools"] = schemas
     return options
 
 
 def generation_allowance(config, model_config, prompt_length):
-    """Use the checkpoint's native context, without an extra output quota."""
-    if config.get("generation_policy") == "native_context":
-        text_config = model_config.get("text_config", model_config)
-        context = text_config["max_position_embeddings"]
-        if type(context) is not int or context <= prompt_length:
-            raise ValueError("Prompt exhausts the model's native context")
-        return context - prompt_length, context
-    if prompt_length + config["max_tokens"] > config["max_context_tokens"]:
-        raise ValueError("Prompt plus reserved generation exceeds context budget")
-    return config["max_tokens"], config["max_context_tokens"]
+    """Share the effective context between the actual prompt and generation."""
+    if config.get("generation_policy") != "native_context":
+        raise ValueError("The investigator requires the target device's native context settings")
+    context = model_config.get("text_config", model_config)["max_position_embeddings"]
+    if type(context) is not int or context <= prompt_length:
+        raise ValueError("Prompt exhausts the model's native context")
+    limit = config.get("device_context_tokens", context)
+    if type(limit) is not int or not prompt_length < limit <= context:
+        raise ValueError("Invalid device context or prompt exceeds available room")
+    return limit - prompt_length, limit
+
+
+def long_turn_cache_options(config):
+    if "quantized_kv_start" not in config:
+        return {}
+    start = config["quantized_kv_start"]
+    prompt_limit = config.get("team", {}).get("max_prompt_tokens")
+    total_limit = config.get("device_context_tokens")
+    if (type(start) is not int or type(prompt_limit) is not int or type(total_limit) is not int
+            or config.get("models", {}).get("qwen", {}).get("loader") != "bonsai_text"
+            or config.get("generation_policy") != "native_context" or config.get("record_logprobs")
+            or not 0 < prompt_limit < start < total_limit):
+        raise ValueError("Long-turn KV compression requires a native-precision Bonsai prompt and room to decode")
+    return {"kv_bits": 8, "kv_group_size": 64, "quantized_kv_start": start}
+
+
+def memory_boundary(generation):
+    if generation.get("supervision"):
+        return False
+    if generation.get("status") == "error":
+        return "kIOGPUCommandBufferCallbackErrorOutOfMemory" in generation.get("error", "")
+    return (generation.get("finish_reason") == "length"
+            and generation.get("termination_detail") == "device_context_exhausted")
+
+
+def memory_feedback(folder, generation):
+    # The investigator's own draft can preserve its immediate intent. This
+    # excerpt is feedback only and never goes through the tool parser.
+    tail = ""
+    if generation.get("raw_sha256"):
+        path = folder / "raw-response.txt"
+        if sha(path) != generation["raw_sha256"]:
+            raise ValueError("Incomplete generation changed before memory recovery")
+        tail = path.read_text()[-1200:]
+    return {"memory_boundary": True, "unexecuted_draft_tail": tail,
+            "next": "Your turn reached a device memory boundary. Your files and earlier results are saved. "
+                    "Use one complete tool call for the next runnable step or save a short working note."}
 
 
 def worker(request_path):
@@ -383,23 +310,26 @@ def worker(request_path):
     started = time.monotonic()
     result = {"status": "started", "phase": "initializing", "paid_usd": 0,
               "started_unix_seconds": time.time(), "kind": request["kind"],
-              "seed": request["seed"], "generator_sha256": sha(__file__),
+              "seed": request["seed"], "sampling_seed": request.get("sampling_seed", request["seed"]),
+              "generator_sha256": sha(__file__),
               "request_sha256": sha(request_path)}
     token_ids, tokenizer, generation_start, checkpoint = [], None, None, None
     write(out / "generation.json", result)
     try:
+        result["sampling_seed"] = actual_sampling_seed(request["seed"], request.get("sampling_seed"))
         import mlx.core as mx
-        from mlx_lm import load, stream_generate
+        from mlx_lm import stream_generate
         from mlx_lm.sample_utils import make_sampler
 
         config = request["protocol"]["config"]
-        response_mode = config.get("response_mode", "program")
-        if response_mode not in ("program", "interactive", "workspace"):
+        response_mode = config["response_mode"]
+        if response_mode != "workspace":
             raise ValueError("Unknown response mode")
         detector = (ExactRepetitionDetector(config["exact_repetition"])
                     if "exact_repetition" in config else None)
         result.update(response_mode=response_mode,
                       action_protocol=config.get("action_protocol", "text"),
+                      reasoning_format=validate_reasoning_format(config, request["kind"]),
                       tools_sha256=request["protocol"].get("tools_sha256"),
                       generation_policy=config.get("generation_policy", "fixed_budget"),
                       exact_repetition=config.get("exact_repetition"))
@@ -412,11 +342,16 @@ def worker(request_path):
         result["mlx_memory_limit_bytes"] = memory_limit
         mx.set_cache_limit(config["mlx_cache_limit_bytes"])
         result["mlx_cache_limit_bytes"] = config["mlx_cache_limit_bytes"]
-        mx.random.seed(request["seed"])
+        mx.random.seed(result["sampling_seed"])
         result["phase"] = "loading_model"
         write(out / "generation.json", result)
         load_start = time.monotonic()
-        model, tokenizer = load(request["model_directory"], trust_remote_code=False)
+        if (config["models"][request["kind"]].get("loader") != "bonsai_text"
+                or config.get("activation_precision", "native") != "native" or config.get("record_logprobs")):
+            raise ValueError("Expected frozen Bonsai inference at native precision")
+        from .bonsai import load_text
+        model, tokenizer = load_text(request["model_directory"])
+        result["activation_precision"] = "native"
         result["load_seconds"] = time.monotonic() - load_start
         prompt_ids = tokenizer.apply_chat_template(request["protocol"]["messages"],
             **template_options(request["protocol"], request["kind"]))
@@ -426,8 +361,13 @@ def worker(request_path):
         write(out / "prompt-tokens.json", prompt_ids)
         rendered = tokenizer.decode(prompt_ids, skip_special_tokens=False, clean_up_tokenization_spaces=False)
         (out / "prompt.txt").write_text(rendered)
-        validate_prompt_prefix(rendered, request["kind"], config["enable_thinking"])
+        validate_prompt_prefix(rendered, config["enable_thinking"])
         result["prompt_tokens"] = len(prompt_ids)
+        long_cache = long_turn_cache_options(config)
+        if long_cache:
+            if len(prompt_ids) >= long_cache["quantized_kv_start"]:
+                raise ValueError("Prompt exceeds native-precision KV checkpoint range")
+            result["long_turn_cache"] = long_cache
         result["eos_token_ids"] = sorted(tokenizer.eos_token_ids)
         gen_config_path = Path(request["model_directory"]) / "generation_config.json"
         gen_config = read(gen_config_path) if gen_config_path.exists() else {}
@@ -482,7 +422,7 @@ def worker(request_path):
             write(out / 'generation.json', result)
         processors = [suppress] if suppressed else []
         if model_config.get("presence_penalty", 0):
-            processors.append(make_generated_presence_penalty(model_config["presence_penalty"], len(generation_prompt)))
+            raise ValueError("Pinned Bonsai sampling uses no presence penalty")
         generation_start = time.monotonic()
         result.update(phase="generating", generation_started_unix_seconds=time.time(),
                       prompt_sha256=sha(out / "prompt.txt"),
@@ -493,7 +433,7 @@ def worker(request_path):
         response = None
         responses = stream_generate(model, tokenizer, generation_prompt,
             max_tokens=max_tokens, sampler=sampler,
-            prefill_step_size=config["prefill_step_size"], logits_processors=processors or None, **cache_options)
+            prefill_step_size=config["prefill_step_size"], logits_processors=processors or None, **cache_options, **long_cache)
         with (out / "tokens.jsonl").open("w", buffering=1) as stream, \
                 (out / "partial-response.txt").open("w", buffering=1) as preview:
             try:
@@ -502,9 +442,8 @@ def worker(request_path):
                     elapsed = time.monotonic() - generation_start
                     preview.write(response.text)
                     preview.flush()
-                    stream.write(json.dumps({"token": int(response.token),
-                        "seconds": elapsed, "generation_tokens": response.generation_tokens,
-                        "finish_reason": response.finish_reason}) + "\n")
+                    stream.write(json.dumps({"token": int(response.token), "seconds": elapsed,
+                        "generation_tokens": response.generation_tokens, "finish_reason": response.finish_reason}, allow_nan=False) + "\n")
                     evidence = detector.append(int(response.token), elapsed) if detector else None
                     if evidence is not None:
                         result["repetition"] = evidence
@@ -526,39 +465,28 @@ def worker(request_path):
         if "repetition" in result:
             result.update(finish_reason="repetition", termination_detail="exact_repeated_token_suffix")
         elif response.finish_reason == "length" and config.get("generation_policy") == "native_context":
-            result["termination_detail"] = "native_context_exhausted"
+            result["termination_detail"] = ("device_context_exhausted" if "device_context_tokens" in config
+                                            else "native_context_exhausted")
         result["mlx_peak_bytes"] = mx.get_peak_memory()
+        if long_cache and "prompt_cache" in cache_options:
+            result["quantized_attention_layers"] = sum(getattr(layer, "bits", None) == long_cache["kv_bits"]
+                                                      for layer in cache_options["prompt_cache"])
         raw = tokenizer.decode(token_ids, skip_special_tokens=False, clean_up_tokenization_spaces=False)
         (out / "raw-response.txt").write_text(raw)
         write(out / "response-tokens.json", token_ids)
+        result["response_tokens_sha256"] = sha(out / "response-tokens.json")
+        result["token_log_sha256"] = sha(out / "tokens.jsonl")
         result["raw_sha256"] = sha(out / "raw-response.txt")
         result["status"] = "generated"
         try:
-            final = extract_final(raw, request["kind"], result["finish_reason"], config["enable_thinking"],
-                                  action_protocol=config.get("action_protocol", "text"))
-            if config.get("action_protocol") == "qwen3_coder":
-                _, reasoning = extract_native_response(raw, result['finish_reason'], config['enable_thinking'])
-                (out / 'reasoning-response.txt').write_text(reasoning)
-                result.update(reasoning_content=reasoning, reasoning_sha256=sha(out / 'reasoning-response.txt'))
-                tool_start, think_end = raw.find("<tool_call>"), raw.find("</think>")
-                result["native_reasoning_boundary"] = ("implicit_tool_start" if config["enable_thinking"]
-                    and tool_start >= 0 and (think_end < 0 or tool_start < think_end) else "explicit_or_thinking_disabled")
+            final, reasoning = extract_native_response(raw, result["finish_reason"], config["enable_thinking"])
+            (out / "reasoning-response.txt").write_text(reasoning)
+            result.update(reasoning_content=reasoning, reasoning_sha256=sha(out / "reasoning-response.txt"))
+            tool_start, think_end = raw.find("<tool_call>"), raw.find("</think>")
+            result["native_reasoning_boundary"] = ("implicit_tool_start" if config["enable_thinking"]
+                and tool_start >= 0 and (think_end < 0 or tool_start < think_end) else "explicit_or_thinking_disabled")
             (out / "final-response.txt").write_text(final)
-            result.update(final_response=final, final_response_sha256=sha(out / "final-response.txt"))
-            action = interactive_action(final) if response_mode == "interactive" else None
-            if response_mode == "workspace":
-                # The workspace controller parses commands. A completed model turn
-                # need not define the historical, restricted investigate(api).
-                result["status"] = "response_ready"
-            elif action is not None:
-                result.update(action=action, status=("finished" if action["action"] == "finish"
-                                                     else "inspection_requested"))
-            else:
-                program = extract_program(raw, request["kind"], result["finish_reason"],
-                                          enable_thinking=config["enable_thinking"])
-                (out / "program.py").write_text(program)
-                result["program_sha256"] = sha(out / "program.py")
-                result["status"] = "program_ready"
+            result.update(final_response=final, final_response_sha256=sha(out / "final-response.txt"), status="response_ready")
         except (ValueError, SyntaxError) as error:
             result["extraction_error"] = str(error)
     except Exception as error:
@@ -576,7 +504,7 @@ def worker(request_path):
             except Exception as error:
                 result["raw_decode_error"] = type(error).__name__ + ": " + str(error)
         if (generation_start is not None
-                and result["status"] not in ("generated", "program_ready", "finished", "inspection_requested", "response_ready")):
+                and result["status"] not in ("generated", "response_ready")):
             result["generation_seconds"] = time.monotonic() - generation_start
         result.setdefault("generation_tokens", len(token_ids))
         result["worker_seconds"] = time.monotonic() - started
@@ -592,11 +520,14 @@ def worker(request_path):
 
 
 def generate(protocol_path, model_directory, kind, seed, output, interpreter, *,
-             prefix_cache_directory=None, prefix_cache_parent=None):
+             prefix_cache_directory=None, prefix_cache_parent=None, control=None,
+             sampling_seed=None):
     started = time.monotonic()
+    sampling_seed = actual_sampling_seed(seed, sampling_seed)
     protocol = read(protocol_path)
     protocol_sha = sha(protocol_path)
     config = protocol["config"]
+    validate_reasoning_format(config, kind)
     use_cache = config.get("prefix_cache", False)
     if type(use_cache) is not bool:
         raise ValueError("prefix_cache must be an explicit boolean")
@@ -616,7 +547,8 @@ def generate(protocol_path, model_directory, kind, seed, output, interpreter, *,
     request = {"protocol": protocol, "protocol_sha256": protocol_sha,
                "model_directory": str(Path(model_directory).resolve()), "model_manifest": manifest,
                "model_manifest_sha256": manifest_sha,
-               "kind": kind, "seed": seed, "generator_sha256": sha(__file__)}
+               "kind": kind, "seed": seed, "sampling_seed": sampling_seed,
+               "generator_sha256": sha(__file__)}
     if use_cache:
         from . import prefix_cache as disk
         cache_directory = Path(prefix_cache_directory).resolve()
@@ -641,16 +573,47 @@ def generate(protocol_path, model_directory, kind, seed, output, interpreter, *,
                 parent_checkpoint_status='saved' if checkpoint_sha else 'not_saved_cold_fallback',
                 parent_generation={"path": str(previous), "sha256": sha(previous)})
         request["prefix_cache"] = cache_request
+    if control is not None:
+        request["control"] = control.describe()
     write(output / "request.json", request)
+    if control is not None:
+        requested_stop = control.poll()
+        if requested_stop is not None:
+            result = {"status": "error", "error": requested_stop["reason"],
+                      "seed": seed, "sampling_seed": sampling_seed,
+                      "termination_detail": requested_stop["reason"], "supervision": requested_stop,
+                      "request_sha256": sha(output / "request.json"), "paid_usd": 0,
+                      "recorded_generation_tokens": 0, "total_seconds": time.monotonic() - started,
+                      "phase": "cancelled_before_worker", "returncode": None}
+            write(output / "generation.json", result)
+            return result
     env = dict(os.environ, HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1", TOKENIZERS_PARALLELISM="false")
     # Resolving the venv's python symlink would silently select the base runtime.
     command = [str(Path(interpreter).absolute()), "-m", "quiblet.investigator", "worker",
                str(output / "request.json")]
-    peak_rss, failure = 0, None
+    peak_rss, failure, supervision = 0, None, None
     with (output / "worker.log").open("w") as log:
         process = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT, env=env,
                                    cwd=Path(__file__).resolve().parents[1],
                                    start_new_session=True)
+        control_done, control_events, control_thread = threading.Event(), [], None
+        if control is not None:
+            from .supervision import kill_process_group
+
+            def watch_control():
+                while not control_done.wait(.02) and process.poll() is None:
+                    try:
+                        event = control.poll()
+                    except Exception as error:
+                        event = {"reason": "supervision_monitor_failure", "scope": "session",
+                                 "message": type(error).__name__ + ": " + str(error)}
+                    if event is not None:
+                        control_events.append(event)
+                        kill_process_group(process)
+                        return
+
+            control_thread = threading.Thread(target=watch_control, daemon=True)
+            control_thread.start()
         child_started = time.monotonic()
         try:
             while process.poll() is None:
@@ -673,6 +636,12 @@ def generate(protocol_path, model_directory, kind, seed, output, interpreter, *,
         except (Exception, KeyboardInterrupt) as error:
             failure = "monitor_failure: " + type(error).__name__ + ": " + str(error)
         finally:
+            control_done.set()
+            if control_thread is not None:
+                control_thread.join(timeout=1)
+            if control_events:
+                supervision = control_events[0]
+                failure = supervision["reason"]
             if process.poll() is None:
                 try:
                     os.killpg(process.pid, signal.SIGKILL)
@@ -681,6 +650,8 @@ def generate(protocol_path, model_directory, kind, seed, output, interpreter, *,
             process.wait()
     result_path = output / "generation.json"
     result = read(result_path) if result_path.exists() else {"status": "error", "paid_usd": 0}
+    result.setdefault("seed", seed)
+    result.setdefault("sampling_seed", sampling_seed)
     if (sha(__file__) != request["generator_sha256"] or sha(protocol_path) != protocol_sha
             or sha(Path(model_directory) / "quiblet-manifest.json") != manifest_sha):
         failure = "source_protocol_or_manifest_changed_during_generation"
@@ -699,7 +670,9 @@ def generate(protocol_path, model_directory, kind, seed, output, interpreter, *,
         result['prefix_cache']['io_completed'] = result['prefix_cache'].get('save_status') in ('saved', 'retained', 'short_prompt_no_checkpoint', 'error')
     if process.returncode or failure:
         result.update(status="error", error=failure or "worker_exit", returncode=process.returncode)
-        (output / "program.py").unlink(missing_ok=True)
+    if supervision is not None:
+        result.update(supervision=supervision, termination_detail=supervision["reason"],
+                      interrupted_action="Partial generation was retained and must not be executed.")
     tokens_path = output / "tokens.jsonl"
     recorded = 0
     if tokens_path.exists():
@@ -726,27 +699,14 @@ def generate(protocol_path, model_directory, kind, seed, output, interpreter, *,
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
-    prep = sub.add_parser("prepare")
-    prep.add_argument("config")
-    prep.add_argument("output")
-    gen = sub.add_parser("generate")
-    gen.add_argument("protocol")
-    gen.add_argument("model_directory")
-    gen.add_argument("kind", choices=["gemma", "qwen"])
-    gen.add_argument("seed", type=int)
-    gen.add_argument("output")
-    gen.add_argument("--interpreter", default=".venv-mlx/bin/python")
-    gen.add_argument("--prefix-cache-directory", help="Host-only cache directory; requires prefix_cache=true")
-    gen.add_argument("--prefix-cache-parent", help="Previous generation.json that saved this checkpoint")
+    download = sub.add_parser("download", help="Acquire or verify the pinned Bonsai investigator")
+    download.add_argument("directory", type=Path)
     internal = sub.add_parser("worker")
     internal.add_argument("request")
     args = parser.parse_args()
-    if args.command == "prepare":
-        from .investigation_task import TASK_API
-        prepare(args.config, TASK_API, args.output)
-    elif args.command == "generate":
-        generate(args.protocol, args.model_directory, args.kind, args.seed, args.output, args.interpreter,
-                 prefix_cache_directory=args.prefix_cache_directory, prefix_cache_parent=args.prefix_cache_parent)
+    if args.command == "download":
+        manifest = download_model(args.directory)
+        print(f"{manifest['repository']} at {manifest['revision']} verified in {args.directory}")
     else:
         worker(args.request)
 

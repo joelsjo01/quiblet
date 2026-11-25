@@ -1,0 +1,4 @@
+inspect-ai[math]==0.3.292
+inspect-evals==0.30.0
+inspect-mlflow==0.9.0
+openai==3.59.0

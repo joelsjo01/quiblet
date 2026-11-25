@@ -49,6 +49,21 @@ def test_sandbox_unavailable_fails_closed_and_retains_receipts(tmp_path, monkeyp
 
 
 @requires_seatbelt
+def test_operand_shapes_and_counts_arrive_with_original_exception(tmp_path):
+    result = execute(tmp_path, """
+import torch
+predictions = torch.zeros(20)
+labels = [0] * 1027
+hidden_value = 'SENSITIVE_CONTENT_MUST_NOT_BE_DUMPED'
+equal = (predictions == torch.tensor(labels))
+""")
+    stderr = output(result, "stderr")
+    assert result["status"] == "execution_error" and "RuntimeError:" in stderr
+    assert "predictions=Tensor(shape=(20,))" in stderr and "labels=list(len=1027)" in stderr
+    assert "SENSITIVE_CONTENT_MUST_NOT_BE_DUMPED" not in stderr
+
+
+@requires_seatbelt
 def test_numerical_packages_cpu_torch_and_persistent_user_modules(tmp_path):
     kit = tmp_path / "kit"; kit.mkdir()
     (kit / "fixture_kit.py").write_text("OFFSET=7\n")

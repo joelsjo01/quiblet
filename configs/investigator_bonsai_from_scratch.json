@@ -1,0 +1,61 @@
+{
+  "version": 1,
+  "seeds": [
+    1,
+    2
+  ],
+  "prefill_step_size": 128,
+  "enable_thinking": true,
+  "reasoning_effort": "xhigh",
+  "device_context_tokens": 65536,
+  "quantized_kv_start": 16384,
+  "seconds_per_generation": null,
+  "mlx_memory_limit_bytes": "device_recommended",
+  "mlx_cache_limit_bytes": 536870912,
+  "process_rss_limit_bytes": null,
+  "models": {
+    "qwen": {
+      "repository": "prism-ml/Ternary-Bonsai-2-27B-mlx-2bit",
+      "revision": "24b5937a4a104a44f790b6ccbd0c79b6fabd4299",
+      "sampling": {
+        "temp": 1.0,
+        "top_p": 0.95,
+        "top_k": 20,
+        "min_p": 0.0
+      },
+      "presence_penalty": 0.0,
+      "loader": "bonsai_text"
+    }
+  },
+  "interpretation": "Fresh solo investigation from raw local checkpoints and labeled development examples.",
+  "generation_policy": "native_context",
+  "response_mode": "workspace",
+  "exact_repetition": {
+    "min_copies": 8,
+    "min_repeated_tokens": 256,
+    "max_period_tokens": 512
+  },
+  "action_protocol": "qwen3_coder",
+  "prefix_cache": true,
+  "record_logprobs": false,
+  "research_provider": "public_web",
+  "activation_precision": "native",
+  "research_policy": "open_workspace",
+  "supervision": {
+    "wall_seconds": 86400,
+    "cycle_max_period": 16,
+    "cycle_repeats": 3,
+    "rationale": "A future local investigation may use up to 24 hours, with early submission, explicit stop and existing loop recovery. Preparation performs no inference."
+  },
+  "turn_seed_policy": "sha256_episode_turn_v1",
+  "sampling_guidance": "https://huggingface.co/prism-ml/Ternary-Bonsai-2-27B-mlx-2bit#best-practices",
+  "team": {
+    "max_prompt_tokens": 15360,
+    "context_rationale": "15,360 input tokens retained more prior tool exchanges in the archived run than 12,288. Prompts and saved prefixes use native precision. After 16,384 combined tokens use 8-bit attention storage. The 65,536-token decode allocation check left 1.96 GB below the M4 recommendation.",
+    "mode": "solo"
+  },
+  "overnight": {
+    "evaluation_wall_seconds": 7200,
+    "rationale": "Separate allowance for audit, independent checking and replay of the investigator’s own final selection."
+  }
+}
