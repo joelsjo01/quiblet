@@ -156,3 +156,78 @@ def test_interruption_between_atomic_replacements_is_a_cold_miss(tmp_path,monkey
     second.progress(3,4)
     third=checkpoint(tmp_path/'cache',[1,2,3,4,5,6,7],first.stats['saved_receipt_sha256'])
     assert third.stats['status']=='miss' and 'tensor file changed' in third.stats['reason']
+
+
+def prefill(cp):
+    """Compare against processing the full sequence, including the unmatched tail."""
+    suffix = cp.remaining_tokens
+    cp.progress(0, len(suffix))
+    for pos in range(0, len(suffix), cp.step):
+        chunk = suffix[pos:pos + cp.step]
+        consume(cp.cache, chunk)
+        cp.progress(pos + len(chunk), len(suffix))
+    direct = factory()
+    consume(direct, cp.tokens)
+    assert [c.state for c in cp.cache] == [c.state for c in direct]
+
+
+def test_exact_opening_and_latest_reuse_across_appends_and_changed_briefing(tmp_path):
+    folder = tmp_path / 'cache'
+    first = checkpoint(folder, [1, 2, 3, 4, 5, 6, 7], None, opening_tokens=3)
+    prefill(first)
+    opening = first.stats['opening_receipt_sha256']
+    assert opening == disk.sha(folder / 'opening.json')
+    assert first.stats['written_bytes'] == sum(f.stat().st_size for f in folder.glob('*.safetensors'))
+    assert first.stats['peak_directory_bytes_observed'] >= first.stats['bytes_after']
+
+    append = checkpoint(folder, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10], first.stats['saved_receipt_sha256'],
+                        opening_tokens=3, expected_opening_receipt_sha256=opening)
+    assert append.stats['loaded_slot'] == 'latest' and len(append.remaining_tokens) == 4
+    prefill(append)
+    changed = checkpoint(folder, [1, 2, 3, 82, 99, 101, 22], append.stats['saved_receipt_sha256'],
+                         opening_tokens=3, expected_opening_receipt_sha256=opening)
+    assert changed.stats['loaded_slot'] == 'opening' and changed.stats['cached_tokens'] == 3
+    prefill(changed)
+    assert changed.stats['opening_receipt_sha256'] == opening == disk.sha(folder / 'opening.json')
+    assert changed.stats['written_bytes'] == (folder / 'cache.safetensors').stat().st_size
+
+
+@pytest.mark.parametrize('fault', ['stale_receipt', 'different_tokens', 'different_identity', 'corrupt_state'])
+def test_opening_requires_an_exact_pinned_state_and_rebuilds_after_miss(tmp_path, fault):
+    folder = tmp_path / 'cache'
+    first = checkpoint(folder, [1, 2, 3, 4], None, opening_tokens=3)
+    prefill(first)
+    assert first.stats['save_status'] == 'opening_only' and not (folder / 'cache.safetensors').exists()
+    opening = first.stats['opening_receipt_sha256']
+    tokens, identity = [1, 2, 3, 5, 6, 7, 8], None
+    if fault == 'different_tokens':
+        tokens[1] = 42
+    elif fault == 'different_identity':
+        identity = {'model': 'different'}
+    elif fault == 'stale_receipt':
+        opening = '0' * 64
+    else:
+        (folder / 'opening.safetensors').write_bytes(b'corrupt')
+    second = checkpoint(folder, tokens, None, identity=identity, opening_tokens=3,
+                        expected_opening_receipt_sha256=opening)
+    assert second.stats['status'] == 'miss' and second.stats['cached_tokens'] == 0
+    prefill(second)
+    assert second.stats['opening_receipt_sha256'] == disk.sha(folder / 'opening.json')
+    assert second.stats['opening_save_status'] == 'saved'
+
+
+def test_broken_latest_falls_back_to_opening(tmp_path):
+    folder = tmp_path / 'cache'
+    first = checkpoint(folder, [1, 2, 3, 4, 5, 6, 7], None, opening_tokens=3)
+    prefill(first)
+    (folder / 'cache.safetensors').write_bytes(b'bad')
+    second = checkpoint(folder, first.tokens + [8], first.stats['saved_receipt_sha256'],
+                        opening_tokens=3, expected_opening_receipt_sha256=first.stats['opening_receipt_sha256'])
+    assert second.stats['loaded_slot'] == 'opening'
+    prefill(second)
+
+
+def test_opening_length_uses_the_rendered_token_boundary_before_sampling():
+    assert disk.opening_length([1, 2, 3, 4, 11, 12], [1, 2, 3, 4, 0, 12, 13], 3) == 3
+    assert disk.opening_length([1, 2, 3], [1, 2, 3], 3) == 0
+    assert disk.opening_length([4, 5, 6], [1, 2, 3, 4], 3) == 0

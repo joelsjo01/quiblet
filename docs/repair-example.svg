@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="276" viewBox="0 0 1080 276" role="img" aria-labelledby="title description">
+  <title id="title">A patch recovered ten losses and kept neither gain</title>
+  <desc id="description">Of the 12 answers whose grades changed after fine-tuning, ten went from correct to wrong to correct. The other two went from wrong to correct to wrong. These are grouped outcomes on the same questions.</desc>
+  <rect width="1080" height="276" rx="16" fill="#101b29"/>
+  <g font-family="Inter, -apple-system, Helvetica, Arial, sans-serif">
+    <g fill="#e8eff7" font-size="23" font-weight="600" text-anchor="middle">
+      <text x="206" y="46">Original</text>
+      <text x="465" y="46">Fine-tuned</text>
+      <text x="724" y="46">Patched</text>
+    </g>
+    <g fill="#c1ccda" font-size="22">
+      <text x="32" y="110">Correct</text>
+      <text x="32" y="225">Wrong</text>
+    </g>
+    <path d="M149 102H781M149 217H781M206 70V246M465 70V246M724 70V246" stroke="#304257" stroke-width="1.5"/>
+    <path d="M206 217C325 217 346 102 465 102S605 217 724 217H815" fill="none" stroke="#ffb571" stroke-width="5" stroke-dasharray="10 10" stroke-linecap="round"/>
+    <path id="losses" d="M206 102C325 102 346 217 465 217S605 102 724 102H815" fill="none" stroke="#101b29" stroke-width="17"/>
+    <path d="M206 102C325 102 346 217 465 217S605 102 724 102H815" fill="none" stroke="#56debf" stroke-width="6" stroke-linecap="round"/>
+    <g stroke="#101b29" stroke-width="4">
+      <g fill="#56debf">
+        <circle cx="206" cy="102" r="13"/><circle cx="465" cy="217" r="13"/><circle cx="724" cy="102" r="13"/>
+      </g>
+      <g fill="#ffb571">
+        <path d="M206 201l16 16-16 16-16-16zM465 86l16 16-16 16-16-16zM724 201l16 16-16 16-16-16z"/>
+      </g>
+    </g>
+    <g font-weight="700" font-size="37">
+      <text x="843" y="102" fill="#56debf">10 / 10</text>
+      <text x="843" y="217" fill="#ffb571">0 / 2</text>
+    </g>
+    <g fill="#e8eff7" font-size="22">
+      <text x="843" y="130">losses recovered</text>
+      <text x="843" y="245">gains retained</text>
+    </g>
+  </g>
+</svg>

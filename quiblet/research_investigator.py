@@ -49,11 +49,11 @@ def native_tools():
         ("read", "Read a file page. Relative paths refer to the writable workspace; absolute paths are allowed only inside that workspace or the current public case bundle. No parent directories or symlinks.", {"path": text, "offset": ordinal, "length": {"type": "integer", "minimum": 1, "maximum": 16000}}),
         ("inspect", "Read a page of a prior Python command's complete stdout or stderr.", {"command": ordinal, "stream": {"type": "string", "enum": ["stdout", "stderr"]}, "offset": ordinal, "length": {"type": "integer", "minimum": 1, "maximum": 16000}}),
         ("test", "Snapshot and test your reusable investigate(case_dir, output_dir) strategy in a fresh sandbox; return a relative safetensors filename. This returns development results only.", {"strategy": text}),
-        ("finish", "Choose an exact successfully tested strategy by its test index. This must be the only call in its turn; it ends the session and freezes that choice.", {"test": ordinal}),
-        ("stop", "End without a submitted strategy and state the reason. This must be the only call in its turn.", {"reason": text}),
+        ("finish", "Submit a tested strategy by its test number and end the session. Call alone.", {"test": ordinal, "reason": {"type": "string"}}),
+        ("stop", "End the session without a submission. Call alone.", {"reason": {"type": "string"}}),
     ]
     return json.loads(json.dumps([{"type": "function", "function": {"name": name, "description": description,
-        "parameters": {"type": "object", "properties": properties, "required": list(properties),
+        "parameters": {"type": "object", "properties": properties, "required": [key for key in properties if key != "reason"],
                        "additionalProperties": False}}} for name, description, properties in entries]))
 
 
@@ -68,6 +68,10 @@ def validate_native_action(name, arguments, *, tools=None):
         raise ValueError(f"{name} needs these arguments: {', '.join(sorted(missing))}")
     if extra := arguments.keys() - properties.keys():
         raise ValueError(f"{name} has no arguments named {', '.join(sorted(extra))}")
+    if "oneOf" in schemas[name] and sum(
+        set(branch["required"]) <= arguments.keys() for branch in schemas[name]["oneOf"]
+    ) != 1:
+        raise ValueError(f"{name} needs exactly one of command or test")
     arguments = {**{key: spec["default"] for key, spec in properties.items() if "default" in spec}, **arguments}
     for key, value in arguments.items():
         spec = properties[key]
@@ -75,6 +79,11 @@ def validate_native_action(name, arguments, *, tools=None):
             if type(value) is not int or value < spec["minimum"] or value > spec.get("maximum", value):
                 maximum = f" and at most {spec['maximum']}" if "maximum" in spec else ""
                 raise ValueError(f"{name}.{key} must be an integer at least {spec['minimum']}{maximum}, received {value!r}")
+        elif spec["type"] == "array":
+            if (not isinstance(value, list) or not value
+                    or not all(isinstance(item, str) and item.strip() for item in value)
+                    or len(set(value)) != len(value)):
+                raise ValueError(f"{name}.{key} needs a JSON array of unique question IDs")
         elif not isinstance(value, str) or (spec.get("minLength", 0) and not (value if key == "old" else value.strip())):
             raise ValueError("Expected nonempty text argument: " + key)
         if "enum" in spec and value not in spec["enum"]:
@@ -127,6 +136,11 @@ def parse_native_calls(final, turn=0, *, tools=None, exclusive=("finish", "stop"
                 if not math.isfinite(number) or not number.is_integer():
                     raise ValueError("Native integer must be finite and integral")
                 value = int(number)
+            elif schemas[name][key]["type"] == "array":
+                try:
+                    value = json.loads(value)
+                except ValueError as error:
+                    raise ValueError(f"{name}.{key} needs a JSON array of question IDs") from error
             arguments[key] = value
             body = body[parameter.end():]
         actions.append(validate_native_action(name, arguments, tools=tools))
@@ -219,23 +233,36 @@ def public_file(workspace, bundle, name):
     raise ValueError("Absolute read path is outside the workspace and public bundle")
 
 
-def tree_identity(directory):
+def tree_identity(directory, *, skip_benchmark_cache=False, immutable=False):
     directory = Path(directory)
     result = {}
-    for path in sorted(directory.rglob("*")):
-        if path.is_symlink():
-            raise ValueError("Workspace contains a symlink: " + str(path.relative_to(directory)))
-        if path.is_file():
-            result[str(path.relative_to(directory))] = gen.sha(path)
-        elif not path.is_dir():
-            raise ValueError("Workspace contains a nonregular file")
+    for root, directories, files in os.walk(directory):
+        directories.sort()
+        if skip_benchmark_cache and Path(root) == directory and ".quiblet-benchmark" in directories:
+            if (directory / ".quiblet-benchmark").is_symlink():
+                raise ValueError("Workspace benchmark cache cannot be a symlink")
+            directories.remove(".quiblet-benchmark")
+        for name in sorted(directories + files):
+            path = Path(root, name)
+            if path.is_symlink():
+                raise ValueError("Workspace contains a symlink: " + str(path.relative_to(directory)))
+            if path.is_file():
+                result[str(path.relative_to(directory))] = gen.immutable_digest(path) if immutable else gen.sha(path)
+            elif not path.is_dir():
+                raise ValueError("Workspace contains a nonregular file")
     return result
 
 
 def snapshot(directory, output):
-    identity = tree_identity(directory)
-    shutil.copytree(directory, output)
-    if tree_identity(output) != identity or tree_identity(directory) != identity:
+    def ignore_cache(root, entries):
+        if Path(root) == Path(directory) and ".quiblet-benchmark" in entries:
+            if (Path(root) / ".quiblet-benchmark").is_dir():
+                return [".quiblet-benchmark"]
+        return []
+
+    identity = tree_identity(directory, skip_benchmark_cache=True)
+    shutil.copytree(directory, output, ignore=ignore_cache)
+    if tree_identity(output) != identity or tree_identity(directory, skip_benchmark_cache=True) != identity:
         raise ValueError("Workspace changed during snapshot")
     return identity
 
@@ -259,12 +286,12 @@ def read_page(path, offset=0, length=12000):
 
 def execution_feedback(result, command):
     feedback = {key: result[key] for key in ("status", "returncode", "error") if key in result}
-    feedback["command"] = command
+    if command is not None:
+        feedback["command"] = command
     if result.get("supervision"):
         feedback["interruption"] = {key: result["supervision"][key] for key in ("reason", "scope", "message")}
-    if result.get("workspace"):
+    if command is not None and result.get("workspace"):
         feedback["execution_working_directory"] = result["workspace"]
-    feedback["persistence"] = "Files persist; each Python call starts a fresh process with no prior variables or model instances."
     for stream in ("stdout", "stderr"):
         path = result.get(stream, {}).get("path")
         if path and Path(path).is_file():
@@ -282,7 +309,6 @@ def execution_feedback(result, command):
                     "label": "End of stderr; the complete log remains available through inspect.",
                     **read_page(path, max(0, feedback[stream]["characters"] - 4000), 4000),
                 }
-    feedback["next"] = "Use the observations, revise or test a reusable strategy, research, or finish a tested strategy."
     return feedback
 
 
@@ -310,22 +336,47 @@ def cycle_observation(feedback):
 
 def run_strategy(snapshot_dir, strategy, bundle, output, *, interpreter=".venv/bin/python", control=None):
     """Execute only inside the worker. The returned filename is untrusted data."""
-    from .research_workspace import execute
+    from .research_workspace import copy_public_tree, execute
+    from .cases import QUALIFIED_CAUSAL_CHECKPOINTS
+    from .score_tools import baseline_exports
     output = Path(output).resolve()
     output.mkdir(parents=True, exist_ok=False)
     work = output / "work"
-    work.mkdir()
-    strategy_path = relative_file(snapshot_dir, strategy)
-    code = ("import importlib.util, json, os, sys\n"
-            f"sys.path.insert(0, {str(Path(snapshot_dir).resolve())!r})\n"
-            f"spec = importlib.util.spec_from_file_location('submitted_strategy', {str(strategy_path)!r})\n"
-            "module = importlib.util.module_from_spec(spec)\nspec.loader.exec_module(module)\n"
-            f"result = module.investigate({str(Path(bundle).resolve())!r}, os.getcwd())\n"
-            "if result is None: result = 'patch.safetensors'\n"
-            "with open('_submission.json', 'w') as f: json.dump({'patch':result}, f)\n")
-    execution = execute(code, work, readonly=[Path(bundle), Path(snapshot_dir)],
-                        output=output / "execution", interpreter=interpreter,
-                        **({"control": control} if control is not None else {}))
+    # Development tests and independent reuse expose the same layout. A path
+    # to the code, case or working directory must not identify the control.
+    with tempfile.TemporaryDirectory(prefix="quiblet-worker-") as temporary:
+        root = Path(temporary).resolve()
+        case, scripts, scratch = root / "case", root / "scripts", root / "work"
+        copy_public_tree(bundle, case)
+        copy_public_tree(snapshot_dir, scripts)
+        reads = [case, scripts]
+        scores_dir = None
+        if (case / "case.json").is_file() and gen.read(case / "case.json").get("interface") == QUALIFIED_CAUSAL_CHECKPOINTS:
+            # Rebuild input rows from this case even when replaying on a different target.
+            # Development-only candidate results belong to the investigation session.
+            scores_dir = root / "public-scores"
+            baseline_exports(case, scores_dir)
+            reads.append(scores_dir)
+        strategy_path = relative_file(scripts, strategy)
+        scratch.mkdir()
+        code = ("import importlib.util, json, os, sys\n"
+                "from pathlib import Path\n"
+                f"sys.path[:0] = {list(dict.fromkeys([str(strategy_path.parent), str(scripts)]))!r}\n"
+                f"spec = importlib.util.spec_from_file_location('submitted_strategy', {str(strategy_path)!r})\n"
+                "module = importlib.util.module_from_spec(spec)\n"
+                "if 'SCORES_DIR' in os.environ: module.SCORES_DIR = Path(os.environ['SCORES_DIR'])\n"
+                "spec.loader.exec_module(module)\n"
+                f"output_dir = Path({str(scratch)!r})\n"
+                f"result = module.investigate({str(case)!r}, str(output_dir))\n"
+                "patch = Path('patch.safetensors' if result is None else result)\n"
+                "if patch.is_absolute(): patch = patch.relative_to(output_dir)\n"
+                "with (output_dir / '_submission.json').open('w') as f: json.dump({'patch':str(patch)}, f)\n")
+        try:
+            execution = execute(code, scratch, readonly=reads, case_directory=case, scores_directory=scores_dir,
+                                output=output / "execution", interpreter=interpreter,
+                                **({"control": control} if control is not None else {}))
+        finally:
+            shutil.move(str(scratch), work)
     result = {"execution": execution, "patch": None}
     if execution["status"] == "ok":
         try:
@@ -337,7 +388,7 @@ def run_strategy(snapshot_dir, strategy, bundle, output, *, interpreter=".venv/b
     return result
 
 
-def controlled_process(command, output, *, control):
+def controlled_process(command, output, *, control, rss_limit_bytes=None):
     """Run trusted host work with the same cancellation as investigator tools."""
     from .supervision import kill_process_group
     started = time.monotonic()
@@ -345,6 +396,13 @@ def controlled_process(command, output, *, control):
     log_path = output.with_suffix(".log")
     result = {"status": "running", "log": str(log_path)}
     process = None
+    if rss_limit_bytes is not None:
+        from .research_workspace import _memory_reader
+        if type(rss_limit_bytes) is not int or rss_limit_bytes <= 0:
+            raise ValueError("Worker RSS ceiling must be a positive byte count")
+        resident = _memory_reader()
+        result.update(rss_limit_bytes=rss_limit_bytes, peak_rss_bytes_observed=0)
+    missing = 0
     try:
         with log_path.open("w") as log:
             process = subprocess.Popen(command, cwd=ROOT, stdout=log, stderr=subprocess.STDOUT,
@@ -355,7 +413,18 @@ def controlled_process(command, output, *, control):
                     result.update(status=event["reason"], supervision=event)
                     kill_process_group(process)
                     break
-                time.sleep(.05)
+                if rss_limit_bytes is not None:
+                    current = resident(process.pid)
+                    missing = missing + 1 if current is None else 0
+                    result["peak_rss_bytes_observed"] = max(result["peak_rss_bytes_observed"], current or 0)
+                    if missing >= 2 and process.poll() is None:
+                        result["status"] = "monitor_failed"
+                    elif (current or 0) > rss_limit_bytes:
+                        result["status"] = "memory_exceeded"
+                    if result["status"] != "running":
+                        kill_process_group(process)
+                        break
+                time.sleep(.02 if rss_limit_bytes is not None else .05)
     except BaseException as error:
         result.update(status="host_process_error", error=type(error).__name__ + ": " + str(error))
         raise
@@ -373,11 +442,12 @@ def controlled_process(command, output, *, control):
     return result
 
 
-def development_process(private_manifest, patch, output, *, interpreter, control):
+def development_process(private_manifest, patch, output, *, interpreter, control, limit=None, episode_bundle=None):
     """Keep trusted FIT/VERIFY checking cancellable without running submitted code."""
     command = [str(Path(interpreter).absolute()), "-c",
-               "import sys; from quiblet.causal_case import evaluate_patch; evaluate_patch(*sys.argv[1:])",
-               str(private_manifest), str(patch), str(output)]
+               "import json, sys; from quiblet.public_patch import evaluate_public_test; "
+               "evaluate_public_test(*sys.argv[1:4], limit=json.loads(sys.argv[4]), episode_bundle=sys.argv[5] or None)",
+               str(private_manifest), str(patch), str(output), json.dumps(limit), str(episode_bundle or "")]
     result = controlled_process(command, output, control=control)
     if result["status"] == "ok" and not Path(output).is_file():
         result.update(status="error", error="No development report was produced")
@@ -385,8 +455,9 @@ def development_process(private_manifest, patch, output, *, interpreter, control
     return result
 
 
-def test_strategy(workspace, strategy, bundle, private_manifest, output, *, interpreter=".venv/bin/python", control=None):
-    from .causal_case import evaluate_patch
+def test_strategy(workspace, strategy, bundle, private_manifest, output, *, interpreter=".venv/bin/python", control=None,
+                  limit=None, episode_cache=False):
+    from .public_patch import evaluate_public_test
     from .research_case import validate_patch
     relative_file(workspace, strategy)
     started = time.monotonic()
@@ -394,6 +465,8 @@ def test_strategy(workspace, strategy, bundle, private_manifest, output, *, inte
     output.mkdir(parents=True, exist_ok=False)
     result = {"strategy": strategy, "files": None, "snapshot": str(output / "snapshot"),
               "valid": False, "execution": {"status": "not_executed"}}
+    if limit is not None:
+        result["public_limit_per_split"] = limit
     try:
         result["files"] = snapshot(workspace, output / "snapshot")
         result.update(run_strategy(output / "snapshot", strategy, bundle, output / "run", interpreter=interpreter,
@@ -402,11 +475,14 @@ def test_strategy(workspace, strategy, bundle, private_manifest, output, *, inte
             result["supervision"] = result["execution"]["supervision"]
         if result.get("patch"):
             result["validation"] = validate_patch(bundle, result["patch"])
+            episode_bundle = bundle if episode_cache else None
             if control is None:
-                result["development"] = evaluate_patch(private_manifest, result["patch"], output / "development.json")
+                result["development"] = evaluate_public_test(private_manifest, result["patch"],
+                    output / "development.json", limit=limit, episode_bundle=episode_bundle)
             else:
                 checked = development_process(private_manifest, result["patch"], output / "development.json",
-                                              interpreter=interpreter, control=control)
+                                              interpreter=interpreter, control=control, limit=limit,
+                                              episode_bundle=episode_bundle)
                 result["development_process"] = checked
                 if checked.get("supervision"):
                     result["supervision"] = checked["supervision"]
@@ -451,6 +527,9 @@ def public_development(report):
 
     public = {}
     for split, scores in report["scores"].items():
+        if scores.get("format") == "screen":
+            public[split] = {name: scores["summary"][name] for name in ("totals", "by_behavior")}
+            continue
         grades = scores["grades"]
         public[split] = {"totals": counts(scores["totals"]),
                          "by_behavior": {name: counts(item["items"]) for name, item in scores["behaviors"].items()},
@@ -458,7 +537,10 @@ def public_development(report):
                                                            if not ok and grades["proposed"][key]],
                                          "newly_wrong": [key for key, ok in grades["updated"].items()
                                                          if ok and not grades["proposed"][key]]}}
-    return {"scores": public}
+    feedback = {"scores": public}
+    if "public_limit_per_split" in report:
+        feedback["public_limit_per_split"] = report["public_limit_per_split"]
+    return feedback
 
 
 class WorkspaceActions:
@@ -471,10 +553,11 @@ class WorkspaceActions:
 
     def __init__(self, *, output, workspace, bundle, private_manifest, record,
                  execution_interpreter, control, handle_control, save,
-                 research_provider, research_policy):
+                 research_provider, research_policy, scores_directory=None):
         self.output = Path(output)
         self.workspace = Path(workspace)
         self.bundle = Path(bundle)
+        self.scores_directory = scores_directory
         self.private_manifest = Path(private_manifest)
         self.record = record
         self.execution_interpreter = execution_interpreter
@@ -512,8 +595,10 @@ class WorkspaceActions:
             else:
                 code = action["command"] if kind_action == "terminal" else action["code"]
             try:
-                result = execute(code, workspace, readonly=[bundle],
+                extra_reads = [self.scores_directory] if self.scores_directory is not None else []
+                result = execute(code, workspace, readonly=[bundle, *extra_reads],
                                  output=directory, interpreter=execution_interpreter, case_directory=bundle,
+                                 **({"scores_directory": self.scores_directory} if extra_reads else {}),
                                  **({"terminal": True} if kind_action == "terminal" else {}),
                                  **({"control": control} if control is not None else {}))
             except BaseException as error:
@@ -536,7 +621,8 @@ class WorkspaceActions:
             directory = output / f"test-{index:03d}"
             try:
                 result = test_strategy(workspace, action["strategy"], bundle, private_manifest,
-                                       directory, interpreter=execution_interpreter,
+                                       directory, interpreter=execution_interpreter, limit=action.get("limit"),
+                                       episode_cache="learning" in record,
                                        **({"control": control} if control is not None else {}))
             except BaseException as error:
                 receipt = directory / "test.json"
@@ -559,14 +645,22 @@ class WorkspaceActions:
             return {"status": "finished", "selected_test": action["test"],
                     "patch_sha256": record["selection"]["patch_sha256"]}
         if kind_action == "stop":
-            record.update(phase="stopped", termination="model_stop", reason=action["reason"])
-            return {"status": "stopped", "reason": action["reason"]}
+            reason = {"reason": action["reason"]} if "reason" in action else {}
+            record.update(phase="stopped", termination="model_stop", **reason)
+            return {"status": "stopped", **reason}
         if kind_action == "inspect":
-            commands = record["commands"]
-            if action["command"] >= len(commands):
-                raise ValueError("No such command")
-            path = commands[action["command"]][action["stream"]]["path"]
-            return read_page(path, action["offset"], action["length"])
+            if "test" in action:
+                if action["test"] >= len(record["tests"]):
+                    raise ValueError("No such test")
+                execution = record["tests"][action["test"]]["execution"]
+            else:
+                if action["command"] >= len(record["commands"]):
+                    raise ValueError("No such command")
+                execution = record["commands"][action["command"]]
+            stream = execution.get(action["stream"])
+            if not stream:
+                raise ValueError("This execution did not produce that stream")
+            return read_page(stream["path"], action["offset"], action["length"])
         if kind_action == "research":
             index = len(record["research"])
             directory = output / f"research-{index:03d}"

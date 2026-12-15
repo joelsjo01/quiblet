@@ -15,7 +15,7 @@ Train a small pretrained language model to design experiments, diagnose learned 
 1. **Capability** (`01-capability-research.md`). Define a capability that can be distinguished from established methods.
 2. **Cases** (`02-cases-and-environment-research.md`). Build reproducible cases, independent evaluation and conventional baselines.
 3. **Investigator** (`03-model-research.md`). Select a model that can complete the task within budget.
-4. **Training** (`04-training-research.md`). Compare frozen, supervised and RL investigators once the environment yields informative outcomes.
+4. **Training** ([training and generalization study](04-training-research.md)). Compare frozen, supervised and RL investigators once the environment yields informative outcomes.
 5. **Coordination** (`05-coordination-research.md`). Evaluate orchestration when it changes the outcome. Development evidence currently favors a solo investigator with a persistent workspace.
 6. **Final evaluation** (`06-evaluation-research.md`). Freeze methods and run the reserved evaluation.
 

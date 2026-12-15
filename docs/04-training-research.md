@@ -1,0 +1,310 @@
+# Training Bonsai to repair unfamiliar models
+
+**Stage 4 · 14 December 2026.** Train Bonsai to write and revise its own repair programs. Start on the 16 GB M4 with verified demonstrations and corrections at the points where Bonsai gets stuck. Then test whether learning from the consequences of its own decisions improves unaided repairs. The original packed weights stay frozen. The [local code](../quiblet/learning) now trains separate adapters, runs the teacher and student tool loops, and independently checks submissions. Only bounded local verification has been run. No hosted teacher call or paid compute was used.
+
+**First milestone.** A reloadable Bonsai adapter independently improves recovery on a separate development update while satisfying preset gain-retention and damage limits. Give frozen Bonsai the same improved workspace, information and budget. A higher submission rate is useful, but cannot establish better repairs. One success establishes feasibility. Transfer requires repeated evidence across unrelated updates.
+
+| Order | Work | Evidence needed to proceed |
+| --- | --- | --- |
+| 1 | Repair memory, check grading, preassign case lineages | Reconstruct the recorded decisions and distinguish unchanged, rollback and harmful patches |
+| 2 | Test a local adapter and one verified demonstration in parallel | The adapter survives reload and the demonstration produces a reproducible repair |
+| 3 | Mix full examples with corrections, then remove the teacher | Fresh student attempts yield distinct, independently measured outcomes |
+| 4 | Compare paired RL with further supervised training | Better unaided repairs justify the extra compute on separate development cases |
+| 5 | Freeze the comparison and evaluate once | Report gains, losses, cost and uncertainty on protected cases, including failures |
+
+## What the latest investigation changes
+
+The [TactLM Qwen 0.5B screen](../artifacts/qwen05b-baseline/status.json) scored 1,122 questions per checkpoint. Math fell from 83 to 29 out of 192. Instruction following rose from 62 to 79 out of 192, with a conservative paired 95% interval of −1.3 to +18.6 percentage points for the gain. The observed gain deserves further checking. This [exploratory pair](../data/generated/qwen05b-open/update/qualification.json) stays in development. Keep the separate prompt-wording finding outside investigator inputs. The Qwen Coder 1.5B benchmark remains on hold.
+
+The [24-hour run](../artifacts/bonsai-qwen05b-repair-20261130/run.json) ended on 1 December with 303 turns, 204 executions, zero formal tests and no submission. By turn 112 Bonsai had recorded the regression. Its first 187 unaided turns produced no repair. After three operator interventions, its [50/50 blend](../artifacts/bonsai-qwen05b-repair-20261130/session/action-205-000.json) recovered 6/8 lost math answers and retained 4/6 gains on [14 selected practice questions](../artifacts/bonsai-qwen05b-repair-20261130/session/benchmarks/214/result.json). Those gains comprise 2/4 standard instruction questions and 2/2 extra length questions. The sample contained no answers both checkpoints got right. Both successful benchmarks used the same saved patch.
+
+Across 299 completed calls, the first token arrived after a cumulative 10.45 hours. Subsequent generation took 12.41 hours. Of the former, 8.39 hours occurred on turns with a fresh briefing. These are elapsed times from the first token in each `tokens.jsonl` and `generation_seconds` in the [session record](../artifacts/bonsai-qwen05b-repair-20261130/session/session.json). They include runtime overhead. The 303 generation calls used 98.8% of the total day including setup and interruptions. Shrinking targets alone barely addresses this run's cost. With more frequent experiments, target grading may become significant.
+
+## Carrying experiments across context rebuilds
+
+The original controller dropped a measured patch from the live prompt between [218](../artifacts/bonsai-qwen05b-repair-20261130/session/protocol-218.json) and [219](../artifacts/bonsai-qwen05b-repair-20261130/session/protocol-219.json). At [296](../artifacts/bonsai-qwen05b-repair-20261130/session/protocol-296.json) the note survived with an inaccurate interpretation and no formal test. Training against this failure alone would ask the policy to reconstruct evidence the controller discarded.
+
+The [new projection](../quiblet/continuity.py) keeps a permanent local transcript, recent reasoning where available, exact tool results on demand and a compact account of measured patches. The briefing includes the latest three measurements plus references to earlier ones. It binds a measurement to a file digest and public split. A subsequent write, rename or deletion changes file status. Commands and verified code excerpts help locate the edit. Method names remain unverified. Historical logs without per-call digests cannot establish authorship or recover overwritten bytes. Formal tests remain separate.
+
+| Fixed archive | Original uncached tokens | Projected uncached tokens | Projected reduction | Briefings before → after |
+| --- | ---: | ---: | ---: | ---: |
+| [303 repair turns](../artifacts/bonsai-continuity-validation/repair.json) | 1,248,657 | 705,562 | 43.5% | 123 → 71 |
+| [266 open turns](../artifacts/bonsai-continuity-validation/open.json) | 1,017,095 | 662,742 | 34.8% | 102 → 73 |
+
+[Replay](../quiblet/context_replay.py) retained the latest action on all 567 follow-ups and the latest available reasoning block on 299/299 and 265/265 follow-ups. Nine sampled [tokenizations](../artifacts/bonsai-continuity-validation/tokenizer-parity.json) agreed across runtimes. At turns 219 and 296 the measurements and four remaining failures are accessible. All follow-ups reuse the historical choices. These estimates cannot establish elapsed speedup, decision quality or the ability to finish.
+
+We chose a **10,000-token rebuild target** under a 15,360-token prompt ceiling. For 8k, 10k and 13k, projected repair input was 598,849, 705,562 and 1,149,790 uncached tokens, with median retained histories of four, five and eight exchanges. Removing patch summaries saved only 1,856 tokens at 10k. Omitting prior reasoning saved 120,639 but removed all 299 available blocks. Keep both for now. Compare them on matched fresh development starts. Keep the 65,536 combined device limit, native prompt precision and 8-bit attention cache transition at 16,384. A new process reloads Bonsai each turn to leave room for target execution. Only exact, version-matched prefixes resume. Control evaluations start cold.
+
+## The questions the experiment must answer
+
+The current study concerns updates with a measured regression and a useful gain. Can Bonsai invent and run an experiment on unfamiliar weights, recover more of what the update lost, and keep more of what it learned? Report repair quality and the frequency of success separately. Identifying healthy updates is a distinct capability outside this study. Compare against ordinary software and a frontier investigator where resources permit.
+
+The budget creates a practical trade-off. Repeating one case makes memorization easy. Spreading the same number of attempts across too many cases gives Bonsai few chances to learn from different outcomes on any one problem. For illustration, 48 complete investigations would average four attempts across 12 cases and fewer than two across 30. How many useful attempts we can afford remains unmeasured.
+
+## Proposed case pool
+
+| Use | Starting allocation | How to use it |
+| --- | --- | --- |
+| Train | About 9 qualified repair cases across 3 target families | Seek different gains and regressions within and across families. Sample alternative decisions within cases. |
+| Choose training settings | About 3 additional repair cases | Compare training checkpoints here. These cases supply no training reward. |
+| Final evaluation | Aim for 15 fresh repair cases | Reserve them before tuning. Freeze the investigator, workspace, budgets and scoring rules before opening results. |
+
+These counts are planning choices. A case is a checkpoint pair and its measured behavior. Repeated seeds, branches and attempts on the same pair are correlated. A single case moves a 15-case headline score by nearly seven percentage points.
+
+- Repeat a kind of regression across different families. Also give one family different problems. For example, two unrelated models might both lose instruction following after specialization, while a second update to one family breaks structured output. Qualify each claimed gain and regression on fresh questions.
+- Prefer real fine-tunes for evidence about deployment. Controlled regressions can provide cheaper, independently verifiable practice. Report the two separately. The investigator chooses its method and can write its own tools.
+- Reserve cases at three levels of difficulty: a new update in a familiar family, a familiar problem in an unseen family, and a kind of regression absent from training. Assign related checkpoint descendants and variants of the same edit together before generating examples. Separately protect the final questions within each case. Record both family and failure type so we can tell what actually transferred.
+- Add another training family when Bonsai improves on familiar models but stalls on development cases from other families. If it rarely produces a testable repair anywhere, first find out whether the bottleneck is diagnosis, writing working experiments, or producing edits that preserve the gain.
+
+**Start with a contrast.** Seek two small training updates with similar headline losses but different measured responses to restoration. For instance, a blend might work on one and erase the useful improvement on the other. Use an unrelated development update to test unaided behavior. Choose cases by documented gain and regression first. Record deliberate curriculum selection separately. Never select final cases based on which repair wins. Include natural updates before drawing conclusions about real forgetting.
+
+Before creating variants, separate checkpoint lineages and failure mechanisms. Within a case, separate qualification, public fit, public verification and independent questions by family. Training cases alone get private reward questions. Keep development checks out of gradients and teacher prompts. Keep protected final answers and lineages out of all training, tuning and teacher work. Preserve the full broad suite. Report measured starts and blind starts separately. The [screen workflow](../quiblet/screen_case.py) currently supplies public scores, so an unaided blind comparison needs an explicitly checked blind version.
+
+## What to compare
+
+Give original Bonsai and RL-trained Bonsai the same blind start on each final case. Include the supervised-only checkpoint if demonstrations were used, so we can measure what RL added. Compare with unchanged weights, rollback, a blend chosen on development data, and a stronger applicable published repair. Record which systems had access to which information. Use the same independent questions and checker for everyone.
+
+Include DG-Hard where applicable, a budget-matched search over layer restoration, and the strongest fixed teacher-written program selected on training and development cases. Give software the time saved on investigator inference. A particularly informative test is to replay that fixed program on a new update and compare it with a fresh trained investigation. Does observing the new model and revising the repair buy anything? Inspect cases where the fixed program wins too.
+
+For each case, report how many lost answers returned, how many new gains survived, how many previously correct answers broke, and whether the investigator submitted a repair, submitted unchanged weights, or stopped without a submission. Report both the chance of delivering a useful result per attempt and the quality of the submitted repairs. Keep failures in the denominator. With equal attempt budgets, look for cases where trained Bonsai produces a better trade-off or solves a harder problem. Preselect a few cases for repeat runs if resources allow. Show uncertainty across independent cases and related families. [Paired evaluation and correlated examples](https://www.anthropic.com/research/statistical-approach-to-model-evals)
+
+For a **frontier comparison** such as GPT-6.2 Astra, record the exact available model and reasoning setting. Give it the same checkpoint access, workspace tools, public examples, opportunity to debug and private checker. Declare comparable target-experiment and retry allowances. Report repair quality, elapsed time and actual cost separately. Aim to compare all three Bonsai checkpoints and conventional software on all 15 cases. If frontier inference on all 15 is unaffordable, choose a subset covering the three difficulty levels **before** seeing any system’s results.
+
+## Why this research question is still open
+
+The repository began on 16 October with a different research proposal. The retained Stage 1 investigation document dates the Quiblet capability study to **11 November 2026** (Git commit `4178754`, historical file `docs/01-capability-research.md`). This dates our work internally. The following primary sources document what other groups had already done or subsequently reported.
+
+| Public work | Overlap and consequence for Quiblet |
+| --- | --- |
+| [Spectral Unforgetting, 19 May](https://arxiv.org/abs/2605.20296) | Directly targets the recovery of forgotten capabilities while preserving fine-tuning gains. Its DG-Hard method uses the original and adapted weights. Include it as a conventional comparator where applicable. |
+| [Training Alignment Auditors via Reinforcement Learning, 26 August](https://arxiv.org/html/2608.25460v1) | Trains an investigator and tests transfer in behavioral auditing. At matched rollout counts, one versus five target families differed by under one composite point on average. Including clean targets substantially reduced false alarms. This motivates balancing case types. It does not determine an optimal pool size for weight repair. |
+| [MIT’s Sparks of Weight-Space Programming, 2 November](https://rikiyat.github.io/blog/weight-space-programming/) | Shows that a language-model agent can read and write neural weights. That broad capability was public before Quiblet’s documented Stage 1 work. |
+| [WSP-Gym, repository version dated 13 November](https://github.com/emeraldant/WSP-Gym/tree/d050d16dda5ed3243f5c59d115e931e44ef3da53) | The closest overlap. Supervised training followed by RL taught an open model to emit short weight edits for small networks. The authors tested healthy controls and unseen faults. With immediate answers, primary repair success rose from 0.2% to 82.9%. The untrained model reached 75.6% when allowed extensive reasoning. On eight tested layers of a real Qwen model, their trained editors failed to beat random edits. This is exactly why Quiblet must measure repair quality, transfer and cost separately. |
+| [Bolla et al., 19 November](https://arxiv.org/abs/2611.25613) | Across five language models, a feedback-guided editor chose weight-repair recipes for controlled faults. Fixed projections or automated search matched or beat it in several settings. A successful edit alone is weak evidence of investigator value. |
+| [Blind diagnosis and repair in vision models, 21 November](https://arxiv.org/abs/2611.28781) | The authors report 15 of 15 repairs on five fault types outside their scripts’ coverage, compared with 4 of 15 for the script, and no edits on 21 fault-free models. Testing unfamiliar failure types and healthy controls already has precedent. |
+| [Bench the Weights, 27 November](https://arxiv.org/abs/2611.37936) | Frontier agents often undo useful partial edits on planted multi-fault problems. Preserve intermediate programs and judge completed repairs. |
+| [ALTER, 10 December](https://arxiv.org/abs/2612.16706) | A frontier agent writes programs to reduce forgetting in robot policies after adaptation. The frozen programs transfer across tasks. This strengthens the case for evaluating a fixed program alongside a trained investigator. |
+
+The broad idea of training one model to repair another has been demonstrated. The specific claim worth testing is whether RL improves a **small investigator’s ability to design experiments and produce reusable, selective repairs for real fine-tuning regressions on unfamiliar language models**. A convincing result would preserve useful gains and outperform the original investigator and strong conventional repairs under comparable resources. The reviewed work leaves that question open. Quiblet has yet to demonstrate it.
+
+## How teaching works without a live chat
+
+Quiblet runs the queue on the Mac. It owns the state, executes code inside the existing workspace and checks the result independently. A teacher is a replaceable source of proposed actions. The operator can close the chat. The Mac must be awake for local work, with durable checkpoints for interruption and restart.
+
+1. **Collect two kinds of examples.** Get full investigations from an empty workspace, including alternative approaches and failures followed by successful revisions. Also collect expert continuations from actual Bonsai training states. Prioritize a known regression with no edit, a traceback, a repair that erased gains, and a promising patch that still needs a reusable program. Sample ordinary states too. These are collection triggers, never prescribed steps for the investigator.
+2. **Ask for an action.** Give the teacher only the public training state available to Bonsai. Request an executable tool call, Python program or revision with a brief testable prediction when useful. Quiblet executes it and returns the actual observation. Repeat as needed to reach `test` and `finish`. No privileged diagnosis, invented results or hidden teacher reasoning. Permit new methods, including activation-guided experiments, selective restoration, spectral filtering and projections that protect useful behavior.
+3. **Prove it works.** Screen with nested public samples containing losses, gains and previously stable correct answers. Expand to broad checks for finalists. Measure actual generated batches. [Benchmark 214](../artifacts/bonsai-qwen05b-repair-20261130/session/action-214-000.json) reported 14 questions but generated 55. Replay the program on clean weights without supplying its earlier patch, verify the regenerated tensors and grade on independent training questions. Retain failures for analysis. A verified mechanical fix can teach debugging. Only a passing full repair counts as a successful demonstration.
+4. **Train by example.** For each decision, render the exact Bonsai prompt and desired next action in its native tool syntax. Increase the probability of the verified assistant response. Mask prompts, tool observations, hints, failed student prefixes and padding. Supervise the actual calls, code and end-of-action tokens. Check token boundaries, the thinking-to-action transition and round-trip parsing on real prompts. Never silently truncate a result. Compare a matched action-only format with native thinking if the training and generation prefixes diverge. Balance cases and decisions so long scripts and duplicate prefixes do not dominate.
+5. **Remove help.** After the first supervised fit, run fresh student investigations on training cases, correct recurring mistakes, then refit. Keep the teacher disconnected on development and final attempts. Compare full demonstrations alone against a mix with corrections at equal supervised-token budgets if resources allow. Keep a frozen checkpoint before every update.
+
+[On-policy Expert Corrections](https://arxiv.org/html/2512.14895v1) found that mixing whole demonstrations with corrections improved a 32B coding agent by 4.6 percentage points over a similarly sized demonstration set. Masking the student prefix mattered. [SWE-OPD](https://arxiv.org/abs/2611.21020) shows the potential of cached teacher distributions and a failure where repetition worsens as loss falls. We can start with visible actions and verified outcomes without requiring teacher logits. These studies concern coding, and their data volumes greatly exceed ours.
+
+### Teacher options and controls
+
+- **Offline first.** Human-authored or conventional programs can provide executable examples of debugging, testing and submission. An open teacher candidate is [Qwen3.6-27B](https://huggingface.co/Qwen/Qwen3.6-27B) on suitable authorized hardware. Test each teacher on an end-to-end training repair before scaling. A library of fixed examples alone is unlikely to teach adaptive investigation.
+- **Optional API.** For a permitted and approved use, start with a capable teacher such as [GPT-6.2 Astra](https://developers.openai.com/api/docs/models/gpt-6.2-astra) on difficult cases. Compare [Sol](https://developers.openai.com/api/docs/models/gpt-6.2-sol) on matched corrections by cost per independently useful result. Use [Responses function calling](https://developers.openai.com/api/docs/guides/function-calling) for sequential work and [Batch](https://developers.openai.com/api/docs/guides/batch) for independent requests that can wait. A batch cannot see the outcome of an earlier request until Quiblet executes it.
+- **Scope.** Check [permitted use](https://openai.com/policies/usage-policies/) and the [applicable agreement](https://openai.com/policies/services-agreement/) before using hosted outputs for training. OpenAI restricts training material and feedback for models intended as alternatives to or substitutes for its models or services. If permission is unclear, use appropriately licensed independent demonstrations. Use the supported API for automation.
+- **Cost and isolation.** Only the local broker can read credentials. Send minimized public training inputs, never checkpoint files, credentials, the project checkout, development results or protected data. Treat returned code as untrusted. Record model, settings, request identity, tool events, bytes, usage and provenance. Deduplicate jobs and reconcile uncertain requests before retrying. Reserve the worst-case cost before dispatch, including retries, and stop on stale prices or unknown remaining funds. Use a provider hard cap as backup [where available](https://help.openai.com/en/articles/9186755-managing-projects-in-the-api-platform).
+
+## Can we update Bonsai on 16 GB?
+
+**Implemented adapter.** Freeze all of [the actual packed model](../quiblet/bonsai.py) through the last attention residual. Fit rank-8 [LoRA](https://arxiv.org/abs/2106.09685) adapters in parallel with the final feed-forward gate, up and down projections. The installed MLX-LM helper targets standard linear classes. Quiblet's rotated matrices need an explicit adapter using the original input alongside the unchanged packed operation. Preserve the rotations and save the adapter separately.
+
+For fixed input tokens, that residual is independent of these adapters. Run the frozen prefix once. Cache the residual at each position predicting a supervised token, unload the prefix and optimize the final feed-forward network through the real normalization and output head. Compute full-vocabulary cross-entropy in small chunks. The head and original weights remain frozen. The sampler records the same features during fresh RL sampling so the optimizer can skip the frozen prefix. Generation itself still needs all 27B parameters.
+
+| From the pinned pack and local source | Size or implication |
+| --- | --- |
+| Packed language weights | 7.67 GB of tensor data. The recorded MLX peak during investigation was 10.96 GB. |
+| Final feed-forward weights, two norms and output head | About 433 MB of tensor data before activations, gradients and runtime overhead |
+| Three rank-8 adapters, widths 5,120 and 17,408 | 540,672 trainable parameters |
+| 10,000 retained residuals at native FP32 | 204.8 MB plus IDs, log probabilities and headers |
+| Scoring all 15,360 positions over 248,320 tokens at FP16 | 7.63 GB just for logits. Materialize only the current chunk. |
+
+These are decimal sizes from the local safetensors header, [configuration](../data/cache/investigators/bonsai-2-27b-mlx/config.json) and recorded inference. The [numeric acceptance check](../artifacts/learning-bonsai-probe-2/probe.json) on the real M4 pack passed in 31.3 seconds with 8.19 GB peak MLX allocation. All 248,320 logits at the checked position matched with a zero adapter. Four masked label positions matched full computation. The checked derivative was −0.01379 by autodiff and −0.01373 by central difference. All six factors and Adam state matched uninterrupted step three after reload. Eight residual rows across four cold and cached decisions agreed exactly, including an opening restore after a rebuild. The two five-token arms matched native sampling across a forced early 8-bit transition. Changed likelihoods were rejected.
+
+A separate [worker integration check](../artifacts/learning-verified-worker/probe.json) loaded the revised fixture adapter, generated two different 48-token draws through cold and warm caches, verified all 96 sampled probabilities exactly, and made a disposable policy update. Both arms used **assigned advantages**. The success-only refit worker processed exactly 45 of 48 positions after a synthetic three-token offset. An earlier seven-token check produced identical draws, so contradictory rewards for identical prompts and actions now fail batch admission. Full-window memory headroom and improvement on new tasks remain unmeasured.
+
+**Capacity risk.** A final feed-forward adapter can change which action is likely but has limited ability to change information gathered earlier. If it learns syntax alone, compare a deeper adapter on the same examples. Cache the entire sequence entering the trainable blocks with the correct masks and positions. Token-only caching stops being valid across trainable attention. Escalate to wider layer coverage on an authorized GPU if that improves development repairs per cost. [AutoFreeze](https://arxiv.org/abs/2102.01386) illustrates the risk of freezing too much. [Bonsai-JEV](https://huggingface.co/dakebakery/Bonsai-JEV-mlx) reports adapter inference on an M4, while [Aitherium](https://chat.aitherium.com/blog/fine-tuning-bonsai-2-27b-end-to-end) reports generative LoRA training on one 80 GB GPU with a different runtime.
+
+### What happened in the local trial
+
+The [scripted demonstration](../artifacts/learning-verified-study/jobs/demo/attempt/grade/assessment.json) edited one output-head column in a constructed target. From clean weights it recovered 24/24 losses, retained 24/24 gains and broke 0/24 stable answers on separate questions. This is a deliberately simple known solution. Independent checks also exercise nonempty identity, rollback, a 50/50 blend, harmful changes and an unchanged submission. A nonempty identity patch must reproduce the updated endpoint. We discarded the initial synthetic fixture because distinct strings mapped to identical inputs. The replacement verifies tokenized partitions.
+
+A [bounded real rollout pair](../artifacts/learning-pair-5/validation/study.json) used one supervised update and seeds 121 and 232. Both arms spent three turns listing, reading or searching and submitted nothing. Both earned zero. The learner skipped the tied update, and the same-data control had no successful student actions. The complete pair job took 505 seconds during other local testing. Bonsai sampled 683 tokens and reused 16,128 of 26,223 input tokens. Both arms hit the 4,096-token latest checkpoint followed by a 3,968-token opening restore. Restart reproduced the same study digest. This checks collection, context continuity, scoring and the no-update decision. No policy-gradient gain has been measured.
+
+That pair predates the final label mask and explicit turn countdown. It included three template-transition tokens per decision. The revised SFT path keeps these as conditioning and trains only the verified tool call and end token. The remaining turns appear at the opening and subsequent updates, with the same allowance visible to both actors. A mismatched briefing failed the independent audit during development. The checker now reconstructs the countdown and rejects a tampered value.
+
+The [revised fit](../artifacts/learning-verified-study/jobs/fit/update/checkpoint.json) trained on 138, 38 and 25 labels across write, test and finish. The second and third decisions reused 4,096 and 4,352 prompt tokens. One full-batch update took 179.5 seconds inside the worker, including prefix extraction, with 9.57 GB peak MLX allocation. A separate [drift-only check](../artifacts/learning-verified-worker/drift/checkpoint.json) set both advantages to zero and compared the behavior adapter to a different frozen adapter. Mean divergence was 0.00000356 per token and the penalty produced a nonzero gradient. This checks the penalty path, without establishing how much drift is desirable.
+
+We appended a [second real pair](../artifacts/learning-verified-study/study.json) to that finished study without retraining. The two seeds each received six turns and 900 seconds with the standard context settings. Both timed out on turn four after listing and reading files. Neither tested a program. Both counted as failures. Because the deadlines interrupted generation, neither entered the policy gradient. One partial response contained 445 tokens. No RL or matched refit step ran. The pair job took 1,814 seconds. Across both attempts, 25,088 of 63,421 input tokens came from exact caches. Both temporary caches were released. Restart reproduced the entire result byte for byte. Times include competition from ongoing local tests. Reported MLX allocation excludes host memory.
+
+These are two engineering trials with different budgets and masks on one constructed problem. There are **zero verified student repairs and zero updates driven by differing repair rewards**. Timeouts can bias training toward short attempts. Always report excluded draws and count all evaluation failures. The next data collection should include corrections from committed student states before spending more compute on fresh full-length attempts.
+
+### Cost of file reads
+
+The longer pair requested four files per arm without specifying a length. Two raw pages in one answer can dominate prefill. As a follow-up, we exposed optional `read_page_characters` at the study root. It changes only the default for `read`. Explicit lengths up to 16,000 characters, continuation via `next_offset`, command logs and archived results remain available. Historical studies used 12,000. For the next pilot, compare 2,048 and 12,000 on matched starts and count follow-up reads, time to first test and independent outcomes.
+
+| Default characters | First arm, prompts 3 and 4 | Second arm, prompts 3 and 4 |
+| ---: | ---: | ---: |
+| 12,000 | 11,997 and 10,975 | 10,178 and 12,796 |
+| 8,192 | 10,596 and 9,789 | 9,282 and 10,820 |
+| 4,096 | 8,828 and 7,744 | 8,107 and 7,967 |
+| 2,048 | 7,148 and 6,704 | 6,793 and 6,418 |
+
+[Fixed-message tokenization](../artifacts/learning-paging-review/fixed-page-counts.json) reproduced all original IDs and reduced the four rendered prompts from 45,946 to 27,063 tokens at 2,048 characters. This 41.1% reduction holds future requests and the retained history fixed. It cannot predict rereading, new actions, end-to-end speedup or repair quality.
+
+The first [2,048-character calibration](../artifacts/learning-paged-study/study.json) used [this study file](../artifacts/learning-final-fixture/paged.json). Its 201-label SFT step took 183.9 seconds in the worker and peaked at 9.57 GB of MLX allocations. The [real worker check](../artifacts/learning-paged-worker/probe.json) passed likelihood replay, masked refit and drift-only tests. The calibration used scripted write, test and finish actions, so it checks compatibility with the new tool schema. Its effect on student behavior remains open.
+
+### Independent audit on 15 December
+
+The [expanded M4 check](../artifacts/learning-audit-numerics/probe.json) compared one directional derivative per trained LoRA matrix with central differences using an independent double-precision cross-entropy calculation on the model logits. The largest relative discrepancy across six directions was below 0.018%. A separate analytic check exercised positive and negative advantages, top-p and top-k cutoffs, token suppression, temperature and nonzero reference KL. The largest absolute error across the four small examples was below 0.000000052. Both are numerical checks with synthetic labels.
+
+The failure tests exposed several ways to bias a comparison. The revised study applies the following rules.
+
+- A failed host worker can invalidate a trajectory even if a later tool call succeeds. A malformed student patch or program remains a student error. Failed commands supply no imitation labels. Refit accepts both native reasoning transitions and both stop tokens.
+- Candidate caches belong to each investigation. Both continuations inherit the same sealed prefix cache files, including their contents and permissions. Later measurements in one arm cannot shorten the other arm's work. Device KV state is rebuilt independently. Duplicate prefix requests under another name are rejected.
+- The registry compares normalized prompts, rendered tokens and staged weight shard hashes across cases. These checks cannot identify all paraphrases, repacked weights or undeclared training ancestry. The operator must still assign lineages and mechanisms before collection.
+- A simulated catalog worker returned different results for the same underlying answers. Previously a changed patch could earn credit in that situation. Before crediting an edit, the checker now reproduces both original and updated endpoints through the candidate runner on both public and independent development questions. The first calibration can cost two extra passes per partition. A matching calibration receipt permits reuse. Live parity on a newly qualified catalog pair remains unmeasured.
+
+In the [fresh calibration](../artifacts/learning-audit-study/study.json), the scripted repair again recovered 24/24 losses, preserved 24/24 gains and caused no damage on the 24 stable answers. The grader excluded the assisted rollout from RL. SFT used 201 labels in 137.8 worker seconds and peaked at 9.57 GB of MLX allocations. The [worker test](../artifacts/learning-audit-worker/probe.json) replayed all 96 sampled probabilities exactly, fitted 45 suffix tokens and measured nonzero drift against a different reference. Its advantages and label boundary were synthetic.
+
+All 313 tests passed in 657 seconds. The 90 Python source, test and JSON configuration files matched the [calibration manifest](../artifacts/learning-audit-fixture/tested-files.json). Restart produced a byte-identical study summary. Direct restarts of the SFT, RLOO, refit and drift workers also preserved their manifests, adapters and optimizer states. On disposable copies, registration rejected eight changes covering lost intents, sessions and results, a changed grade, an empty checkpoint, a modified result with a recomputed digest and a stale summary chain. These checks detect inconsistent records. They assume a trusted local store and do not authenticate a coordinated rewrite of all records.
+
+Use the latest calibration for a restart check in this checkout. Keep a study at its original path. Its receipts contain absolute paths. Older studies pin their original sources and cannot resume under changed code. Their archived results remain available for inspection.
+
+```sh
+.venv/bin/python -m quiblet.learning status artifacts/learning-audit-study
+.venv/bin/python -m quiblet.learning run artifacts/learning-audit-fixture/paged.json artifacts/learning-audit-study
+```
+
+## Reinforcement learning from executed repairs
+
+**Choice to test first.** Use two independent continuations from the same training state and [REINFORCE with a leave-one-out baseline (RLOO)](https://arxiv.org/html/2402.14740v1). Start when the supervised policy can produce different, independently scorable outcomes across several states. A pair is the smallest useful within-state comparison. It is noisy. Accumulate pairs from different cases before updating. This is a cost-driven choice. No study establishes an optimal algorithm for Quiblet.
+
+1. Restore the exact model-visible history, workspace, prior public measurements, clean target, tool versions, environment and remaining budget. Use independent sampling seeds. Test restoration against a recorded continuation first. Treat old development logs as replay fixtures only. A transcript alone cannot restore overwritten files. Collect fresh training snapshots as needed.
+2. Sample both continuations from the same current Bonsai checkpoint. Allow the real multi-turn tool loop to reach submission or the same declared limit. Branch near early diagnosis, failed edits, ambiguous results and final selection. Mix in clean starts throughout and shift toward them as performance improves. A historical start defines a conditional training problem. Only a fresh start measures the full investigator.
+3. Grade both frozen programs from clean weights on the same independent training panel. Keep final and development results inaccessible. Cache identical patch measurements while still checking program reproducibility. Account for shared history once. Replay promising programs on compatible training updates to expose brittle shortcuts. Distinguish transfer of a program from fresh investigation.
+4. For rewards `u₁, u₂`, use advantages `u₁ − u₂` and `u₂ − u₁`. Take a single policy step per fresh batch with fixed global scaling and gradient clipping. Weight each sum of sampled log probabilities by its advantage. Exclude shared prefixes, teacher actions and tool observations. For a small drift penalty toward supervised Bonsai, compare full distributions before top-k or top-p truncation so an excluded token cannot cause infinite divergence. Track length, repetition, policy drift, differing outcomes per hour, peak memory and development quality. Ties give no relative signal. Keep them in the accounting.
+5. [Recording](../quiblet/learning/adapter.py) is limited to the training path. Bind token IDs, native residuals, behavior probabilities, policy version, prompt, sampler, seed and cache history to the attempt. Include thinking, rejected actions and EOS in the policy gradient. Reproduce token suppression, top-p then top-k filtering, temperature and renormalization on the realized support. The [optimizer](../quiblet/learning/update.py) uses one position at a time for exact online replay. Reject mismatches before committing any update. Tied pairs stay in the divisor and supply no gradient or drift term.
+
+### What gets rewarded
+
+On separate training questions, count three disjoint groups of binary outcomes. Let **R** be the fraction of lost answers recovered, **G** the fraction of new gains retained, and **D** the fraction of answers correct at both endpoints that the patch breaks. Count related questions by family and report each behavior. The current [newly wrong count](../quiblet/public_scores.py) includes erased gains. Subtract those before computing stable damage. Preserve continuous scores and guard thresholds separately. Insufficient evidence or an empty required group makes a comparison inconclusive. Never treat missing data as perfect preservation.
+
+A first training utility to test is **R × G × (1 − D)** for replayable submissions meeting predeclared retention, accuracy, critical-item, side-effect and resource constraints. Otherwise give zero. Keep the independent success rule, including minimum recovery, fixed and report its components. Verify rankings on rollback, unchanged, harmful and known selective repairs before learning. No points for naming a method, calling a tool, producing a long explanation or making a premature submission. Separate infrastructure failures from policy failures and account for both.
+
+### Why these choices
+
+| Alternative | Decision and reason |
+| --- | --- |
+| Full fresh investigations for every sample | Keep them for end-to-end learning and evaluation. The [earlier run](../artifacts/bonsai-qwen05b-open-20261130/session/session.json) used 192,196 output tokens in 266 turns. A median eight-turn segment used about 5,050. [SPROUT](https://arxiv.org/html/2610.14405v1) restored both agent and environment on coding tasks. It reports 32–52% of independent-attempt tokens at inference and a 13.9-point training advantage with 2,115 tasks and eight B300s. Our savings are unknown. |
+| Single-turn rewards or a reward for every improvement | Avoid optimizing proxies that miss repeated inspection, damage or failure to finish. [A tool-use study](https://arxiv.org/abs/2612.11854) found multi-turn execution critical. [Code-reward experiments](https://arxiv.org/abs/2605.02944) found that denser scores can favor partial solutions. |
+| [PPO or larger GRPO groups](https://arxiv.org/abs/2402.03300) | A learned critic adds memory and another training problem. Larger groups buy more comparisons at higher rollout cost. With two samples, standardizing by group spread nearly erases the difference between a narrow and decisive win. Revisit group size if measured variance warrants it. |
+| [DPO](https://arxiv.org/abs/2305.18290), rejection sampling or more supervised training | Use additional verified supervised training on successful continuations as the principal equal-data control. Try preference optimization only with trustworthy, comparable pairs. The decisive comparison is what RL adds on fresh cases at matched cost. |
+| All branches fail, or only blends appear | Diagnose the shared failure. Get a verified correction, run unguided attempts again and keep assistance out of the policy gradient. [SPLICE](https://arxiv.org/abs/2611.34777) motivates targeted rescue. [PivotOPD](https://research.nvidia.com/labs/lpr/pivotopd/) gained 3.2 points on SWE-Bench Verified. In [SWE-Gym](https://arxiv.org/html/2412.21139v2#S4.SS2), adding 868 student successes to 491 demonstrations reduced Lite performance from 15.3% to 8.7%. A [ten-method comparison](https://arxiv.org/abs/2610.19789) found no consistent self-distillation winner. |
+
+## Cost and decision order
+
+- **Next, no external spend.** Measure a full, natural training case from state capture to independent grade and reload after authorization. Record investigator input and output time separately. Time to a better verified repair is the optimization target.
+- **Check existing entitlements before paying.** [API billing is separate](https://help.openai.com/en/articles/9039756-managing-billing-for-chatgpt-and-the-api-platform). Some [eligible subscriptions](https://help.openai.com/en/articles/20001626-api-credits-benefit-for-eligible-chatgpt-subscriptions) include claimable API credits. Verify the receiving organization, remaining balance and expiration. No access, credits or authorization are assumed.
+- **Optional teacher pilot after approval.** At the linked short-context Standard rates, a request with 12,000 uncached input tokens and 3,000 total billable output tokens costs $0.216 on Astra 6.2 or $0.054 on Sol 6.2. Twenty such requests cost $4.32 or $1.08 before extras. They could produce zero verified demonstrations. Include [reasoning tokens](https://developers.openai.com/api/docs/guides/reasoning), tool charges, failed requests and taxes. Start with a proposed **$5 all-in ceiling**, subject to separate authorization and remaining funds. Compare cost per accepted demonstration, then the effect on unaided performance.
+- **Cloud only for a measured bottleneck.** Check [eligible student access](https://git.chalmers.se/karppa/minerva/-/raw/main/README.md) first. [RunPod](https://www.runpod.io/pricing) lists an A100 PCIe 80 GB at $2.09/hour before overhead. The [publisher's 4090 speed](https://huggingface.co/prism-ml/Ternary-Bonsai-2-27B-mlx-2bit#cross-platform-throughput) measures short generations. Verify same-model parity, tool calls, update and reload before moving work. Include staging, idle time, storage, shutdown, failures and tax. Never leave a rented accelerator waiting on a slow Mac or a queued teacher.
+- **Protect evaluation.** At the latest duration, 15 cases × 3 policies × 24 hours would take 45 local days, with no repeats. Price the matched comparisons before scaling. Reserve their measured cost first, including failures. Reduce the number of cases transparently if necessary, preserving split integrity, baselines and the full benchmark. The initial budget is USD 100 with a standing EUR 100 total ceiling. Apply both limits after prior spending and currency conversion. [Budget](PROJECT.md)
+
+**Decision rule.** If the adapter cannot reproduce native behavior, fix that first. If it only improves completion, test deeper adaptation and contrasting demonstrations. If unaided repairs improve after supervision, compare RL with the saved supervised checkpoint and the same-data control. If RL adds nothing, retain the stronger checkpoint and report the null result.
+
+## Operating the local study
+
+Use one foreground job on the M4. Keep other memory-heavy apps closed when convenient. Leave the machine awake and plugged in. The queue runs without a chat session. It alternates investigator generation, target execution, private grading and optimization. Worker memory uses the device recommendation and a bounded allocator cache. Peak MLX allocation excludes other processes and macOS. Check Activity Monitor for swap and memory pressure before increasing context or attempt budgets.
+
+### Verify this installation
+
+After the [local setup](../README.md#try-the-workflow-locally), use new output names. The first command checks the real model numerically. The second builds a tiny **constructed** training case with separate rendered inputs for each partition. Omit `--pair` for the faster demonstration and SFT check.
+
+```sh
+.venv-mlx/bin/python -m quiblet.learning.probe \
+  --model data/cache/investigators/bonsai-2-27b-mlx --output artifacts/numeric-check
+PYTHONPATH=. .venv/bin/python tests/learning_fixture.py artifacts/fixture --pair
+.venv/bin/python -m quiblet.learning check artifacts/fixture/study.json
+.venv/bin/python -m quiblet.learning run artifacts/fixture/study.json artifacts/calibration
+.venv/bin/python -m quiblet.learning status artifacts/calibration
+PYTHONPATH=. .venv/bin/python tests/learning_worker.py \
+  artifacts/calibration/jobs/fit/update/checkpoint.json artifacts/worker-check
+```
+
+The optional pair has three turns, 480 seconds per attempt and a deliberately short device window. It tests failure accounting economically. The final worker check is separate and deliberately uses synthetic advantages and a synthetic label boundary to exercise both optimizers even if the pair ties. Use the standard configuration for research. Keep these disposable adapters separate from real studies.
+
+### Register data before sampling
+
+Use [prepared cases](cases.md). Register every related lineage and mechanism in a single split before creating variants. A training or development panel needs new independent questions, disjoint from qualification, public practice, verification and the original private check. Never repurpose the private check as a reward panel. Panel validation compares IDs, families, normalized prompts, available source identities and rendered tokens. Researchers must also review semantic duplicates and lineage labels. Final entries contain metadata only and are inaccessible to training.
+
+For a causal pair, prepare a JSON list of additional labeled rows in suite format. The existing contract applies. The following example permits no stable damage. Choose this bound before collection.
+
+```sh
+.venv/bin/python -m quiblet.learning.cases data/generated/example/update \
+  artifacts/independent-train.json --split train --rows examples-train.json --max-stable-damage 0
+```
+
+For catalog cases supply `--screen PATH --contract FILE` in place of `--rows`. Use a separate completed screen with `profile.learning_split` declared before preparation. Only its development partition provides independent measurements. Catalog qualification checks both original public endpoints, including sufficient independent families, before investigator or control runs. Full live catalog parity remains to be demonstrated on a new case.
+
+Combine each command's printed fields with `id`, `family`, `lineage`, `mechanism` and `kind` (`natural` or `constructed`). Save the objects in `{"version":1,"cases":[...]}` as `registry.json`. Final objects use these labels plus `"split":"final"` and no paths. The generated calibration registry shows the exact shape. Never include API keys in the registry, config or study.
+
+### Declare the work
+
+Study paths resolve relative to the JSON file. The example below assumes a file at the checkout root and registered cases named `train-a` and `dev-b`. The two teacher objects are symbolic references in this example. Replace each string with a complete inline object as described below. The calibration generator writes a directly executable plan with a scripted teacher.
+
+```json
+{
+  "version": 1,
+  "model": "data/cache/investigators/bonsai-2-27b-mlx",
+  "config": "configs/investigator_bonsai_from_scratch.json",
+  "cases": "registry.json",
+  "wall_seconds": 3600,
+  "max_turns": 24,
+  "jobs": [
+    {"id":"demo","kind":"teach","case":"train-a","teacher":"DEMONSTRATION"},
+    {"id":"first","kind":"sft","examples":["demo"]},
+    {"id":"fork","kind":"prefix","case":"train-a","policy":"first","turns":4,"seed":31},
+    {"id":"correction","kind":"teach","case":"train-a","prefix":"fork","teacher":"CORRECTION"},
+    {"id":"fit","kind":"sft","examples":["demo","correction"]},
+    {"id":"rl","kind":"rloo","policy":"fit","pairs":[
+      {"case":"train-a","prefix":"fork","seeds":[101,102]},
+      {"case":"train-a","seeds":[103,104]}
+    ]},
+    {"id":"matched","kind":"refit","policy":"fit","source":"rl"},
+    {"id":"software","kind":"controls","case":"dev-b"},
+    {"id":"dev","kind":"evaluate","case":"dev-b","seed":501,"policies":["base","fit","matched","rl"]}
+  ]
+}
+```
+
+- A scripted teacher is `{"provider":"scripted","actions":[...]}` with real native tool arguments. A single action might be `{"action":"test","strategy":"repair.py","limit":2}`. The example [fixture](../tests/learning_fixture.py) writes, tests and selects a strategy. Corrections begin after the last committed student turn. The teacher never labels the student prefix.
+- SFT starts at base unless a supervised parent is specified. The example fits the mixed corpus from base to avoid counting the first demonstration twice. Weight unique actions equally within each case, then give cases equal mass. Prompts, observations, failed tool actions, the artificial thinking closure and padding receive zero supervised loss. Only independently successful submissions supply labels.
+- Prefix jobs save the actual mutable files and action history. Both students branch from the untouched snapshot. A separate copy goes to the teacher. Old development logs cannot enter this path. An exhausted or unusable prefix skips its dependents. Fresh arms have distinct seeds, matching first prompts, identical remaining budgets, a clean target and the same policy. Wall-clock time can change subsequent observations.
+- RLOO takes one update per fresh batch. The fixed default divisor is 2 × eligible pairs × 1,024. The first supervised policy is the KL reference. Additional RLOO jobs can consume the previous RL checkpoint with new draws. Defaults are rank 8, Adam, SFT rate 0.0001, RL rate 0.00001, norm clip 1, KL coefficient 0.001, one SFT epoch and eight supervised positions per chunk. Override in `settings` using [the actual defaults](../quiblet/learning/plan.py). These are starting choices.
+- The `refit` control starts at the same parent and uses verified student successes from those exact pairs. It learns the tool-call suffix through EOS using saved residuals. Record its own optimization time and number of labels. It shares rollout data with RL, so count collection once for the study and charge it to both methods when comparing standalone cost.
+- Inconclusive or interrupted arms exclude the pair. A policy stop without submission scores zero. A tied batch or empty refit keeps the parent and records an alias. Evaluation skips duplicate weights. A worker fault cannot supply a negative reward. Investigate it before continuing. Controls measure unchanged weights via a nonempty identity patch, full rollback and the best public blend from 25%, 50% and 75% reference weights. Published methods and a larger method search remain separate experiments.
+
+### Run and supervise
+
+```sh
+.venv/bin/python -m quiblet.learning check study.json
+.venv/bin/python -m quiblet.learning run study.json artifacts/study
+.venv/bin/python -m quiblet.learning status artifacts/study
+```
+
+Use the status command from another terminal. It reports committed results, the active job, recorded token and time totals, peak allocation and reward differences without displaying the conversation. The host can create `artifacts/study/PAUSE` for a clean pause after a committed turn or job. Remove that marker and rerun the identical command. Use `STOP` for hard cancellation. In-flight work may need manual reconciliation. Never erase an uncertain paid request to force another attempt.
+
+The study records source hashes, input identities, individual job intents, sessions, grades and optimizer state. Resuming verifies prior progress against the job chain, session and grade receipts, sealed pauses and complete checkpoints. Interrupted local checks are preserved before a fresh local retry. To extend a **finished** queue, append jobs to the same plan and pass `--append-jobs` once. The existing job list, source, study settings, model and registry must match. This lets a supervised checkpoint produce new student draws after review. Register any adaptive extension and avoid repeatedly tuning on development scores.
+
+See `jobs/ID/update/checkpoint.json` for the adapter, optimizer, checksums, gradient and drift diagnostics. Use `study.json` for comparisons and exclusions. For a pooled analysis, pass a JSON mapping from each policy name to its list of assessment file paths to `.venv/bin/python -m quiblet.learning.evaluation arms.json pooled.json --baseline base`. Use matched case and seed sets. Inspect both case-mean differences and leave-one-related-group-out sensitivity. Keep actual elapsed time including pauses separate from recorded worker time.
+
+### Optional hosted teacher
+
+Only after permitted use, public-data export and the remaining project budget have been approved, supply an inline teacher object with `provider` set to `openai`, `model` set to `gpt-6.2-sol` or `gpt-6.2-astra`, `effort`, `max_output_tokens`, `budget_usd`, `budget_eur`, `eur_per_usd`, `overhead_factor` and `prices_valid_until` (UTC date, at most seven days ahead). Both budget values are total caps for the shared teacher ledger after subtracting spending elsewhere. Ledger spending is deducted automatically. Recheck [pricing](https://developers.openai.com/api/docs/models/gpt-6.2-sol), [cache charges](https://developers.openai.com/api/docs/guides/prompt-caching), currency conversion, taxes and the [applicable agreement](https://openai.com/policies/services-agreement/) before authorizing a pilot.
+
+Set `OPENAI_API_KEY` only in the launching environment and add `--allow-paid-teacher` to the run command. Hosted calls use a filtered view of public training observations and workspace code. The key stays out of worker environments and artifacts. The [broker](../quiblet/learning/teacher_api.py) counts tokens, reserves the worst case, records usage in `artifacts/teacher-ledger.jsonl` and refuses uncertain repeats. A network failure after dispatch requires matching the recorded client request ID with provider records before any further calls. Simulated transport tests cover cancellation, budget and ledger failures. No live request has been made.
+
+Keep the ledger together with `artifacts/teacher-ledger.jsonl.head`. The latter records a count and checksum to detect dropped transactions, including loss of an entire paid request. An inconsistent pair blocks dispatch. Loss or rollback of both files together cannot be detected locally. Reconcile with provider records before resuming after any restore. Identical settled requests are deduplicated across jobs and studies.
+
+If reviewed prices expire during an unfinished study, leave its plan intact. After rechecking the rates and obtaining renewed authorization, pass `--renew-teacher-terms terms.json` alongside the paid flag. The file must contain exactly `prices_valid_until`, `eur_per_usd`, `overhead_factor`, `budget_usd` and `budget_eur`. Both caps must be at or below their registered values. The renewed terms apply to the current invocation and are recorded with each reservation. They cannot change the model, reasoning effort or generation limit.

@@ -125,7 +125,11 @@ def test_qualified_bonsai_first_turn_and_adjustable_benchmark(prepared, tmp_path
     team = team_investigator.Team(config, model, directory, tmp_path / "session")
     try:
         prompt = team.pinned("lead")[1]["content"]
+        assert prompt.startswith("Investigate the updated model.")
+        assert team_investigator.role_task(team.bundle, team.workspace, config={"study_kind": "exploratory_improvement"})["content"] == prompt
         assert "case:development-benchmark.json" in prompt and "case.benchmark(" in prompt
+        assert str(directory) not in prompt and str(team.workspace) not in prompt
+        assert team.bundle == team.output / "case"
         summary = read_json(bundle / "case.json")["fit_summary"]
         for name, counts in summary.items():
             assert name in prompt
@@ -134,6 +138,11 @@ def test_qualified_bonsai_first_turn_and_adjustable_benchmark(prepared, tmp_path
         assert summary["gain"]["lost"] == summary["regression"]["gained"] == 0
         report = read_json(team_investigator.public_alias(team.workspace, bundle, "case:development-benchmark.json"))
         rows = {row["id"]: row for row in read_json(bundle / "fit.json")}
+        assert set(report["answers"]) == {"fit", "verify"}
+        for split, checkpoints in report["answers"].items():
+            ids = {row["id"] for row in read_json(bundle / f"{split}.json")}
+            assert set(checkpoints) == {"reference", "updated"}
+            assert all(set(replies) == ids for replies in checkpoints.values())
         assert len(report["changes"]) == len(rows) == 48
         for change in report["changes"]:
             assert change["prompt"] == rows[change["id"]]["prompt"] and change["expected"] == rows[change["id"]]["check"]
@@ -157,6 +166,36 @@ def test_qualified_bonsai_first_turn_and_adjustable_benchmark(prepared, tmp_path
         lab.benchmark("check")
     with pytest.raises(ValueError, match="No public"):
         lab.benchmark(behavior="missing")
+
+
+def test_interrupted_public_baseline_resumes_without_repeating_completed_batches(tmp_path, monkeypatch):
+    reference = released_checkpoint(tmp_path / "reference", updated=False)
+    updated = released_checkpoint(tmp_path / "updated", updated=True)
+    suite = suite_data()
+    source, output = tmp_path / "suite.json", tmp_path / "prepared"
+    write_json(source, suite)
+    original = causal_case.causal_lab.ResearchCase.predict
+    completed = set()
+    interrupted = False
+
+    def predict(case, batch):
+        nonlocal interrupted
+        key = (case.role, tuple(row["id"] for row in batch))
+        if completed and not interrupted:
+            interrupted = True
+            raise RuntimeError("power loss")
+        assert key not in completed
+        completed.add(key)
+        return original(case, batch)
+
+    monkeypatch.setattr(causal_case.causal_lab.ResearchCase, "predict", predict)
+    with pytest.raises(RuntimeError, match="power loss"):
+        causal_case.prepare(reference, updated, source, output, case_group="resume", max_new_tokens=1)
+    assert not output.exists()
+    causal_case.prepare(reference, updated, source, output, case_group="resume", max_new_tokens=1)
+    public_rows = len(suite["parts"]["fit"]) + len(suite["parts"]["verify"])
+    assert sum(len(ids) for _, ids in completed) == public_rows * 2
+    assert all(ids[0].startswith(("fit-", "verify-")) for _, ids in completed)
 
 
 def test_blind_start_keeps_case_benchmark_but_omits_measurements(tmp_path, monkeypatch):
@@ -213,6 +252,25 @@ def test_overnight_preflight_qualifies_automatically(prepared, tmp_path, monkeyp
     assert lab.model.generation_config.num_beams == 1
 
 
+def test_temporary_patch_restores_the_experiment_in_progress(prepared, tmp_path):
+    # A researcher may already have edited the live tensor before trying another intervention.
+    lab = causal_case.causal_lab.ResearchCase(prepared / "update/bundle")
+    lab.load()
+    name = "model.norm.weight"
+    live = lab.model.get_parameter(name)
+    with torch.no_grad():
+        live.fill_(2)
+    for value in (3, 4):
+        save_file({name: torch.full_like(live, value)}, tmp_path / f"{value}.safetensors")
+    with lab.patch(tmp_path / "3.safetensors"):
+        with pytest.raises(RuntimeError, match="experiment interrupted"):
+            with lab.patch(tmp_path / "4.safetensors"):
+                assert torch.all(live == 4)
+                raise RuntimeError("experiment interrupted")
+        assert torch.all(live == 3)
+    assert torch.all(live == 2)
+
+
 def test_blend_baseline_freezes_selection_before_reading_check(prepared, tmp_path, monkeypatch):
     private = prepared / "update/private.json"
     causal_case.qualify_case(private)
@@ -266,7 +324,7 @@ def test_exact_candidate_selection_check_and_replay(prepared, tmp_path):
     assert "valid_repair" not in feedback["scores"]["verify"]["totals"]
     assert feedback["scores"]["verify"]["by_behavior"]["regression"]["recovered"] == 24
     assert all(tested["development"]["inference"]["fit"][role]["cache_hit"] for role in ("reference", "updated"))
-    assert all(not tested["development"]["inference"]["verify"][role]["cache_hit"] for role in ("reference", "updated"))
+    assert all(tested["development"]["inference"]["verify"][role]["cache_hit"] for role in ("reference", "updated"))
     selected = select_test([tested], 0)
     selected_patch = selected["patch"]
     cached = causal_case.evaluate_patch(private, selected_patch)

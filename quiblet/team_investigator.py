@@ -12,21 +12,27 @@ import zipfile
 
 from . import investigator as gen
 from . import research_investigator as flow
-from .supervision import CycleDetector, ExecutionControl, fingerprint
-from .team_memory import ArtifactStore, compact_briefing_refs, load_encoder, project_context
+from . import continuity
+from .public_scores import MAX_PAGE_ROWS, VIEWS
+from .supervision import ControlledInterrupt, CycleDetector, ExecutionControl, fingerprint
+from .team_memory import (ArtifactStore, compact_briefing_refs, load_encoder, project_context,
+                          rebuild_context, segment_projection)
 from .team_prompts import system_prompt, task_message as role_task, guide_catalog, read_guide
 
 
 ROOT = Path(__file__).resolve().parents[1]
 MAX_PUBLISHED_TEXT_BYTES = 16 << 20
-EXCLUSIVE = ("test", "finish", "stop")
-ACTIVITY_ACTIONS = {"write", "edit", "python", "run", "terminal", "test", "research", "publish"}
+EXCLUSIVE = ("benchmark", "test", "finish", "stop")
+ACTIVITY_ACTIONS = {"write", "edit", "python", "run", "terminal", "benchmark", "test", "research", "publish"}
 
 
 def team_tools(role="lead", config=None):
     if role != "lead":
         raise ValueError("Only the solo investigator can act")
     tools = flow.native_tools()
+    offline = (config or {}).get("learning_offline", False)
+    if offline:
+        tools = [t for t in tools if t["function"]["name"] != "research"]
     text, optional = {"type": "string", "minLength": 1}, {"type": "string"}
     ordinal = {"type": "integer", "minimum": 0}
     page = flow.page_length_schema()
@@ -38,30 +44,39 @@ def team_tools(role="lead", config=None):
                 "or package NAME[==VERSION]. Read the returned sources and limitations. Use search (the separate tool) for your own history.")
         if function["name"] == "read":
             function["description"] = ("Read a text file page. Use case:lab.py or workspace:method.py, or an existing permitted absolute path. Directories use list. No parent traversal or symlinks.")
-        if function["name"] == "finish":
-            function["description"] = "Select an exact successfully tested strategy with your scientific reason. Sole call."
-            function["parameters"]["properties"]["reason"] = text
-            function["parameters"]["required"].append("reason")
+        if function["name"] == "inspect":
+            function["description"] = "Read captured stdout or stderr. Give either a command number (python/run/terminal) or a test number (strategy execution)."
+            params = function["parameters"]
+            params["properties"]["test"] = ordinal
+            params["required"].remove("command")
+            params["oneOf"] = [{"required": ["command"]}, {"required": ["test"]}]
+        if function["name"] == "test":
+            function["parameters"]["properties"]["limit"] = {"type": "integer", "minimum": 1}
+            function["description"] = ("Run your saved strategy, validate the patch and return public scores and a test number. "
+                                       "Optional limit selects the first N questions of each public split. Omit for all. "
+                                       "An unchanged patch reuses previous test answers. Call alone.")
         if function["name"] in ("write", "edit", "run", "test"):
             function["description"] = function["description"].replace(" Relative paths only.", "")
-            function["description"] += " File paths accept bare workspace-relative names, workspace: aliases, or absolute paths inside the shared workspace; case: is read-only."
+            function["description"] += " Use a workspace filename, workspace: alias or absolute workspace path."
     entries = [
-        ("list", "List one public directory page: case: or workspace:, their subdirectories, or a permitted absolute directory.",
+        ("list", "List files in the workspace (default) or case:. Accepts relative workspace directories and permitted absolute directories.",
          {"path": text, "offset": ordinal}),
         ("guide", "Load focused technical guidance relevant to your work; available guides are listed in your instructions.",
-         {"name": {"type": "string", "enum": [g["name"] for g in guide_catalog()]}}),
-        ("remember", "Replace your working note with decisions, negative findings, hypotheses and next steps. Versions remain retrievable. evidence is comma-separated artifact IDs, or empty.",
+         {"name": {"type": "string", "enum": [g["name"] for g in guide_catalog()
+                                                if not offline or g["name"] != "methods"]}}),
+        ("remember", "Save or replace your working note. Older versions can be retrieved. Optionally cite comma-separated artifact IDs.",
          {"note": text, "evidence": optional}),
         ("recall", "Read immutable evidence or an archived exchange by artifact ID. Authored claims are not established facts.",
          {"id": text, "offset": ordinal, "length": page}),
-        ("search", "Search all public artifact metadata/content; empty query lists it. Use recall for full content.",
+        ("search", "Search your investigation history and saved evidence. Use scores(id=...) for benchmark questions. Empty query lists history. Use recall for full content.",
          {"query": optional, "offset": ordinal}),
         ("inspect_test", "Read the exact immutable file from a tested workspace. Use a relative path, workspace: alias or absolute shared-workspace path; it resolves inside the selected snapshot.",
          {"test": ordinal, "path": text, "offset": ordinal, "length": page}),
         ("inspect_source", "Read the exact source executed by a python/run command, even if its workspace file has been edited or deleted.",
          {"command": ordinal, "offset": ordinal, "length": page}),
         ("publish", "Preserve a workspace text file as immutable evidence.", {"path": text, "description": text}),
-        ("terminal", "Run a foreground local command or pipeline. For web access use research.", {"command": text}),
+        ("terminal", "Run a local foreground command or pipeline. Use help for commands and syntax, $CASE_DIR for inputs"
+         + ("." if offline else ", research for web access."), {"command": text}),
         ("find_output", "Search captured stdout or stderr for literal text.", {"command": ordinal,
          "stream": {"type": "string", "enum": ["stdout", "stderr"]}, "query": text, "offset": ordinal}),
     ]
@@ -69,14 +84,46 @@ def team_tools(role="lead", config=None):
         tools.append({"type": "function", "function": {"name": name, "description": description,
                       "parameters": {"type": "object", "properties": properties,
                                      "required": list(properties), "additionalProperties": False}}})
+    defaults = {"list": ("path", "workspace:"), "search": ("query", ""), "remember": ("evidence", "")}
     for tool in tools:
         params = tool["function"]["parameters"]
+        if tool["function"]["name"] in defaults:
+            key, default = defaults[tool["function"]["name"]]
+            params["properties"][key] = {**params["properties"][key], "default": default}
+            params["required"].remove(key)
         if "length" in params["properties"]:
             params["properties"].update(length=page, offset={**ordinal, "default": 0})
+            if tool["function"]["name"] == "read" and "read_page_characters" in (config or {}):
+                # The default changes only a bare file read. Explicit lengths,
+                # next_offset, archived evidence and command logs stay intact.
+                params["properties"]["length"] = {**page, "default": config["read_page_characters"]}
             params["required"] = [key for key in params["required"] if key not in ("offset", "length")]
         elif "offset" in params["properties"]:
             params["properties"]["offset"] = {**ordinal, "default": 0}
             params["required"].remove("offset")
+    split = {"type": "string", "enum": ["fit", "verify"]}
+    benchmark_tools = [
+        ("scores", "Read saved public grades instantly. Default: fit summary. gains/losses compare original to updated. "
+         "failures shows wrong answers. For a patch result, fixes/newly_wrong compare updated to patched. "
+         "Use id or row for one question, behavior to filter, and offset/limit to page. For a long answer or grading rule, "
+         "give id and field (e.g. updated_answer or check), then page with offset. Full rows are in SCORES_DIR / rows_file.",
+         {"result": ordinal, "split": split, "behavior": text, "id": text, "row": ordinal, "field": text,
+          "view": {"type": "string", "enum": list(VIEWS)},
+          "offset": ordinal, "limit": {"type": "integer", "minimum": 1, "maximum": MAX_PAGE_ROWS}}, []),
+        ("benchmark", "Compare a saved workspace patch against the updated checkpoint on the same public questions. "
+         "Reuses saved answers. Default: full fit. "
+         "Choose limit=N, size=half/full, or explicit ids (a JSON array). Optional behavior and seed select a repeatable sample. "
+         "Returns a result number for scores. Call alone.",
+         {"patch": text, "split": split, "behavior": text, "size": {"type": "string", "enum": ["half", "full"]},
+          "limit": {"type": "integer", "minimum": 1}, "seed": ordinal,
+          "ids": {"type": "array", "items": text, "minItems": 1, "uniqueItems": True}}, ["patch"]),
+    ]
+    for name, description, properties, required in benchmark_tools:
+        if name == "benchmark" and (config or {}).get("team", {}).get("continuity", {}).get("track_patches"):
+            properties["method"] = {**text, "description": "Optional brief description of how you made this exact patch."}
+        tools.append({"type": "function", "function": {"name": name, "description": description,
+                      "parameters": {"type": "object", "properties": properties, "required": required,
+                                     "additionalProperties": False}}})
     return tools
 
 
@@ -153,12 +200,16 @@ def atomic_write(path, value):
 
 
 def _sources():
-    return {str(p.relative_to(ROOT)): gen.sha(p) for p in sorted((ROOT / "quiblet").glob("*.py"))}
+    return {str(p.relative_to(ROOT)): gen.sha(p) for p in sorted((ROOT / "quiblet").rglob("*.py"))}
 
 
 def validate_config(config):
     gen.validate_reasoning_format(config, "qwen")
     gen.long_turn_cache_options(config)
+    if "read_page_characters" in config:
+        page = config["read_page_characters"]
+        if type(page) is not int or not 1 <= page <= flow.MAX_PAGE_CHARACTERS:
+            raise ValueError("File read page size must be within the supported character limit")
     if (config.get("action_protocol") != "qwen3_coder" or config.get("response_mode") != "workspace"
             or config.get("generation_policy") != "native_context"):
         raise ValueError("Solo investigations require the native Bonsai workspace protocol")
@@ -168,10 +219,21 @@ def validate_config(config):
     if (team.get("mode") != "solo" or config.get("research_policy") != "open_workspace"
             or config.get("research_provider") != "public_web"):
         raise ValueError("Expected the solo investigator with the public research workspace")
-    if (set(team) != {"mode", "max_prompt_tokens", "context_rationale"}
+    if (set(team) - {"rebuild_prompt_tokens", "continuity"} != {"mode", "max_prompt_tokens", "context_rationale"}
             or type(team["max_prompt_tokens"]) is not int or team["max_prompt_tokens"] < 1
             or not isinstance(team["context_rationale"], str) or not team["context_rationale"].strip()):
         raise ValueError("Declare the working-context budget and its rationale")
+    if "continuity" in team:
+        policy = team["continuity"]
+        if ("rebuild_prompt_tokens" not in team or not isinstance(policy, dict)
+                or set(policy) != {"keep_reasoning", "track_patches"}
+                or not all(type(v) is bool for v in policy.values())):
+            raise ValueError("Continuity requires a rebuild budget and boolean keep_reasoning and track_patches")
+    if "rebuild_prompt_tokens" in team and (
+            type(team["rebuild_prompt_tokens"]) is not int
+            or not 0 < team["rebuild_prompt_tokens"] < team["max_prompt_tokens"]
+            or "device_context_tokens" not in config):
+        raise ValueError("The context rebuild target must leave headroom within the device-bounded working window")
     seconds = supervision.get("wall_seconds")
     if "device_context_tokens" in config:
         limit = config["device_context_tokens"]
@@ -199,6 +261,8 @@ def _cycle_feedback(value):
     if isinstance(value, list):
         return [_cycle_feedback(v) for v in value]
     if isinstance(value, dict):
+        if "report_sha256" in value and "rows_file" in value:
+            value = {k: v for k, v in value.items() if k not in {"result", "rows_file"}}
         return {k: _cycle_feedback(v) for k, v in value.items()
                 if k not in {"artifact", "evidence_artifact", "saved", "turn", "activation"}}
     return value
@@ -215,6 +279,8 @@ def public_alias(workspace, bundle, name, *, directory=False):
         if not directory:
             return flow.public_file(workspace, bundle, name)
         requested = Path(name)
+        if not requested.is_absolute():
+            root, relative = Path(workspace).resolve(), name
         for candidate in (workspace, bundle):
             candidate = Path(candidate).resolve()
             if requested.is_absolute() and requested.is_relative_to(candidate):
@@ -261,23 +327,33 @@ never the current workspace. No input is resolved before traversal validation.
 
 
 class Team:
+    def require_case(self, *, resume, exploratory):
+        from .causal_case import load_private, require_qualification, validate_public_case
+        if exploratory:
+            private, _ = load_private(self.case / "private.json")
+            if Path(private["bundle"]).resolve() != self.case / "bundle":
+                raise ValueError("The exploratory case does not match its registered public bundle")
+        elif resume:
+            validate_public_case(self.case / "bundle")
+        else:
+            require_qualification(self.case / "private.json")
+
     def __init__(self, config, model, case, output, *, seed=1,
-                 execution_interpreter=None, inference_interpreter=None, resume=False):
+                 execution_interpreter=None, inference_interpreter=None, resume=False, exploratory=False):
         self.output = Path(output).resolve()
         self.config_path, self.model, self.case = (Path(p).resolve() for p in (config, model, case))
         self.config = gen.read(self.config_path)
         validate_config(self.config)
+        if exploratory != (self.config.get("study_kind") == "exploratory_improvement"):
+            raise ValueError("The exploratory launcher and its task configuration must agree")
         self.seed = seed
         self.execution_interpreter = str(Path(execution_interpreter or ROOT / ".venv/bin/python").absolute())
         self.inference_interpreter = str(Path(inference_interpreter or ROOT / ".venv-mlx/bin/python").absolute())
-        self.bundle, self.workspace = self.case / "bundle", self.output / "workspace"
-        if not (self.case / "private.json").is_file() or not self.bundle.is_dir():
+        source_bundle = self.case / "bundle"
+        self.bundle, self.workspace = self.output / "case", self.output / "workspace"
+        if not (self.case / "private.json").is_file() or not source_bundle.is_dir():
             raise ValueError("A prepared public bundle and private provenance are required")
-        from .causal_case import require_qualification, validate_public_case
-        if resume:
-            validate_public_case(self.bundle)
-        else:
-            require_qualification(self.case / "private.json")
+        self.require_case(resume=resume, exploratory=exploratory)
         if resume:
             if not self.output.is_dir():
                 raise ValueError("No investigator checkpoint to resume")
@@ -297,6 +373,13 @@ class Team:
                 self._resume()
             else:
                 self.workspace.mkdir()
+                from .causal_case import validate_public_case
+                from .research_workspace import copy_public_tree
+                copy_public_tree(source_bundle, self.bundle)
+                manifest_hash = gen.read(self.case / "private.json")["bundle_sha256"]
+                public_info = validate_public_case(self.bundle, expected=manifest_hash)
+                from .score_tools import baseline_exports
+                baseline_exports(self.bundle, self.output / "public-scores")
                 files = _sources()
                 with zipfile.ZipFile(self.output / "source.zip", "w", compression=zipfile.ZIP_DEFLATED) as archive:
                     for name in files:
@@ -307,7 +390,7 @@ class Team:
                     "paid_usd": 0, "model_directory": str(self.model), "config_sha256": gen.sha(self.config_path),
                     "model_manifest_sha256": gen.sha(self.model / "quiblet-manifest.json"),
                     "sources": files, "source_archive_sha256": gen.sha(self.output / "source.zip"),
-                    "case_directory": str(self.case), "bundle_files": flow.tree_identity(self.bundle),
+                    "case_directory": str(self.case), "bundle_files": {**public_info["files"], "case.json": manifest_hash},
                     "private_sha256": gen.sha(self.case / "private.json"), "action_protocol": "qwen3_coder",
                     "execution_interpreter": self.execution_interpreter, "inference_interpreter": self.inference_interpreter,
                     "deadline_unix_seconds": time.time() + self.config["supervision"]["wall_seconds"],
@@ -322,6 +405,9 @@ class Team:
                     "interpretation": "Frozen solo investigator on a development case.",
                 }
                 self.record["research_policy"] = "open_workspace"
+                if exploratory:
+                    self.record["study_kind"] = self.config["study_kind"]
+                    self.record["interpretation"] = "Exploratory capability improvement on an unqualified pair."
             self.prior_wall = self.record["active_wall_seconds"]
             self.prior_cpu = dict(self.record["cpu"])
             for role, state in self.record["cycle_states"].items():
@@ -337,7 +423,7 @@ class Team:
                 private_manifest=self.case / "private.json", record=self.record,
                 execution_interpreter=self.execution_interpreter, control=self.control,
                 handle_control=self.handle_control, save=self.save, research_provider=self.config["research_provider"],
-                research_policy=self.config["research_policy"])
+                research_policy=self.config["research_policy"], scores_directory=self.output / "public-scores")
             self.save()
         except BaseException:
             self.lock.close()
@@ -360,7 +446,7 @@ class Team:
     def guard(self):
         if _sources() != self.record["sources"] or gen.sha(self.config_path) != self.record["config_sha256"]:
             raise ValueError("Source or configuration changed during the investigation")
-        if (flow.tree_identity(self.bundle) != self.record["bundle_files"]
+        if (flow.tree_identity(self.bundle, immutable=True) != self.record["bundle_files"]
                 or gen.sha(self.case / "private.json") != self.record["private_sha256"]):
             raise ValueError("Case changed during the investigation")
         if gen.sha(self.model / "quiblet-manifest.json") != self.record["model_manifest_sha256"]:
@@ -403,7 +489,12 @@ class Team:
     def active_tools(self, role):
         return team_tools(role, self.config)
 
-    def pinned(self, role):
+    def context_time(self):
+        return time.time()
+
+    def pinned(self, role, now=None):
+        if now is None:
+            now = self.context_time()
         task = role_task(self.bundle, self.workspace, role, self.config)
         note = self.record["memories"].get(role)
         if note:
@@ -420,16 +511,23 @@ class Team:
                     "tested_candidates": [{"test": i, "valid": t["valid"], "strategy": t["strategy"],
                                            "evidence": self.record["test_evidence"].get(str(i), [])}
                                           for i, t in enumerate(self.record["tests"])][-12:],
-                    "snapshot_unix_seconds": time.time(),
+                    "snapshot_unix_seconds": now,
                     "deadline_unix_seconds": self.record["deadline_unix_seconds"],
-                    "remaining_wall_seconds_at_snapshot": max(0, int(self.record["deadline_unix_seconds"] - time.time()))}
-        if self.record["recoveries"]:
+                    "remaining_wall_seconds_at_snapshot": max(0, int(self.record["deadline_unix_seconds"] - now))}
+        if self.record["recoveries"] and self.record["recoveries"][-1]["turn"] == len(self.record["turns"]) - 1:
             last = self.record["recoveries"][-1]
             briefing["loop_notice"] = {"turn": last["turn"], "evidence": last["evidence"]["id"],
-                "message": "Repeated work produced the same result. Read the saved evidence and change your approach."}
-        if "device_context_tokens" in self.config:
+                "message": "The supervisor detected repetition on the last turn. Use recall on the evidence ID for details."}
+        policy = self.config["team"].get("continuity")
+        if "learning_max_turns" in self.config:
+            briefing["turns_left"] = self.config["learning_max_turns"] - len(self.record["turns"])
+        if policy:
+            turns = self.record["turns"]
+            continuity.compact_briefing(briefing, turns, turns[-1].get("patch_versions") if turns else {},
+                                        track_patches=policy["track_patches"])
+        elif "device_context_tokens" in self.config:
             compact_briefing_refs(briefing)
-        return [{"role": "system", "content": system_prompt()}, task,
+        return [{"role": "system", "content": system_prompt(self.config)}, task,
                 {"role": "user", "content": "CURRENT INVESTIGATION\n" + json.dumps(briefing, ensure_ascii=False)}]
 
     def context(self, role):
@@ -439,23 +537,45 @@ class Team:
         exchanges = self.record["role_history"][role]
         briefing = next((b for b in reversed(self.record["briefings"])
                          if b["activation"] == self.record["activation"]), None)
-        options = {"encode": self.encoders[key], "max_prompt_tokens": self.config["team"]["max_prompt_tokens"],
-                   "compact_workspace": "device_context_tokens" in self.config}
-        if briefing is not None:
-            messages, receipt = project_context(briefing["messages"], exchanges, **options)
+        team = self.config["team"]
+        now = self.context_time()
+        if policy := team.get("continuity"):
+            exchanges = continuity.history_view(exchanges, self.record["turns"], policy, now,
+                                                self.record["deadline_unix_seconds"],
+                                                max_turns=self.config.get("learning_max_turns"))
+        options = {"encode": self.encoders[key], "max_prompt_tokens": team["max_prompt_tokens"]}
+        rebuild_target = team.get("rebuild_prompt_tokens")
+        notices = self.notice_indices(role)
         recovery = self.record["recoveries"][-1] if self.record["recoveries"] else None
-        if (briefing is None or self.notice_indices(role) != briefing["notice_indices"]
-                or recovery and recovery["turn"] >= briefing["turn"]
-                or receipt["omitted_exchange_ids"] and receipt["omitted_exchange_ids"] != briefing["omitted_at_refresh"]):
-            pinned = self.pinned(role)
-            messages, receipt = project_context(pinned, exchanges, **options)
+        refresh = (briefing is None or notices != briefing["notice_indices"]
+                   or recovery is not None and recovery["turn"] + 1 >= briefing["turn"])
+        if not refresh:
+            if rebuild_target is None:
+                projection = project_context(briefing["messages"], exchanges, **options,
+                                             compact_workspace="device_context_tokens" in self.config)
+                omitted = projection[1]["omitted_exchange_ids"]
+                refresh = bool(omitted and omitted != briefing["omitted_at_refresh"])
+            else:
+                projection = segment_projection(briefing["messages"], exchanges, len(briefing["omitted_at_refresh"]),
+                                                briefing["history_forms"], **options)
+                refresh = projection is None
+        if refresh:
+            pinned = self.pinned(role, now)
+            added = {}
+            if rebuild_target is None:
+                projection = project_context(pinned, exchanges, **options,
+                                             compact_workspace="device_context_tokens" in self.config)
+            else:
+                forms, projection = rebuild_context(pinned, exchanges, **options, rebuild_prompt_tokens=rebuild_target)
+                added["history_forms"] = forms
             briefing = {"id": len(self.record["briefings"]), "role": role, "activation": self.record["activation"],
-                        "turn": len(self.record["turns"]), "messages": pinned,
-                        "notice_indices": self.notice_indices(role),
-                        "omitted_at_refresh": receipt["omitted_exchange_ids"]}
+                        "turn": len(self.record["turns"]), "messages": pinned, "notice_indices": notices,
+                        "omitted_at_refresh": projection[1]["omitted_exchange_ids"], **added}
             self.record["briefings"].append(briefing)
         self.current_briefing = briefing["id"]
-        return messages, receipt
+        if policy:
+            projection[1]["presented_at"] = now
+        return projection
 
     def execute(self, action, turn, role):
         name = action["action"]
@@ -466,6 +586,31 @@ class Team:
             action = {**action, field: workspace_path(self.workspace, action[field])}
         if name == "guide":
             return read_guide(action["name"])
+        if name == "scores":
+            from .score_tools import lookup
+            previous = {row["turn"]: row["observations"][0] for row in self.record["turns"]
+                        if row["actions"] and row["actions"][0]["action"] == "benchmark"
+                        and "result" in row["observations"][0]}
+            return lookup(self.output / "public-scores", action, previous)
+        if name == "benchmark":
+            from .public_patch import run_patch_benchmark
+            from .score_tools import benchmark_observation, candidate_file, candidate_rows
+            action = {**action, "patch": workspace_path(self.workspace, action["patch"])}
+            action.pop("method", None)  # Only the weight file and sampling options go to the evaluator.
+            directory = self.output / "benchmarks" / str(turn)
+            try:
+                report = run_patch_benchmark(self.bundle, self.workspace, action, directory,
+                                             interpreter=self.execution_interpreter, control=self.control,
+                                             private_manifest=self.case / "private.json",
+                                             episode_cache="learning" in self.record)
+            except ControlledInterrupt as error:
+                self.handle_control(error.evidence, turn, "benchmark")
+                return {"status": "not_executed", "reason": error.evidence["reason"]}
+            try:
+                gen.write(self.output / "public-scores" / candidate_file(turn), candidate_rows(self.bundle, report))
+            except OSError as error:
+                raise ValueError("The host could not save these public scores") from error
+            return benchmark_observation(report, turn, directory / "result.json")
         if name == "edit":
             return flow.write_workspace_file(self.workspace, action, show_mismatch=True)
         if name == "find_output":
@@ -518,7 +663,7 @@ class Team:
                                               "evidence": note["evidence"], "status": note["status"]}
             return {"saved": artifact}
         feedback = _public_feedback(self.actions.execute(action, turn))
-        if name == "finish":
+        if name == "finish" and "reason" in action:
             self.record["selection_reason"] = action["reason"]
         if name == "test" and feedback.get("valid"):
             selected = flow.select_test(self.record["tests"], feedback["test"])
@@ -542,7 +687,8 @@ class Team:
         return feedback
 
     def work_state(self):
-        return fingerprint({"workspace": flow.tree_identity(self.workspace),
+        return fingerprint({"workspace": flow.tree_identity(self.workspace, skip_benchmark_cache=True),
+                             "benchmarks": sorted({gen.sha(path) for path in (self.output / "public-scores").glob("result-*.json")}),
                              "tests": sorted({fingerprint({"valid": t["valid"], "patch": t.get("patch_sha256"),
                                  "development": flow.cycle_observation(_public_feedback(t.get("development")))})
                                  for t in self.record["tests"]}),
@@ -600,6 +746,13 @@ class Team:
                     "interpretation": "Consecutive executions returned the same failure and stdout despite intervening actions. Seek a fresh assessment; no incapability claim."}
         return None
 
+    def generate_turn(self, protocol, turn, role, folder, **options):
+        return gen.generate(protocol, self.model, "qwen", self.seed, folder,
+                            self.inference_interpreter, **options)
+
+    def after_turn(self):
+        """Called only after durable commit, including the updated cycle detectors."""
+
     def run(self):
         try:
             while self.record["phase"] == "developing":
@@ -625,8 +778,7 @@ class Team:
                     options.update(prefix_cache_directory=self.output / ("prefix-cache-" + role),
                                    prefix_cache_parent=prior["generation"] if prior else None)
                 folder = self.output / f"turn-{turn:03d}"
-                generation = gen.generate(protocol, self.model, "qwen", self.seed, folder,
-                                          self.inference_interpreter, **options)
+                generation = self.generate_turn(protocol, turn, role, folder, **options)
                 self.record["generations"].append(generation)
                 prompt_path = folder / "prompt-tokens.json"
                 if generation.get("status") != "error" and not generation.get("supervision") and not prompt_path.is_file():
@@ -637,6 +789,13 @@ class Team:
                 self.save()
                 final = generation.get("final_response") or ""
                 observations, actions, messages_out = [], [], []
+                track = self.config["team"].get("continuity", {}).get("track_patches")
+                experiments = {}
+                if track:
+                    prior = self.record["turns"][-1] if turn else {}
+                    versions = prior.get("patch_versions", {})
+                    experiments = {"patch_changes": [], "patch_versions": versions}
+                workspace_after = None
                 completed = generation.get("status") == "response_ready" and generation.get("finish_reason") == "stop"
                 extraction_error = (generation.get("status") == "generated" and generation.get("finish_reason") == "stop"
                                     and generation.get("extraction_error") and not generation.get("final_response"))
@@ -672,13 +831,14 @@ class Team:
                     except (ValueError, TypeError, SyntaxError) as error:
                         feedback = {"type": "action_error", "error": str(error), "executed_calls": 0,
                                     "role": role, "available_tools": [t["function"]["name"] for t in self.active_tools(role)],
-                                    "next": "Use the supplied tools. Test, finish and stop must be sole calls."}
+                                    "next": "Use the supplied tools. Benchmark, test, finish and stop must be sole calls."}
                         observations.append(feedback)
                         messages_out = [{"role": "assistant", "content": final, "reasoning_content": generation.get("reasoning_content", "")},
                                         {"role": "user", "content": "<tool_response>\n" + json.dumps(feedback) + "\n</tool_response>"}]
                     for i, action in enumerate(actions):
+                        before = flow.tree_identity(self.workspace, skip_benchmark_cache=True)
                         self.record["pending"] = {"operation": "action", "turn": turn, "role": role,
-                                                    "index": i, "action": action, "before_workspace": flow.tree_identity(self.workspace)}
+                                                    "index": i, "action": action, "before_workspace": before}
                         self.save()
                         if self.record["phase"] != "developing":
                             feedback = {"status": "not_executed", "reason": "Session ended before dispatch"}
@@ -687,6 +847,16 @@ class Team:
                                 feedback = self.execute(action, turn, role)
                             except (ValueError, TypeError, KeyError, SyntaxError, OSError) as error:
                                 feedback = {"type": "action_error", "error": type(error).__name__ + ": " + str(error)}
+                        if track:
+                            workspace_after = (flow.tree_identity(self.workspace, skip_benchmark_cache=True)
+                                               if action["action"] in continuity.WRITERS else before)
+                            experiments["patch_changes"].extend(continuity.changes(versions, before, None))
+                            experiments["patch_changes"].extend(continuity.changes(before, workspace_after, i))
+                            versions = {k: v for k, v in workspace_after.items() if k.endswith(".safetensors")}
+                            experiments["patch_versions"] = versions
+                            if action["action"] == "benchmark" and "result" in feedback:
+                                experiments["measurement"] = continuity.measurement(
+                                    self.output, self.record["turns"], action, feedback)
                         artifact = self.store.publish({"role": role, "turn": turn, "action": action, "observation": feedback},
                                                       kind="observation", producer=role, description=f"turn {turn}: {action['action']}")
                         if action["action"] == "test" and feedback.get("valid"):
@@ -703,7 +873,8 @@ class Team:
                                      {"action": action, "observation": feedback, "role": role, "turn": turn})
                         self.record["pending"] = {"operation": "committing_turn", "turn": turn, "role": role}
                         self.save()
-                exchange = self.store.publish({"role": role, "turn": turn, "activation": activation, "messages": messages_out},
+                exchange = self.store.publish({"role": role, "turn": turn, "activation": activation,
+                                               "messages": messages_out, **experiments},
                                               kind="exchange", producer=role, description=f"{role} turn {turn}, activation {activation}")
                 self.record["role_history"][role].append({"id": exchange["id"], "messages": messages_out, "activation": activation})
                 self.record["turns"].append({"turn": turn, "role": role, "activation": activation,
@@ -711,7 +882,7 @@ class Team:
                     "protocol": str(protocol), "protocol_sha256": gen.sha(protocol), "context": projection,
                     "prompt_tokens_sha256": projection["prompt_tokens_sha256"], "generation": str(folder / "generation.json"),
                     "generation_sha256": gen.sha(folder / "generation.json"), "exchange": exchange,
-                    "actions": actions, "observations": observations})
+                    "actions": actions, "observations": observations, **experiments})
                 self.record["pending"] = None
                 externally_interrupted = any(r["turn"] == turn and r["scope"] == "operation"
                                              for r in self.record["interruptions"])
@@ -730,10 +901,13 @@ class Team:
                         max_period=self.config["supervision"]["cycle_max_period"],
                         min_repeats=self.config["supervision"]["cycle_repeats"]))
                     comparable = flow.cycle_observation(_cycle_feedback(observations))
-                    evidence = detector.observe(actions or final, comparable, flow.tree_identity(self.workspace))
+                    if workspace_after is None:
+                        workspace_after = flow.tree_identity(self.workspace, skip_benchmark_cache=True)
+                    evidence = detector.observe(actions or final, comparable, workspace_after)
                     if evidence:
                         self.recover_loop(role, turn, evidence)
                 self.save()
+                self.after_turn()
             self.guard()
         except BaseException as error:
             self.record.update(phase="failed", error=type(error).__name__ + ": " + str(error))

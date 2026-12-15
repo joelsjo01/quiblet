@@ -5,6 +5,7 @@ Raw tokens, truncations and failures survive independently of code extraction.
 """
 
 import argparse
+from functools import lru_cache
 import hashlib
 import importlib.metadata
 import json
@@ -147,6 +148,27 @@ BONSAI_FILES = {
 }
 
 
+def _file_version(path):
+    stat = path.stat()
+    return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
+
+
+@lru_cache(maxsize=64)
+def _immutable_digest(path, version):
+    digest = sha(path)
+    if _file_version(path) != version:
+        raise ValueError("File changed during verification")
+    return digest
+
+
+def immutable_digest(path):
+    """Cache only large read-only files for this process. Audits still hash all bytes."""
+    version = _file_version(path)
+    if version[2] < 16 * 1024**2:
+        return sha(path)
+    return _immutable_digest(path, version)
+
+
 def verify_model(directory, expected):
     directory = Path(directory).resolve()
     manifest = read(directory / "quiblet-manifest.json")
@@ -162,7 +184,8 @@ def verify_model(directory, expected):
         listed.add(row["path"])
         if row["path"] in BONSAI_FILES and row["sha256"] != BONSAI_FILES[row["path"]]:
             raise ValueError("Unexpected pinned Bonsai artifact: " + row["path"])
-        if path.stat().st_size != row["bytes"] or sha(path) != row["sha256"]:
+        actual = immutable_digest(path)
+        if path.stat().st_size != row["bytes"] or actual != row["sha256"]:
             raise ValueError("Model artifact changed: " + row["path"])
         if row.get("publisher_lfs_sha256") not in (None, row["sha256"]):
             raise ValueError("Model artifact differs from publisher LFS hash")
@@ -351,6 +374,20 @@ def worker(request_path):
             raise ValueError("Expected frozen Bonsai inference at native precision")
         from .bonsai import load_text
         model, tokenizer = load_text(request["model_directory"])
+        learning = request.get("learning")
+        recorder = None
+        if learning is not None:
+            from .learning.adapter import Recorder, attach, load_factors
+            policy = learning["policy"]
+            if policy["base"] != request["model_manifest_sha256"]:
+                raise ValueError("Adapter belongs to a different base model")
+            params = load_factors(policy, model.args) if policy["adapter"] else None
+            tap = attach(model, params)
+            if learning["capture"]:
+                recorder = Recorder(tap, config["models"][request["kind"]]["sampling"])
+            result["learning"] = learning
+            # Sampling is independent of model construction and adapter initialization.
+            mx.random.seed(result["sampling_seed"])
         result["activation_precision"] = "native"
         result["load_seconds"] = time.monotonic() - load_start
         prompt_ids = tokenizer.apply_chat_template(request["protocol"]["messages"],
@@ -379,7 +416,7 @@ def worker(request_path):
         def suppress(_tokens, logits):
             return logits.at[..., mx.array(suppressed)].add(float("-inf"))
         model_config = config["models"][request["kind"]]
-        sampler = make_sampler(**model_config["sampling"])
+        sampler = recorder.sample if recorder else make_sampler(**model_config["sampling"])
         generation_prompt, cache_options = prompt_ids, {}
         if request.get("prefix_cache") is not None:
             cache_setup_start = time.monotonic()
@@ -406,9 +443,20 @@ def worker(request_path):
                 "environment": {name: importlib.metadata.version(name) for name in ('mlx', 'mlx-metal', 'mlx-lm', 'transformers', 'tokenizers')},
                 "device": result.get("device_info"), "seed": request["seed"]}
             result['prefix_cache'] = {'enabled': True, 'status': 'initializing'}
+            if learning is not None:
+                identity["learning_policy"] = learning["policy"]["sha256"]
+                identity["adapter_source"] = sha(Path(__file__).parent / "learning/adapter.py")
             write(out / 'generation.json', result)
+            opening = 0
+            if "rebuild_prompt_tokens" in config.get("team", {}):
+                protocol = request["protocol"]
+                opening_ids = tokenizer.apply_chat_template(protocol["messages"][:2],
+                    **template_options(protocol, request["kind"]))
+                opening = disk.opening_length(opening_ids, prompt_ids, config["prefill_step_size"])
             checkpoint = disk.PrefixCheckpoint(cache_request["directory"], identity, prompt_ids,
                 expected_receipt_sha256=cache_request["expected_receipt_sha256"],
+                opening_tokens=opening,
+                expected_opening_receipt_sha256=cache_request.get("expected_opening_receipt_sha256"),
                 prefill_step_size=config['prefill_step_size'],
                 factory=lambda: cache_api.make_prompt_cache(model), load=cache_api.load_prompt_cache,
                 save=cache_api.save_prompt_cache, report=lambda: write(out / 'generation.json', result), stats=result['prefix_cache'])
@@ -439,6 +487,8 @@ def worker(request_path):
             try:
                 for response in responses:
                     token_ids.append(int(response.token))
+                    if recorder:
+                        recorder.accept(int(response.token))
                     elapsed = time.monotonic() - generation_start
                     preview.write(response.text)
                     preview.flush()
@@ -474,6 +524,8 @@ def worker(request_path):
         raw = tokenizer.decode(token_ids, skip_special_tokens=False, clean_up_tokenization_spaces=False)
         (out / "raw-response.txt").write_text(raw)
         write(out / "response-tokens.json", token_ids)
+        if recorder:
+            result["features_sha256"] = recorder.save(out / "features.safetensors")
         result["response_tokens_sha256"] = sha(out / "response-tokens.json")
         result["token_log_sha256"] = sha(out / "tokens.jsonl")
         result["raw_sha256"] = sha(out / "raw-response.txt")
@@ -521,7 +573,7 @@ def worker(request_path):
 
 def generate(protocol_path, model_directory, kind, seed, output, interpreter, *,
              prefix_cache_directory=None, prefix_cache_parent=None, control=None,
-             sampling_seed=None):
+             sampling_seed=None, learning=None):
     started = time.monotonic()
     sampling_seed = actual_sampling_seed(seed, sampling_seed)
     protocol = read(protocol_path)
@@ -549,6 +601,8 @@ def generate(protocol_path, model_directory, kind, seed, output, interpreter, *,
                "model_manifest_sha256": manifest_sha,
                "kind": kind, "seed": seed, "sampling_seed": sampling_seed,
                "generator_sha256": sha(__file__)}
+    if learning is not None:
+        request["learning"] = learning
     if use_cache:
         from . import prefix_cache as disk
         cache_directory = Path(prefix_cache_directory).resolve()
@@ -558,6 +612,8 @@ def generate(protocol_path, model_directory, kind, seed, output, interpreter, *,
                    for p in sorted(Path(__file__).parent.glob('*.py'))}
         cache_request = {"directory": str(cache_directory), "sources": sources,
                          "expected_receipt_sha256": None, "parent_generation": None}
+        if "rebuild_prompt_tokens" in config.get("team", {}):
+            cache_request["expected_opening_receipt_sha256"] = None
         if prefix_cache_parent is not None:
             previous = Path(prefix_cache_parent).resolve()
             previous_record = read(previous)
@@ -568,6 +624,10 @@ def generate(protocol_path, model_directory, kind, seed, output, interpreter, *,
             if previous_request.get('prefix_cache', {}).get('directory') != str(cache_directory):
                 raise ValueError("Prior cache receipt belongs to another directory")
             saved = previous_record.get('prefix_cache', {})
+            if "expected_opening_receipt_sha256" in cache_request:
+                # A worker interrupted before prefill can still pass on its host-owned opening.
+                cache_request["expected_opening_receipt_sha256"] = saved.get("opening_receipt_sha256",
+                    previous_request["prefix_cache"].get("expected_opening_receipt_sha256"))
             checkpoint_sha = saved.get('saved_receipt_sha256') if saved.get('save_status') in ('saved', 'retained') else None
             cache_request.update(expected_receipt_sha256=checkpoint_sha,
                 parent_checkpoint_status='saved' if checkpoint_sha else 'not_saved_cold_fallback',
@@ -588,6 +648,7 @@ def generate(protocol_path, model_directory, kind, seed, output, interpreter, *,
             write(output / "generation.json", result)
             return result
     env = dict(os.environ, HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1", TOKENIZERS_PARALLELISM="false")
+    env.pop("OPENAI_API_KEY", None)
     # Resolving the venv's python symlink would silently select the base runtime.
     command = [str(Path(interpreter).absolute()), "-m", "quiblet.investigator", "worker",
                str(output / "request.json")]
@@ -667,7 +728,13 @@ def generate(protocol_path, model_directory, kind, seed, output, interpreter, *,
         except Exception as error:
             failure = 'cache_integrity_or_accounting_error'
             result['prefix_cache']['accounting_error'] = type(error).__name__ + ': ' + str(error)
-        result['prefix_cache']['io_completed'] = result['prefix_cache'].get('save_status') in ('saved', 'retained', 'short_prompt_no_checkpoint', 'error')
+        result['prefix_cache']['io_completed'] = result['prefix_cache'].get('save_status') in ('saved', 'retained', 'opening_only', 'short_prompt_no_checkpoint', 'error')
+    if learning is not None and not process.returncode and not failure:
+        policy = learning["policy"]
+        if (verify_model(model_directory, config["models"][kind]) != manifest
+                or sha(Path(model_directory) / "quiblet-manifest.json") != manifest_sha
+                or policy["adapter"] and sha(policy["adapter"]) != policy["sha256"]):
+            failure = "policy_changed_during_generation"
     if process.returncode or failure:
         result.update(status="error", error=failure or "worker_exit", returncode=process.returncode)
     if supervision is not None:
@@ -692,7 +759,14 @@ def generate(protocol_path, model_directory, kind, seed, output, interpreter, *,
     result.update(total_seconds=time.monotonic() - started, peak_process_rss_bytes=peak_rss,
                   request_sha256=sha(output / "request.json"))
     write(result_path, result)
-    print(json.dumps(result, indent=2), flush=True)
+    if learning is None:
+        print(json.dumps(result, indent=2), flush=True)
+    else:
+        # A long study may have thousands of calls. Keep full transcripts in
+        # the private attempt artifacts and show only telemetry on the console.
+        fields = ("status", "finish_reason", "prompt_tokens", "recorded_generation_tokens",
+                  "mlx_peak_bytes", "total_seconds")
+        print(json.dumps({k: result[k] for k in fields if k in result}), flush=True)
     return result
 
 

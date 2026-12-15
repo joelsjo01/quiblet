@@ -169,3 +169,31 @@ def test_success_preserves_venv_interpreter_and_offline_environment(generation):
     assert result["status"] == "response_ready"
     assert generation.child.waits == 1
     assert generation.child.kills == []
+
+
+@pytest.mark.parametrize("previous_cache,expected", [
+    ({"save_status": "saved", "saved_receipt_sha256": "rolling", "opening_receipt_sha256": "opening"},
+     ("rolling", "opening")),
+    ({"save_status": "opening_only", "opening_receipt_sha256": "opening"}, (None, "opening")),
+    ({}, (None, "inherited-before-interruption")),
+    ({"save_status": "error", "opening_receipt_sha256": None}, (None, None)),
+])
+def test_generation_pins_independent_opening_and_latest_receipts(generation, tmp_path, previous_cache, expected):
+    cache = tmp_path / "cache"
+    parent = tmp_path / "parent"
+    parent.mkdir()
+    inv.write(parent / "request.json", {"prefix_cache": {
+        "directory": str(cache), "expected_opening_receipt_sha256": "inherited-before-interruption"}})
+    inv.write(parent / "generation.json", {"request_sha256": inv.sha(parent / "request.json"),
+                                           "prefix_cache": previous_cache})
+    # The fixture's supervised child is a stub. Exercise the real host's request ancestry.
+    protocol = inv.read(generation.protocol)
+    protocol["config"].update(response_mode="workspace", action_protocol="qwen3_coder",
+                              generation_policy="native_context", prefix_cache=True,
+                              team={"rebuild_prompt_tokens": 13000})
+    inv.write(generation.protocol, protocol)
+    generation.child.returncode = 0
+    generation.run(prefix_cache_directory=cache, prefix_cache_parent=parent / "generation.json")
+    request = inv.read(generation.output / "request.json")["prefix_cache"]
+    assert (request["expected_receipt_sha256"], request["expected_opening_receipt_sha256"]) == expected
+    assert request["parent_generation"]["sha256"] == inv.sha(parent / "generation.json")

@@ -77,7 +77,9 @@ def compare(original, updated):
         a, b = samples(old[task]), samples(new[task])
         if (len(a) != len(old[task].samples) or len(b) != len(new[task].samples)
                 or a.keys() != b.keys() or any(a[key].input != b[key].input or a[key].target != b[key].target
-                                              or a[key].choices != b[key].choices for key in a)):
+                                              or a[key].choices != b[key].choices
+                                              or (a[key].metadata or {}).get("tools") != (b[key].metadata or {}).get("tools")
+                                              for key in a)):
             raise ValueError(f"Question IDs, prompts, choices or answers differ in task {task!r}")
         if any(a[key].error or b[key].error or not a[key].scores or not b[key].scores
                or a[key].scores.keys() != b[key].scores.keys() for key in a):
@@ -137,7 +139,8 @@ def grade_saved(rows, predictions, output):
             name="quiblet_causal",
             dataset=[Sample(id=row["id"], input=row["prompt"],
                             target=json.dumps(row["check"], sort_keys=True),
-                            metadata={"family": row["family"], "behavior": row["behavior"]}) for row in rows],
+                            metadata={"family": row["family"], "behavior": row["behavior"],
+                                      **({"tools": row["tools"]} if "tools" in row else {})}) for row in rows],
             solver=saved_answers(responses), scorer=causal_answer(),
         )
         log, = inspect_eval(task, model=f"mockllm/{role}", display="none",

@@ -1,0 +1,181 @@
+"""Last-block LoRA for the native rotated Bonsai pack. Only the six factors train."""
+
+from collections import deque
+from pathlib import Path
+
+import mlx.core as mx
+import mlx.nn as nn
+from mlx_lm.models.activations import swiglu
+from mlx_lm.sample_utils import apply_top_k, apply_top_p, categorical_sampling
+
+from ..investigator import read, sha
+from . import validate_sampling
+
+PROJECTIONS = ("gate", "up", "down")
+
+
+def factors(hidden, intermediate, rank, seed):
+    if type(rank) is not int or rank < 1 or rank > min(hidden, intermediate):
+        raise ValueError("Invalid LoRA rank")
+    params = {}
+    for name, key in zip(PROJECTIONS, mx.random.split(mx.random.key(seed), 3)):
+        width, rows = (intermediate, hidden) if name == "down" else (hidden, intermediate)
+        bound = width ** -0.5
+        params[name + "_a"] = mx.random.uniform(-bound, bound, (width, rank), key=key)
+        params[name + "_b"] = mx.zeros((rank, rows))
+    return params
+
+
+def load_factors(policy, args):
+    path = Path(policy["adapter"])
+    if sha(path) != policy["sha256"]:
+        raise ValueError("Adapter identity changed")
+    params = mx.load(str(path))
+    expected = factors(args.hidden_size, args.intermediate_size, policy["rank"], 0)
+    if set(params) != set(expected) or any(
+        p.shape != expected[key].shape or p.dtype != mx.float32
+        or not mx.isfinite(p).all().item() for key, p in params.items()
+    ):
+        raise ValueError("Unexpected LoRA tensors")
+    return params
+
+
+def project(base, x, params, name):
+    """Apply the low-rank branch in the original basis. Scaling alpha/rank = 1."""
+    y = base(x)
+    if params is None:
+        return y
+    delta = (x.astype(mx.float32) @ params[name + "_a"]) @ params[name + "_b"]
+    return y + delta.astype(y.dtype)
+
+
+class AdaptedProjection(nn.Module):
+    def __init__(self, base, params, name):
+        super().__init__()
+        self.base, self.factors, self.name = base, params, name
+
+    def __call__(self, x):
+        return project(self.base, x, self.factors, self.name)
+
+
+class ResidualTap(nn.Module):
+    """The input to the last post-attention norm precedes every trainable operation."""
+
+    def __init__(self, norm):
+        super().__init__()
+        self.norm = norm
+        self.last = None
+
+    def __call__(self, h):
+        self.last = h
+        return self.norm(h)
+
+
+def attach(model, params=None):
+    layer = model.layers[-1]
+    if isinstance(layer.post_attention_layernorm, ResidualTap):
+        raise ValueError("Adapter already installed")
+    tap = ResidualTap(layer.post_attention_layernorm)
+    layer.post_attention_layernorm = tap
+    if params is not None:
+        for name in PROJECTIONS:
+            key = name + "_proj"
+            setattr(layer.mlp, key, AdaptedProjection(getattr(layer.mlp, key), params, name))
+    return tap
+
+
+class Tail:
+    """Hold only the immutable final FFN, norms and vocabulary projection."""
+
+    def __init__(self, post_norm, projections, norm, head):
+        self.post_norm, self.projections = post_norm, projections
+        self.norm, self.head = norm, head
+
+    @classmethod
+    def load(cls, directory):
+        from ..bonsai import RotatedMatrix
+        directory = Path(directory)
+        config = read(directory / "config.json")
+        args = config["text_config"]
+        hidden = args["hidden_size"]
+        intermediate = args["intermediate_size"]
+        prefix = f"model.layers.{args['num_hidden_layers'] - 1}."
+        specs = {spec["path"]: spec for spec in config["modules"]}
+        weights = {k.removeprefix("language_model."): v for k, v in
+                   mx.load(str(directory / "model.safetensors")).items() if k.startswith("language_model.")}
+
+        def norm(key):
+            layer = nn.RMSNorm(hidden, eps=args["rms_norm_eps"])
+            layer.weight = weights[key + ".weight"]
+            return layer
+
+        def matrix(path, width, rows):
+            return RotatedMatrix(specs[path], weights, nn.Linear(width, rows, bias=False))
+
+        projections = {name: matrix(prefix + "mlp." + name + "_proj", width, rows)
+                       for name, width, rows in (("gate", hidden, intermediate),
+                                                 ("up", hidden, intermediate),
+                                                 ("down", intermediate, hidden))}
+        return cls(norm(prefix + "post_attention_layernorm"), projections, norm("model.norm"),
+                   matrix("lm_head", hidden, args["vocab_size"]))
+
+    def __call__(self, params, h):
+        x = self.post_norm(h)
+        gate, up = (project(self.projections[name], x, params, name) for name in ("gate", "up"))
+        return self.head(self.norm(h + project(self.projections["down"], swiglu(gate, up), params, "down")))
+
+
+def filtered(logprobs, sampling):
+    """Match the pinned mlx-lm processor order and temperature, including ties."""
+    validate_sampling(sampling)
+    p, k = sampling["top_p"], sampling["top_k"]
+    if p < 1:
+        logprobs = apply_top_p(logprobs, p)
+    return apply_top_k(logprobs, k)
+
+
+def token_logp(scaled, ids):
+    return mx.take_along_axis(nn.log_softmax(scaled.astype(mx.float32)), ids[:, None], -1)[:, 0]
+
+
+def policy_logp(logits, ids, sampling, suppressed):
+    """Differentiate the sampled distribution on its realized, locally constant support."""
+    if suppressed:
+        logits = logits.at[..., mx.array(suppressed)].add(-float("inf"))
+    logp = logits - mx.logsumexp(logits, axis=-1, keepdims=True)
+    mask = mx.isfinite(filtered(mx.stop_gradient(logp), sampling))
+    scaled = mx.where(mask, logp, -float("inf")) * (1.0 / sampling["temp"])
+    return token_logp(scaled, ids)
+
+
+class Recorder:
+    """MLX-LM decodes one token ahead. Retain only tokens yielded by the stream."""
+
+    def __init__(self, tap, sampling):
+        self.tap, self.sampling = tap, sampling
+        self.pending = deque()
+        self.rows = []
+
+    def sample(self, logprobs):
+        allowed = filtered(logprobs, self.sampling)
+        token = categorical_sampling(allowed, self.sampling["temp"])
+        logp = token_logp(allowed * (1.0 / self.sampling["temp"]), token)
+        h = self.tap.last
+        if h.shape[:2] != (1, 1):
+            raise ValueError("Expected one final decode position")
+        mx.async_eval(logp, h)
+        self.pending.append((h[0], token, logp))
+        return token
+
+    def accept(self, token):
+        row = self.pending.popleft()
+        if row[1].item() != token:
+            raise ValueError("Token/sample mismatch")
+        self.rows.append(row)
+
+    def save(self, path):
+        h, ids, logp = (mx.concatenate(xs) for xs in zip(*self.rows))
+        if not mx.isfinite(logp).all().item():
+            raise ValueError("Non-finite behavior likelihood")
+        mx.save_safetensors(str(path), {"h": h, "tokens": ids, "logp": logp})
+        return sha(path)

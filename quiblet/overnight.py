@@ -21,7 +21,7 @@ import uuid
 from . import investigator as gen
 from . import research_evaluation as evaluation
 from . import team_investigator as team
-from .causal_case import CASE_NAMES, case_paths, qualify_case
+from .causal_case import case_paths, qualify_case
 from .supervision import ControlledInterrupt, ExecutionControl
 
 
@@ -145,10 +145,10 @@ def preflight(config, model, cases, *, qualify_new=False):
         if not interpreter.is_file() or not os.access(interpreter, os.X_OK):
             raise ValueError(f"Required Python environment is missing: {interpreter}")
     gen.verify_model(model, settings["models"]["qwen"])
-    for name in CASE_NAMES:
+    for name in evaluation.ordered_cases(cases):
         manifest = Path(cases[name]) / "private.json"
         if not manifest.is_file():
-            raise ValueError(f"Prepare a qualified case pair first. Missing {manifest}")
+            raise ValueError(f"Prepare the investigation cases first. Missing {manifest}")
         if qualify_new and not manifest.with_name("qualification-result.json").exists():
             result = qualify_case(manifest)["result"]
             if result["status"] != "pass":
@@ -185,7 +185,7 @@ def check(config, model, cases_root):
     """Render the real first prompt and compare tokenizers without starting the investigator."""
     config, model, cases_root = (Path(p).resolve() for p in (config, model, cases_root))
     cases = case_paths(cases_root)
-    primary = cases["update"]
+    primary = cases[evaluation.ordered_cases(cases)[0]]
     with exclusive_run():
         settings, _ = preflight(config, model, cases)
         tokens = {}
@@ -219,7 +219,7 @@ def check(config, model, cases_root):
 def run(config, model, cases_root, output=None, *, seed=1, progress_interval=60):
     config, model, cases_root = (Path(p).resolve() for p in (config, model, cases_root))
     cases = case_paths(cases_root)
-    primary = cases["update"]
+    primary = cases[evaluation.ordered_cases(cases)[0]]
     started = time.monotonic()
     with exclusive_run():
         settings, identities = preflight(config, model, cases, qualify_new=True)
@@ -304,10 +304,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", type=Path, default=COLD_CONFIG, help="Bonsai investigator settings")
     parser.add_argument("--model", type=Path, default=COLD_MODEL, help="Local Bonsai checkpoint")
-    parser.add_argument("--cases-root", type=Path, required=True, help="Prepared update and healthy case directories")
+    parser.add_argument("--cases-root", type=Path, required=True, help="Prepared paired study or standalone trial directory")
     parser.add_argument("--output", type=Path, help="New run directory (default: a unique directory under artifacts/)")
     parser.add_argument("--seed", type=int, default=1)
-    parser.add_argument("--check", action="store_true", help="Verify an already qualified pair and render the first prompt")
+    parser.add_argument("--check", action="store_true", help="Verify the already qualified case inputs and render the first prompt")
     args = parser.parse_args()
     try:
         if args.check:

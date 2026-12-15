@@ -1,50 +1,129 @@
 # Quiblet
 
-**Can a language model repair what another model's update broke while keeping what the update taught it?** Quiblet tests that question on the model's actual weights.
+**Can a language model learn to fix another model’s regressions while preserving the gains?**
 
-Bonsai, the investigator, can read the target's weights, run Python experiments, research methods and write a repair. It submits a program that produces replacement weights. Quiblet runs the program again, applies the weights to a clean target and tests it on questions Bonsai has never seen.
+Quiblet gives **Bonsai**, the investigator, a target model’s weights before and after fine-tuning. Bonsai designs experiments in Python and writes a repair program. An independent checker reruns the program from clean weights and grades the repaired model on unseen questions.
 
-**Research status.** Bonsai has produced real weight changes. In an earlier Llama experiment, one saved candidate recovered all 10 regressions on 48 unseen questions and lost both answers newly learned by the fine-tune. Bonsai never submitted that candidate. That trade-off is why Quiblet measures recovery and preservation separately. Training an investigator that generalizes across targets remains the research goal. [Measured results and lessons](docs/lessons.md)
+[Run a small repair](#try-the-workflow-locally) · [Train Bonsai](#train-bonsai-locally) · [Bring your own target](#prepare-and-qualify-a-target) · [Research findings](#what-we-know)
 
-## A repair run
+## A patch that fixed every regression and erased every gain
 
-| When | What happens |
-| --- | --- |
-| Before the investigation | Define the behaviors that should improve, recover or stay stable. Check the update and a healthy control on private qualification questions. Weak evidence can stop the run here. |
-| At the first turn | Bonsai gets both checkpoints, a tokenizer, labeled practice questions and a workspace. By default it sees which public answers improved or regressed. A blind start measures whether it can discover the problem itself. |
-| While investigating | One Bonsai writes and revises experiments, compares answers, changes weights and tests candidates. Files and notes persist across turns. It can use the public research tool to find papers, documentation or workspace dependencies. |
-| At submission | Bonsai chooses an exact tested strategy or leaves the weights unchanged. An independent checker measures recovered regressions, retained gains and newly wrong answers, then repeats the check from clean weights. The frozen strategy is also tried on the healthy control. |
+In an early Llama 3.2 3B experiment, fine-tuning changed the verdict on 12 of 48 unseen questions. Follow those 12 questions through a patch Bonsai wrote.
 
-The investigator and the target run sequentially. The supported investigator is **Ternary Bonsai 2 27B** in MLX. The target path has been exercised on Llama-style causal language models with floating-point safetensors. The local workflow was developed on an Apple Silicon Mac with 16 GB unified memory. [Investigator checkpoint](https://huggingface.co/prism-ml/Ternary-Bonsai-2-27B-mlx-2bit)
+![Ten answers went from correct to wrong to correct. Two went from wrong to correct to wrong. The patch recovered 10 of 10 losses and retained 0 of 2 gains.](docs/repair-example.svg)
+
+On those 12 questions, the patched model scored eight more correct answers than the fine-tuned model. It also lost **both** answers the update had taught it. Bonsai saved this candidate but never submitted it. A [follow-up evaluation](docs/lessons.md#what-bonsai-actually-achieved) exposed the trade-off.
+
+Quiblet measures **recovery**, **gain retention** and **damage to previously stable answers** separately. The training system runs locally. Whether reinforcement learning improves unaided repairs on unfamiliar models [remains open](#what-we-know).
 
 ## Try the workflow locally
 
-Use macOS on Apple Silicon and Python 3.14 for the tested configuration. Run these commands from the checkout. The three environments separate target execution, local investigator inference and Inspect's evaluation dependencies.
+The first experiment builds two tiny checkpoints on your machine. It uses real weight edits and independent grading. You can run it without a model download, an API key or a running chat.
+
+Start in the repository root. The tested setup uses **macOS on Apple Silicon and Python 3.14**. PyTorch runs the target in one environment. Inspect runs the graders in another.
 
 ```sh
 python3.14 -m venv .venv
 .venv/bin/python -m pip install -r requirements.lock
-python3.14 -m venv .venv-mlx
-.venv-mlx/bin/python -m pip install -r requirements-mlx.lock
 python3.14 -m venv .venv-inspect
 .venv-inspect/bin/python -m pip install -r requirements-inspect.lock
 ```
 
-**Start with the end-to-end test.** It builds tiny checkpoints locally, feeds scripted actions through the investigator, and exercises real weight editing, grading, submission and independent replay. It needs neither downloaded model weights nor API credentials.
+### 1. See what rollback costs
+
+On this constructed case, the original and fine-tuned models both score **48/72**. They disagree on which 48 answers are right. Evaluate three conventional choices on a separate set of questions. Use fresh output directories for each experiment.
 
 ```sh
-.venv/bin/python -m pytest -q tests/test_solo.py
+PYTHONPATH=. .venv/bin/python tests/learning_fixture.py artifacts/readme-case
+.venv/bin/python -m quiblet.learning.comparison \
+  artifacts/readme-case/registry.json fixture artifacts/readme-controls --fractions 0.5
 ```
 
-To run a real investigation, download the pinned Bonsai weights once. The downloader verifies the files and can reuse the existing local copy.
+Open `artifacts/readme-controls/controls.json` and compare the `families` counts under each method in `results`. You should see the following trade-offs.
+
+| Choice | Losses recovered ↑ | Gains retained ↑ | Stable answers broken ↓ |
+| --- | ---: | ---: | ---: |
+| Keep the update | 0 / 24 | 24 / 24 | 0 / 24 |
+| Roll back every weight | 24 / 24 | 0 / 24 | 0 / 24 |
+| Blend the two checkpoints equally | 0 / 24 | 0 / 24 | 0 / 24 |
+
+### 2. Try a selective repair
+
+This tiny model stores the relevant behaviors in different columns of its output matrix. The [example program](tests/learning_fixture.py) restores just one column. Inside the workspace, a strategy looks like this.
+
+```python
+from pathlib import Path
+from lab import ResearchCase
+from safetensors.torch import save_file
+
+def investigate(case_dir, output_dir):
+    case = ResearchCase(Path(case_dir))
+    name = "lm_head.weight"
+    head = case.weight(name, "updated").clone()
+    head[:, 1] = case.weight(name, "reference")[:, 1]
+
+    patch = Path(output_dir) / "patch.safetensors"
+    save_file({name: head}, patch)
+    return str(patch)
+```
+
+Run the [end-to-end test](tests/test_learning_assessment.py). It scripts the investigator’s decisions, executes the program, freezes the selected version and replays it on clean weights. It also checks that changing the program after submission invalidates the result.
 
 ```sh
+.venv/bin/python -m pytest -q -rs \
+  tests/test_learning_assessment.py::test_real_private_grade_and_session_integrity
+```
+
+Expect **1 passed**. The scripted repair recovered **24/24** losses, retained **24/24** gains and broke **0/24** stable answers. The difficult part on a real model is discovering which changes to make.
+
+## How Bonsai investigates
+
+Bonsai can inspect tensors and activations, run its own PyTorch experiments, debug a script and invent a repair method. Standalone investigations can also use public web research. Learning studies disable web tools.
+
+| Tool | What Bonsai can learn or do |
+| --- | --- |
+| `scores(view="losses")` | Read practice questions the original got right and the update missed. |
+| `benchmark(patch="fix.safetensors", limit=16)` | Measure saved weights on a public sample. |
+| `scores(result=N, view="newly_wrong")` | Inspect the errors introduced by benchmark result `N`. |
+| `test(strategy="repair.py")` | Run a reusable program on both public splits and save its exact source. |
+| `finish(test=N)` | Submit the frozen version from test `N` for independent checking. |
+
+A benchmark measures a file. A submission must **recreate the weights**. Submitting an empty patch explicitly keeps the update. Stopping without submitting is recorded separately.
+
+Long investigations outgrow the prompt. Quiblet keeps scripts, notes and full tool output on disk. When it rebuilds context, Bonsai sees recent work, measured patch versions, remaining failures and the commands that produced them. Overwriting a patch makes the old score stale. [How context rebuilds work](docs/04-training-research.md#carrying-experiments-across-context-rebuilds)
+
+## Train Bonsai locally
+
+The foreground runner alternates investigator inference, target execution, grading and optimization. To fit the 16 GB M4 used for development, Quiblet freezes the [packed 27B Bonsai model](https://huggingface.co/prism-ml/Ternary-Bonsai-2-27B-mlx-2bit) and trains 540,672 parameters in a separate rank-8 LoRA adapter.
+
+Add the MLX environment and download the pinned investigator once. The commands below reuse the case from step 1.
+
+```sh
+python3.14 -m venv .venv-mlx
+.venv-mlx/bin/python -m pip install -r requirements-mlx.lock
 .venv/bin/python -m quiblet.investigator download data/cache/investigators/bonsai-2-27b-mlx
+
+.venv/bin/python -m quiblet.learning check artifacts/readme-case/study.json
+.venv/bin/python -m quiblet.learning run artifacts/readme-case/study.json artifacts/readme-study
+.venv/bin/python -m quiblet.learning status artifacts/readme-study
 ```
 
-### Prepare and qualify a target
+This calibration trains on the verified scripted demonstration. Inspect `artifacts/readme-study/jobs/fit/update/checkpoint.json` for the adapter, optimizer, label counts and memory use. Run `status` from another terminal at any time. To pause, create `artifacts/readme-study/PAUSE`. Once paused, remove the marker and repeat the same `run` command with the original code and inputs.
 
-Supply two compatible local Transformers checkpoint directories and a behavior suite. The input paths below are placeholders. Choose the questions, thresholds and generation allowance for the behavior you intend to measure. No real target pair is prequalified in the repository. [Case format and worked test fixture](docs/cases.md)
+### Where reinforcement learning enters
+
+1. **Demonstrate.** A teacher starts from scratch or takes over a saved student investigation. Only independently successful repairs supply supervised examples. The student’s earlier mistakes stay in context and receive no imitation loss.
+2. **Remove help.** Two student attempts start from the same state with separate workspaces, equal budgets and different sampling seeds. The checker scores each outcome independently.
+3. **Learn from the difference.** For eligible repairs that pass the preservation checks, reward is `recovery × retention × (1 − damage)`. Each attempt’s reward serves as the other’s baseline in REINFORCE leave-one-out (RLOO). Ties supply no policy gradient. Infrastructure failures invalidate the pair.
+4. **Compare.** Evaluate frozen, supervised and RL investigators on fresh cases. A second supervised fit uses successful student actions from the same attempts to test whether RL adds value beyond more imitation.
+
+For a bounded two-attempt trial, add `--pair` to the **fixture creation** command and use new case and study directories throughout. The earlier short trial tied at zero and correctly skipped the update. Hosted teaching is optional and disabled by default.
+
+[Study configuration and supervision](docs/04-training-research.md#operating-the-local-study) · [Reward and eligibility](quiblet/learning/assessment.py) · [Optimizer](quiblet/learning/update.py)
+
+## Prepare and qualify a target
+
+Bring two compatible local Transformers checkpoints and a [behavior suite](docs/cases.md). The tested target path uses Llama-style causal models with FP16 safetensors. No real pair comes prequalified. Choose thresholds and question families before running. Replace the three input paths below.
 
 ```sh
 .venv/bin/python -m quiblet.causal_case \
@@ -53,35 +132,33 @@ Supply two compatible local Transformers checkpoint directories and a behavior s
 
 .venv/bin/python -m quiblet.causal_case qualify data/generated/my-case/update
 .venv/bin/python -m quiblet.causal_case qualify data/generated/my-case/healthy
-```
-
-Add `--blind-start` during preparation to omit the initial benchmark report. Use a new output directory for a different case or starting condition.
-
-### Check the setup, then launch
-
-```sh
 .venv/bin/python -m quiblet --cases-root data/generated/my-case --check
-
-caffeinate -i .venv/bin/python -m quiblet \
-  --cases-root data/generated/my-case --output artifacts/my-run
 ```
 
-The first command renders the actual opening prompt and checks that both tokenizers agree. The second starts the investigation. The default configuration allows up to 24 hours for investigation and two hours for checking. Ctrl-C requests a controlled stop. Follow `artifacts/my-run/run.log` while it works and read `SUMMARY.txt` afterwards. Each run uses a new directory. [Runtime settings](configs/investigator_bonsai_from_scratch.json)
+By default, preparation measures both checkpoints on the public `fit` and `verify` questions. Use `--blind-start` during preparation to study discovery without the opening scores. Qualification uses separate examples. The launcher checks the case and opening prompt before a long run.
 
-### Compare against conventional repairs
-
-Run the same case with ordinary weight blending. The baseline chooses its blend using public questions, freezes that choice, then compares it with the unchanged update and full rollback on private questions.
+**Run the conventional comparison first.** Quiblet selects a blend on public questions, freezes the choice and compares it with rollback and the unchanged update on private questions.
 
 ```sh
 .venv/bin/python -m quiblet.causal_case compare-blends \
   data/generated/my-case/update artifacts/my-blend --reference-fractions 0.25 0.5 0.75
 ```
 
-## Benchmarks
+**Launch the investigator** when both cases qualify and the setup check passes. This command uses all three environments and the Bonsai checkpoint.
 
-**Inside Quiblet**, Inspect grades the case's accepted text, numerical or JSON answers. Bonsai sees the opening summary and can read the individual changed answers in `case:development-benchmark.json`. During the investigation it can run `case.benchmark("verify", limit=8, seed=7)` in Python on the current weights. Practice settings can change. Private grading uses the frozen settings.
+```sh
+caffeinate -i .venv/bin/python -m quiblet \
+  --cases-root data/generated/my-case --output artifacts/my-run
+```
 
-**For broader evaluations**, run an Inspect catalog task on each checkpoint with the same prompts, settings and scorer. This example measures grade-school math with the two checkpoints served in turn by a local OpenAI-compatible server.
+The [default budget](configs/investigator_bonsai_from_scratch.json) allows 24 hours for investigation and two hours for checking. Follow `artifacts/my-run/run.log`, then read `artifacts/my-run/SUMMARY.txt`. Ctrl-C requests a controlled stop.
+
+### Check a repair across domains
+
+<details>
+<summary>Compare two checkpoints using Inspect, or measure a patch on a prepared catalog screen</summary>
+
+Use the same prompts, settings and grader for both models. This example requires a local OpenAI-compatible server. Replace the model IDs and serve the checkpoints in turn.
 
 ```sh
 export LOCAL_BASE_URL=http://127.0.0.1:8080/v1 LOCAL_API_KEY=unused-local
@@ -94,6 +171,26 @@ export INSPECT_MLFLOW_ENABLED=false MLFLOW_ENABLE_TELEMETRY=false
   artifacts/inspect/original artifacts/inspect/updated --output artifacts/inspect/changes.json
 ```
 
-Replace the model IDs with those of your server. The final command works offline from saved logs. Its report identifies changed questions and includes the prompts, answers and scores. [Inspect task catalog](https://github.com/UKGovernmentBEIS/inspect_evals)
+The comparison reads saved logs offline. It includes the prompts, answers and changed grades. For a broader test, the [catalog screen](docs/target-runs.md#the-general-benchmark) reuses both checkpoints’ answers and evaluates just the patched weights. Supply a separately prepared session outside the investigator workspace. Historical sessions and model files are local artifacts, excluded from Git.
 
-[Research plan](docs/PROJECT.md) · [Next experiment](docs/next_task.md) · [How Quiblet got here](docs/lessons.md)
+```sh
+.venv-mlx/bin/python -m quiblet.checkpoint_screen /path/to/session
+.venv-mlx/bin/python -m quiblet.checkpoint_screen /path/to/session \
+  --patch /path/to/repair.safetensors --development
+```
+
+Read `status.json` in the session directory. Keep held-out questions sealed until the repair and evaluation protocol are frozen.
+
+</details>
+
+## What we know
+
+| Evidence | Finding |
+| --- | --- |
+| [24-hour TactLM investigation](docs/04-training-research.md#what-the-latest-investigation-changes) | Bonsai made 303 turns and submitted no repair. An assisted blend recovered 6/8 losses and kept 4/6 gains on selected public questions. |
+| [Local training trials](docs/04-training-research.md#what-happened-in-the-local-trial) | Two pairs of real student attempts produced no submissions. The short pair tied. The longer pair ran out of time. |
+| [M4 implementation audit](docs/04-training-research.md#independent-audit-on-15-december) | All 313 tests passed. A 201-label supervised update peaked at 9.57 GB of MLX allocations. The optimizer checks used synthetic advantages. |
+
+**The next experiment** asks whether trained Bonsai can outperform both frozen Bonsai and conventional repairs on an unfamiliar target, with the same budget and the update’s gains intact.
+
+[Research plan](docs/PROJECT.md) · [Next experiment](docs/next_task.md) · [Earlier findings](docs/lessons.md) · [Training study](docs/04-training-research.md)

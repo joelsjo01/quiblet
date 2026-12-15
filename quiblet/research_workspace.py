@@ -31,17 +31,40 @@ _EXECUTION_LOCK = threading.Lock()
 
 
 def _memory_reader():
+    if platform.system() == "Linux":
+        page_bytes = os.sysconf("SC_PAGE_SIZE")
+
+        def linux_resident(pid):
+            try:
+                return int(Path(f"/proc/{pid}/statm").read_text().split()[1]) * page_bytes
+            except (FileNotFoundError, ProcessLookupError):
+                return None
+
+        return linux_resident
     # Darwin proc_taskinfo: six uint64_t followed by twelve int32_t; resident
     # bytes is the second uint64_t (SDK sys/proc_info.h, PROC_PIDTASKINFO=4).
     function = ctypes.CDLL("/usr/lib/libproc.dylib").proc_pidinfo
     function.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_uint64,
                          ctypes.c_void_p, ctypes.c_int]
     function.restype = ctypes.c_int
+    last_rss = {}
 
     def resident(pid):
         info = (ctypes.c_uint64 * 12)()
         size = function(pid, 4, 0, info, ctypes.sizeof(info))
-        return info[1] if size == ctypes.sizeof(info) else None
+        if size == ctypes.sizeof(info):
+            last_rss[pid] = info[1]
+            return info[1]
+        # Darwin can release the Mach task before waitpid can reap the process.
+        # PROC_PIDT_SHORTBSDINFO with arg=1 also looks up zombies. The 64-byte
+        # proc_bsdshortinfo has status at byte 12 and flags at byte 32.
+        bsd = (ctypes.c_uint32 * 16)()
+        size = function(pid, 13, 1, bsd, ctypes.sizeof(bsd))
+        if size == ctypes.sizeof(bsd) and bsd[0] == pid and (bsd[3] == 5 or bsd[8] & 4):
+            # SZOMB or PROC_FLAG_INEXIT: no user code can allocate more. Count
+            # its last sample conservatively while other pipeline stages run.
+            return last_rss.get(pid, 0)
+        return None
     return resident
 
 
@@ -58,6 +81,20 @@ def _tree_safe(directory):
             raise ValueError("Staged files cannot contain symlinks or hard links: " + str(entry))
         if not entry.is_file() and not entry.is_dir():
             raise ValueError("Staged files must be ordinary files/directories")
+
+
+def copy_public_tree(source, destination):
+    """Create an independent view without carrying a host directory's name or links."""
+    _tree_safe(source)
+
+    def copy(source_file, target_file):
+        if os.stat(source_file).st_size >= 1024 ** 2 and platform.system() == "Darwin":
+            cloned = subprocess.run(["/bin/cp", "-c", source_file, target_file], capture_output=True)
+            if cloned.returncode == 0:
+                return target_file
+        return shutil.copyfile(source_file, target_file)
+
+    shutil.copytree(source, destination, copy_function=copy)
 
 
 def _roots(workspace, readonly, output):
@@ -232,6 +269,7 @@ def _bootstrap(source, workspace, import_paths, case_directory=None):
         "sys.modules['__main__'] = _main",
         *([f"_main.CASE_DIR = Path({str(case_directory)!r})",
            f"_main.WORKSPACE_DIR = Path({str(workspace)!r})"] if case_directory is not None else []),
+        "if 'SCORES_DIR' in os.environ: _main.SCORES_DIR = Path(os.environ['SCORES_DIR'])",
         "try:",
         f"    exec(compile(_source, {str(source)!r}, 'exec'), _main.__dict__)",
         "except Exception as error:",
@@ -261,7 +299,8 @@ def _kill(process):
 
 
 def execute(source, workspace, *, readonly, output, interpreter=".venv/bin/python",
-            seconds=None, rss_limit_bytes=DEFAULT_RSS_LIMIT, control=None, case_directory=None, terminal=False):
+            seconds=None, rss_limit_bytes=DEFAULT_RSS_LIMIT, control=None, case_directory=None, terminal=False,
+            scores_directory=None):
     """Execute a complete Python cell or an offline foreground terminal pipeline; persistent files, fresh process/model state.
 
     ``readonly`` is trusted orchestration input, never copied from a model action.
@@ -289,14 +328,18 @@ def execute(source, workspace, *, readonly, output, interpreter=".venv/bin/pytho
         control.outside(workspace)
     with _EXECUTION_LOCK:
         return _execute(source, workspace, readonly, output, interpreter, seconds, rss_limit_bytes, control,
-                        case_directory, terminal=terminal)
+                        case_directory, terminal=terminal, scores_directory=scores_directory)
 
 
 def _execute(source, workspace, readonly, output, interpreter, seconds, rss_limit_bytes, control=None,
-             case_directory=None, *, terminal=False):
+             case_directory=None, *, terminal=False, scores_directory=None):
     started = time.monotonic()
     cpu_before = resource.getrusage(resource.RUSAGE_CHILDREN)
     workspace, readonly, output = _roots(workspace, readonly, output)
+    if scores_directory is not None:
+        scores_directory = Path(scores_directory).resolve()
+        if scores_directory not in readonly or not scores_directory.is_dir():
+            raise ValueError("Scores require a permitted read-only directory")
     if case_directory is not None:
         case_directory = Path(case_directory).resolve()
         if case_directory not in readonly or not case_directory.is_dir():
@@ -353,8 +396,14 @@ def _execute(source, workspace, readonly, output, interpreter, seconds, rss_limi
                        "TRANSFORMERS_OFFLINE": "1", "MPLCONFIGDIR": str(workspace / ".cache/matplotlib"),
                        "OMP_NUM_THREADS": "4", "OPENBLAS_NUM_THREADS": "4", "MKL_NUM_THREADS": "4",
                        "VECLIB_MAXIMUM_THREADS": "4", "TOKENIZERS_PARALLELISM": "false", "JOBLIB_MULTIPROCESSING": "0"}
+        if scores_directory is not None:
+            environment["SCORES_DIR"] = str(scores_directory)
         with tempfile.TemporaryDirectory(prefix="quiblet-research-bootstrap-") as temporary:
             bootstrap = Path(temporary).resolve() / "bootstrap.py"
+            # The worker can inspect its own source path. Keep the host log
+            # directory (which may name the case or scoring stage) out of it.
+            worker_source = bootstrap.with_name("source.py")
+            worker_source.write_bytes(source_path.read_bytes())
             paths = _import_paths(workspace, readonly, packages)
             if terminal:
                 code = ("import resource\nresource.setrlimit(resource.RLIMIT_CORE, (0, 0))\n"
@@ -364,12 +413,12 @@ def _execute(source, workspace, readonly, output, interpreter, seconds, rss_limi
                           f"{[str(p) for p in [workspace, *paths]]!r}, {str(workspace)!r}, "
                           f"{str(case_directory) if case_directory else None!r})\n")
             else:
-                code = _bootstrap(source_path, workspace, paths, case_directory)
+                code = _bootstrap(worker_source, workspace, paths, case_directory)
             bootstrap.write_text(code)
             (output / "bootstrap.py").write_bytes(bootstrap.read_bytes())
             result["bootstrap_sha256"] = digest(output / "bootstrap.py")
             profile = _profile(workspace, readonly, [prefix, *packages, *libraries], executable, bootstrap,
-                               source_path, programs.values())
+                               worker_source, programs.values())
             (output / "sandbox.sb").write_text(profile)
             result["sandbox_profile_sha256"] = digest(output / "sandbox.sb")
             result["interpreter"] = str(executable)

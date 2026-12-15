@@ -151,6 +151,8 @@ def run_stage(stages, programs, paths, workspace, case_dir):
     main = types.ModuleType("__main__")
     main.CASE_DIR = Path(case_dir) if case_dir is not None else None
     main.WORKSPACE_DIR = Path(workspace)
+    if "SCORES_DIR" in os.environ:
+        main.SCORES_DIR = Path(os.environ["SCORES_DIR"])
     sys.modules["__main__"] = main
     if args[:1] == ["-m"] and len(args) >= 2:
         sys.argv = args[1:]

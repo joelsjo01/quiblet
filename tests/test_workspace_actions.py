@@ -34,6 +34,34 @@ def test_no_part_of_a_malformed_turn_can_run(response):
         flow.parse_native_calls(response)
 
 
+def test_inspect_requires_one_log_source_and_notes_can_stand_alone():
+    from quiblet.team_investigator import team_tools
+    tools = team_tools()
+    for kwargs in ({}, {"command": 0, "test": 0}):
+        with pytest.raises(ValueError, match="exactly one"):
+            flow.parse_native_calls(call("inspect", stream="stderr", **kwargs), tools=tools)
+    _, actions = flow.parse_native_calls(call("remember", note="Next step"), tools=tools)
+    assert actions == [{"action": "remember", "note": "Next step", "evidence": ""}]
+
+
+def test_public_measurements_require_a_patch_but_reading_scores_does_not():
+    from quiblet.team_investigator import EXCLUSIVE, team_tools
+    tools = team_tools()
+    def parse(response):
+        return flow.parse_native_calls(response, tools=tools, exclusive=EXCLUSIVE)[1]
+    assert parse(call("scores")) == [{"action": "scores"}]
+    for response in (
+        call("benchmark", limit=16),
+        call("benchmark", patch="fix.safetensors", ids='["one","one"]'),
+        call("benchmark", patch="fix.safetensors", ids="one"),
+        call("benchmark", patch="fix.safetensors") + call("finish", test=0, reason="ready"),
+        call("scores", split="check"),
+    ):
+        with pytest.raises(ValueError):
+            parse(response)
+    assert parse(call("benchmark", patch="p.safetensors", ids='["second","first"]'))[0]["ids"] == ["second", "first"]
+
+
 def test_exact_edits_preserve_code_and_reject_ambiguous_replacements(tmp_path):
     action = {'action': 'write', 'path': 'tools/helper.py', 'content': 'x = 1\r\ny = 1\r\n'}
     saved = flow.write_workspace_file(tmp_path, action)
@@ -102,6 +130,20 @@ def test_finish_selects_exact_tested_code_and_patch(tmp_path):
         flow.select_test([row], 0)
     with pytest.raises(ValueError):
         flow.select_test([dict(row, valid=False)], 0)
+
+
+def test_snapshot_leaves_exploratory_answer_cache_in_workspace(tmp_path):
+    workspace = tmp_path / "work"
+    cache = workspace / ".quiblet-benchmark"
+    cache.mkdir(parents=True)
+    (cache / "answers.json").write_text("unverified workspace data")
+    (workspace / "strategy.py").write_text("pass")
+    output = tmp_path / "snapshot"
+    files = flow.snapshot(workspace, output)
+    assert set(files) == {"strategy.py"}
+    assert flow.tree_identity(output) == files
+    assert not (output / cache.name).exists()
+    assert (cache / "answers.json").is_file()
 
 
 def test_test_interruption_retains_durable_executor_costs(tmp_path, monkeypatch):

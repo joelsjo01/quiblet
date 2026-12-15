@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import json
+import math
 from pathlib import Path
 import re
 import shutil
@@ -23,6 +24,7 @@ from .research_case import _verify_bundle, validate_patch
 
 
 CASE_NAMES = ("update", "healthy")
+SINGLE_CASE = "case"
 ROLES = ("reference", "updated")
 FILES = {"config.json", "generation_config.json", "tokenizer.json", "tokenizer_config.json",
          "special_tokens_map.json", "chat_template.jinja", "model.safetensors.index.json"}
@@ -30,7 +32,12 @@ FILES = {"config.json", "generation_config.json", "tokenizer.json", "tokenizer_c
 
 def case_paths(root):
     root = Path(root).resolve()
-    return {name: str(root / name) for name in CASE_NAMES}
+    names = CASE_NAMES
+    if (root / SINGLE_CASE).exists():
+        if any((root / name).exists() for name in CASE_NAMES):
+            raise ValueError("Ambiguous trial root contains both paired and standalone cases")
+        names = (SINGLE_CASE,)
+    return {name: str(root / name) for name in names}
 
 
 def _sources():
@@ -45,26 +52,38 @@ def _copy(source, target):
         shutil.copyfile(source, target)
 
 
-def _stage_checkpoint(source, destination, *, vocabulary):
-    # Accept an ordinary local Transformers checkpoint. Previously downloaded
-    # Quiblet checkpoints also have publisher receipts to verify.
+def _verified_file(source, name, receipt, files):
+    path = source / name
+    if Path(name).name != name or not path.is_file():
+        raise ValueError(f"Invalid checkpoint file: {name}")
+    checksum = digest(path)
+    if receipt is not None and receipt["files"].get(name, {}).get("sha256") != checksum:
+        raise ValueError(f"Source file changed: {name}")
+    files[name] = {"sha256": checksum}
+    return path
+
+
+def _stage_checkpoint(source, destination, *, vocabulary, adapt=None):
     receipt_file = source / "quiblet-download.json"
-    receipt = read_json(receipt_file) if receipt_file.is_file() else {"files": {}}
+    receipt = read_json(receipt_file) if receipt_file.is_file() else None
     files = {}
 
     def verify(name):
-        if Path(name).name != name or not (source / name).is_file():
-            raise ValueError(f"Invalid checkpoint file: {name}")
-        checksum = digest(source / name)
-        if receipt_file.is_file() and receipt["files"].get(name, {}).get("sha256") != checksum:
-            raise ValueError(f"Source file changed: {name}")
-        files[name] = {"sha256": checksum}
-        return source / name
+        return _verified_file(source, name, receipt, files)
 
     destination.mkdir()
     for name in sorted(FILES - {"model.safetensors.index.json"}):
         if (source / name).is_file():
             _copy(verify(name), destination / name)
+    config = read_json(destination / "config.json")
+    provenance = ("_name_or_path", "name_or_path", "base_model_name_or_path", "_commit_hash")
+    for field in provenance:
+        config.pop(field, None)
+    tokenizer_config = destination / "tokenizer_config.json"
+    if tokenizer_config.is_file():
+        tokenizer_metadata = read_json(tokenizer_config)
+        if any(field in tokenizer_metadata for field in provenance):
+            write_json(tokenizer_config, {k: v for k, v in tokenizer_metadata.items() if k not in provenance})
     index_name = "model.safetensors.index.json"
     if (source / index_name).is_file():
         original = read_json(verify(index_name))["weight_map"]
@@ -72,7 +91,9 @@ def _stage_checkpoint(source, destination, *, vocabulary):
     else:
         original = None
         shards = ["model.safetensors"]
-    index, parameters = {}, {}
+    if any(Path(shard).name != shard for shard in shards):
+        raise ValueError("Checkpoint index contains an invalid shard filename")
+    index, parameters, seen = {}, {}, set()
     for number, shard in enumerate(shards):
         path = verify(shard)
         with safe_open(path, framework="pt", device="cpu") as handle:
@@ -86,9 +107,24 @@ def _stage_checkpoint(source, destination, *, vocabulary):
                     pending.clear()
 
             for name in handle.keys():
-                if name in parameters or (original is not None and original.get(name) != shard):
+                if name in seen or (original is not None and original.get(name) != shard):
                     raise ValueError(f"Weight does not match its checkpoint index: {name}")
+                seen.add(name)
                 value = handle.get_tensor(name)
+                if name == "lm_head.weight" and config.get("tie_word_embeddings"):
+                    embedding = "model.embed_tokens.weight"
+                    if original is not None and embedding not in original:
+                        raise ValueError("Tied head lacks its input embedding")
+                    embedding_path = source / original[embedding] if original is not None else path
+                    with safe_open(embedding_path, framework="pt", device="cpu") as other:
+                        if embedding not in other.keys():
+                            raise ValueError("Tied head lacks its input embedding")
+                        shared = other.get_tensor(embedding)
+                        if (shared.shape != value.shape or shared.dtype != value.dtype
+                                or not torch.equal(shared.view(torch.uint8), value.view(torch.uint8))):
+                            raise ValueError("Tied head and input embedding differ")
+                        del shared
+                    continue
                 if not value.is_floating_point():
                     raise ValueError(f"Expected floating-point Llama weight: {name}")
                 if name in {"model.embed_tokens.weight", "lm_head.weight"}:
@@ -96,6 +132,8 @@ def _stage_checkpoint(source, destination, *, vocabulary):
                     if value.shape[0] < vocabulary:
                         raise ValueError("Checkpoint is missing tokenizer vocabulary rows")
                     value = value[:vocabulary]
+                if adapt is not None:
+                    value = adapt(name, value)
                 value = value.to(torch.float16).contiguous()
                 if size + value.nbytes > 512 * 1024 ** 2 and pending:
                     flush()
@@ -104,21 +142,95 @@ def _stage_checkpoint(source, destination, *, vocabulary):
                 size += value.nbytes
                 parameters[name] = {"shape": list(value.shape), "dtype": str(value.dtype), "bytes": value.nbytes}
             flush()
-    if not index or (original is not None and set(index) != set(original)):
+    if not index or (original is not None and seen != set(original)):
         raise ValueError("Checkpoint index differs from its tensor files")
-    config = read_json(destination / "config.json")
     config["vocab_size"] = vocabulary
+    config.pop("torch_dtype", None)
+    config["dtype"] = "float16"
     write_json(destination / "config.json", config)
     write_json(destination / "model.safetensors.index.json", {
         "metadata": {"total_size": sum(item["bytes"] for item in parameters.values())},
         "weight_map": index,
     })
-    return {**receipt, "files": files}, parameters
+    return {**(receipt or {}), "files": files}, parameters
+
+
+def _stage_lora(source, destination, base, base_receipt, parameters, vocabulary):
+    """Materialize ordinary PEFT linear LoRA in FP32 before the shared FP16 cast."""
+    receipt_path = source / "quiblet-download.json"
+    receipt = read_json(receipt_path) if receipt_path.is_file() else None
+    files = {}
+    config = read_json(_verified_file(source, "adapter_config.json", receipt, files))
+    for name in FILES:
+        if (source / name).is_file():
+            _verified_file(source, name, receipt, files)
+    if (source / "model.safetensors").is_file() or (source / "model.safetensors.index.json").is_file():
+        raise ValueError("Choose a single adapter or full model as the updated checkpoint")
+    parent = config.get("base_model_name_or_path")
+    # Meta's Llama 3.2 1B Instruct Git-LFS pointer 5daf23edd80cedb879a4a18e6049a19b2417a3f7
+    # binds this SHA-256 and byte length. It also identifies byte-identical mirrors.
+    verified_mirror = (parent == "meta-llama/Llama-3.2-1B-Instruct"
+        and base_receipt["files"].get("model.safetensors", {}).get("sha256")
+        == "1ff795ff6a07e6a68085d206fb84417da2f083f68391c2843cd2b8ac6df8538f")
+    if (not isinstance(parent, str) or not parent
+            or not (base_receipt.get("source") == parent or Path(parent).resolve() == base.resolve() or verified_mirror)
+            or (config.get("revision") and base_receipt.get("revision") != config["revision"])):
+        raise ValueError("The supplied reference does not match the adapter's declared base and revision")
+    if config.get("peft_type") != "LORA" or config.get("bias", "none") != "none":
+        raise ValueError("Expected an ordinary bias-free linear LoRA adapter")
+    # Training metadata and the standard linear inference fields. Reject active
+    # extensions rather than silently interpreting a different algorithm as LoRA.
+    metadata = {"peft_type", "peft_version", "bias", "base_model_name_or_path", "revision", "task_type",
+                "r", "lora_alpha", "lora_dropout", "inference_mode", "target_modules", "megatron_core",
+                "qalora_group_size"}
+    for key, value in config.items():
+        if key == "init_lora_weights" and type(value) is bool:
+            continue
+        if key not in metadata and value not in (None, False, {}, []):
+            raise ValueError(f"Unsupported linear LoRA setting: {key}")
+    rank, alpha, modules = config.get("r"), config.get("lora_alpha"), config.get("target_modules")
+    if (type(rank) is not int or rank < 1 or type(alpha) not in (int, float) or not math.isfinite(alpha)
+            or not isinstance(modules, list) or not modules or not all(isinstance(m, str) and m for m in modules)):
+        raise ValueError("Expected a positive LoRA rank, finite alpha and explicit target modules")
+    targets = set()
+    for module in modules:
+        suffix = module + ".weight"
+        matches = {name for name in parameters if name == suffix or name.endswith("." + suffix)}
+        if not matches or "model.embed_tokens.weight" in matches:
+            raise ValueError(f"LoRA target must identify linear weights in the reference: {module}")
+        targets.update(matches)
+    path = _verified_file(source, "adapter_model.safetensors", receipt, files)
+    with safe_open(path, framework="pt", device="cpu") as factors:
+        prefixes = {name: "base_model.model." + name.removesuffix(".weight") for name in targets}
+        expected = {prefix + suffix for prefix in prefixes.values() for suffix in (".lora_A.weight", ".lora_B.weight")}
+        if set(factors.keys()) != expected:
+            raise ValueError("Adapter matrices do not match the declared target modules")
+
+        def adapt(name, weight):
+            if name not in prefixes:
+                return weight
+            a = factors.get_tensor(prefixes[name] + ".lora_A.weight")
+            b = factors.get_tensor(prefixes[name] + ".lora_B.weight")
+            if (weight.ndim != 2 or a.shape != (rank, weight.shape[1]) or b.shape != (weight.shape[0], rank)
+                    or not a.is_floating_point() or not b.is_floating_point()):
+                raise ValueError(f"Invalid LoRA factor shapes or dtypes for {name}")
+            merged = torch.addmm(weight.float(), b.float(), a.float(), alpha=alpha / rank).to(torch.float16)
+            if not torch.isfinite(merged).all():
+                raise ValueError(f"Nonfinite merged LoRA weight: {name}")
+            return merged
+
+        base_used, staged = _stage_checkpoint(base, destination, vocabulary=vocabulary, adapt=adapt)
+    if base_used != base_receipt:
+        raise ValueError("Reference changed while merging adapter")
+    return {**(receipt or {}), "files": files, "base": base_used,
+            "merge": {"method": "linear_lora_fp32_then_fp16", "adapted_matrices": len(targets)}}, staged
 
 
 def prepare(reference, updated, source, output, *, case_group, max_new_tokens, healthy_updated=None,
-            blind_start=False):
-    """Stage an update and its healthy control atomically from local checkpoints."""
+            blind_start=False, standalone_healthy=False):
+    """Stage a paired repair study or one fresh investigation of a healthy update."""
+    if standalone_healthy and healthy_updated is not None:
+        raise ValueError("The standalone trial takes its two checkpoints as reference and updated")
     output = Path(output).resolve()
     if output.exists():
         raise FileExistsError(output)
@@ -126,35 +238,44 @@ def prepare(reference, updated, source, output, *, case_group, max_new_tokens, h
     with tempfile.TemporaryDirectory(dir=output.parent, prefix=".causal-") as scratch:
         staged = Path(scratch) / "cases"
         _prepare(reference, updated, source, staged, output, case_group=case_group,
-                 max_new_tokens=max_new_tokens, healthy_updated=healthy_updated, blind_start=blind_start)
+                 max_new_tokens=max_new_tokens, healthy_updated=healthy_updated, blind_start=blind_start,
+                 standalone_healthy=standalone_healthy)
         staged.rename(output)
 
 
-def _prepare(reference, updated, source, output, final, *, case_group, max_new_tokens, healthy_updated, blind_start):
+def _prepare(reference, updated, source, output, final, *, case_group, max_new_tokens, healthy_updated, blind_start,
+             standalone_healthy):
     started = time.monotonic()
     reference, updated, source = map(Path, (reference, updated, source))
     if not isinstance(case_group, str) or not case_group.strip() or type(max_new_tokens) is not int or max_new_tokens <= 0:
         raise ValueError("Declare a case group and a positive generation allowance for the suite")
     suite = read_json(source)
-    causal_evaluation.validate_suite(suite)
+    causal_evaluation.validate_suite(suite, standalone_healthy=standalone_healthy)
     splits = suite["parts"]
-    bundle = output / "update/bundle"
+    names = (SINGLE_CASE,) if standalone_healthy else CASE_NAMES
+    bundle = output / names[0] / "bundle"
     bundle.mkdir(parents=True)
     ref_tokenizer = causal_lab.AutoTokenizer.from_pretrained(reference, local_files_only=True)
     for path in (updated,) if healthy_updated is None else (updated, healthy_updated):
+        path = Path(path)
+        if (path / "adapter_config.json").is_file() and not any(path.glob("tokenizer*")):
+            continue  # An adapter without tokenizer files inherits its declared base tokenizer.
         tokenizer = causal_lab.AutoTokenizer.from_pretrained(path, local_files_only=True)
         if ref_tokenizer.get_vocab() != tokenizer.get_vocab() or ref_tokenizer.chat_template != tokenizer.chat_template:
             raise ValueError("Checkpoints differ in tokenizer vocabulary or chat template")
     vocabulary = len(ref_tokenizer)
     ref, ref_parameters = _stage_checkpoint(reference, bundle / "reference", vocabulary=vocabulary)
-    upd, parameters = _stage_checkpoint(updated, bundle / "updated", vocabulary=vocabulary)
+    if (updated / "adapter_config.json").is_file():
+        upd, parameters = _stage_lora(updated, bundle / "updated", reference, ref, ref_parameters, vocabulary)
+    else:
+        upd, parameters = _stage_checkpoint(updated, bundle / "updated", vocabulary=vocabulary)
     if ref_parameters != parameters:
         raise ValueError("The released Llama checkpoints have different parameter sets")
     # One chat template and tokenizer for both checkpoints.
     for name in ("tokenizer.json", "tokenizer_config.json", "chat_template.jinja", "special_tokens_map.json"):
         if (bundle / "reference" / name).is_file():
             shutil.copyfile(bundle / "reference" / name, bundle / "updated" / name)
-    execution = {"batch_size": 4, "max_new_tokens": max_new_tokens}
+    execution = {"batch_size": 4, "max_new_tokens": max_new_tokens, "chat_template_date": causal_lab.CHAT_TEMPLATE_DATE}
     reference_config = bundle / "reference/generation_config.json"
     config = read_json(reference_config if reference_config.is_file() else bundle / "reference/config.json")
     stop = config.get("eos_token_id", ref_tokenizer.eos_token_id)
@@ -165,13 +286,21 @@ def _prepare(reference, updated, source, output, final, *, case_group, max_new_t
         raise ValueError("Reference checkpoint needs known stop tokens in the shared vocabulary")
     execution["eos_token_ids"] = list(dict.fromkeys([*stop_ids, ref_tokenizer.eos_token_id]))
     originals = {role: tree_hash(bundle / role) for role in ROLES}
-    shared_fit_answers = {}
-    for case_name in CASE_NAMES:
+    if standalone_healthy:
+        indices = {role: read_json(bundle / role / "model.safetensors.index.json")["weight_map"] for role in ROLES}
+        for name, shard in indices["reference"].items():
+            with safe_open(bundle / "reference" / shard, framework="pt") as before, \
+                    safe_open(bundle / "updated" / indices["updated"][name], framework="pt") as after:
+                if not torch.equal(before.get_tensor(name), after.get_tensor(name)):
+                    break
+        else:
+            raise ValueError("The standalone healthy trial requires at least one genuinely changed weight")
+    for case_name in names:
         directory = output / case_name
         case_bundle = directory / "bundle"
-        healthy = case_name == "healthy"
+        healthy = standalone_healthy or case_name == "healthy"
         sources = {"reference": ref, "update": upd}
-        if healthy:
+        if case_name == "healthy":
             for role in ROLES if healthy_updated is None else ("reference",):
                 (case_bundle / role).mkdir(parents=True)
                 for path in (bundle / "updated").iterdir():
@@ -191,7 +320,7 @@ def _prepare(reference, updated, source, output, final, *, case_group, max_new_t
         for part in ("fit", "verify"):
             write_json(case_bundle / f"{part}.json", splits[part])
         write_json(directory / "check.json", splits["check"])
-        hashes = {role: tree_hash(case_bundle / role) for role in ROLES} if healthy else originals
+        hashes = {role: tree_hash(case_bundle / role) for role in ROLES} if case_name == "healthy" else originals
         info = {
             "version": 1, "interface": QUALIFIED_INTERFACE,
             "case_id": "causal-checkpoint-pair",
@@ -202,9 +331,8 @@ def _prepare(reference, updated, source, output, final, *, case_group, max_new_t
                       for p in sorted(case_bundle.rglob("*")) if p.is_file()},
         }
         write_json(case_bundle / "case.json", info)
-        predictions = None
         if not blind_start:
-            report, predictions = causal_evaluation.prepare_fit_report(case_bundle, hashes, shared_fit_answers)
+            report = causal_evaluation.prepare_public_report(case_bundle, hashes, final.parent / ".public-baselines")
             report_name = "development-benchmark.json"
             write_json(case_bundle / report_name, report)
             info["files"][report_name] = digest(case_bundle / report_name)
@@ -221,9 +349,13 @@ def _prepare(reference, updated, source, output, final, *, case_group, max_new_t
             "sources": {**sources, "examples_sha256": digest(source)},
         }
         write_json(directory / "qualification.json", splits["qualification"])
+        if standalone_healthy:
+            private["standalone_healthy"] = True
         private.update(contract=suite["contract"], qualification_sha256=digest(directory / "qualification.json"))
-        if predictions is not None:
-            causal_evaluation.seed_fit_cache(directory, private, info, splits["fit"], predictions)
+        if not blind_start:
+            for split, predictions in report["answers"].items():
+                rows = read_json(case_bundle / f"{split}.json")
+                causal_evaluation.seed_public_cache(directory, private, info, split, rows, predictions)
         write_json(directory / "private.json", private)
         validate_public_case(case_bundle)
 
@@ -294,15 +426,16 @@ def qualify_case(path):
     return causal_evaluation.qualify_case(path, load_private=load_private)
 
 
-def evaluate_patch(private_path, patch, output=None):
+def evaluate_patch(private_path, patch, output=None, *, limit=None):
     started = time.monotonic()
     private, info = load_private(private_path)
     identity = validate_patch(private["bundle"], patch)
     case = causal_lab.ResearchCase(private["bundle"])
-    partitions = {"fit": case.fit, "verify": case.verify}
-    scores, _, receipts = causal_evaluation.measure(private, info, case, partitions, patch, identity)
+    scores, receipts = causal_evaluation.measure_public(private, info, case, patch, identity, limit)
     report = {"phase": "complete", "private_sha256": digest(private_path), "patch": identity,
               "case_id": info["case_id"], "scores": scores, "wall_seconds": time.monotonic() - started}
+    if limit is not None:
+        report["public_limit_per_split"] = limit
     report["inference"] = receipts
     if output is not None:
         write_json(output, report)
@@ -382,6 +515,8 @@ if __name__ == "__main__":
     parser.add_argument("--case-group", required=True, help="Use source as a frozen behavior suite with this checkpoint lineage")
     parser.add_argument("--max-new-tokens", type=int, required=True)
     parser.add_argument("--healthy-updated", type=Path, help="Optional genuinely updated control to qualify")
+    parser.add_argument("--standalone-healthy", action="store_true",
+                        help="Investigate this healthy pair directly with an independently qualified preservation suite")
     parser.add_argument("--blind-start", action="store_true",
                         help="Omit the public FIT baseline when measuring independent discovery")
     prepare(**vars(parser.parse_args()))

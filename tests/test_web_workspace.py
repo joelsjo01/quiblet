@@ -43,6 +43,14 @@ def test_web_search_provides_clickable_filtered_links_and_no_result_body(tmp_pat
     assert list((tmp_path / "work").iterdir()) == []
 
 
+def test_ordinary_research_terms_can_mention_glue_code():
+    web.permitted_source("Python glue code for running an experiment")
+    for source in ("https://huggingface.co/datasets/nyu-mll/glue", "GLUE",
+                   "the lowercase hans dataset", "https://example.org/quiblet"):
+        with pytest.raises(broker.ResearchError):
+            web.permitted_source(source)
+
+
 def test_search_fallback_keeps_both_request_records(tmp_path):
     feed = b"<rss><channel><item><title>Docs</title><link>https://example.org/</link><description>About it</description></item></channel></rss>"
     answer, receipt = tool(tmp_path, "python docs", [source(b"challenge"), source(feed)])

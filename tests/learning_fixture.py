@@ -1,0 +1,150 @@
+"""Tiny causal repair. A third, stable feature detects collateral damage."""
+
+from safetensors.torch import load_file, save_file
+
+from quiblet import causal_case
+from quiblet.cases import digest, read_json, write_json
+from quiblet.learning.cases import prepare_panel
+from test_causal_evaluation import released_checkpoint, suite_data
+
+
+REPAIR = """from pathlib import Path
+from lab import ResearchCase
+from safetensors.torch import save_file
+
+def investigate(case_dir, output_dir):
+    pair = ResearchCase(Path(case_dir))
+    name = 'lm_head.weight'
+    head = pair.weight(name, 'updated').clone()
+    head[:, 1] = pair.weight(name, 'reference')[:, 1]
+    save_file({name: head}, Path(output_dir) / 'patch.safetensors')
+"""
+
+UNCHANGED = """from pathlib import Path
+from safetensors.torch import save_file
+
+def investigate(case_dir, output_dir):
+    save_file({}, Path(output_dir) / 'patch.safetensors')
+"""
+
+
+def training_plan(tmp_path):
+    reference = released_checkpoint(tmp_path / "reference", updated=False)
+    updated = released_checkpoint(tmp_path / "updated", updated=True)
+    for model in (reference, updated):
+        path = model / "model.safetensors"
+        state = {k: v.clone() for k, v in load_file(path).items()}
+        state["model.embed_tokens.weight"][6, 2] = 1
+        state["lm_head.weight"][6, 2] = 1
+        save_file(state, path)
+    receipt = updated / "quiblet-download.json"
+    info = read_json(receipt)
+    info["files"]["model.safetensors"]["sha256"] = digest(updated / "model.safetensors")
+    write_json(receipt, info)
+
+    suite = suite_data()
+    suite["contract"]["behaviors"]["stable"] = {
+        "role": "guard", "min_change": 0., "max_loss": 0., "min_updated_accuracy": .5,
+        "min_gain_retention": 0., "min_recovery": 0.,
+    }
+    for part, (split, rows) in enumerate(suite["parts"].items()):
+        rows.extend({"id": f"{split}-stable-{i}", "family": f"{split}-stable-{i}",
+                     "behavior": "stable", "prompt": f"{split} {i} 1", "critical": i == 0,
+                     "check": {"kind": "number", "answer": "1"}} for i in range(24))
+        # This tiny tokenizer knows 0 and 1. Encode distinct prompts even when
+        # the split name or a multi-digit question number maps to <unk>.
+        for i, row in enumerate(rows):
+            bits = " ".join(f"{part:02b}{i:07b}")
+            row["prompt"] = f"{split} {bits} {row['prompt'].split()[-1]}"
+    write_json(tmp_path / "suite.json", suite)
+    root = tmp_path / "cases"
+    causal_case.prepare(reference, updated, tmp_path / "suite.json", root,
+                        case_group="constructive-training-fixture", max_new_tokens=1)
+    directory = root / "update"
+    assert causal_case.qualify_case(directory / "private.json")["result"]["status"] == "pass"
+    rows = [{**row, **{key: row[key].replace("fit", "independent") for key in ("id", "family", "prompt")}}
+            for row in suite["parts"]["fit"]]
+    for row in rows:
+        row["prompt"] = "1 " + row["prompt"]
+    panel = tmp_path / "panel.json"
+    fields = prepare_panel(directory, panel, split="train", rows=rows, max_stable_damage=0.)
+    return {"version": 1, "cases": [{"id": "fixture", "family": "llama", "lineage": "synthetic-1",
+                                     "mechanism": "head-columns", "kind": "constructed", **fields}]}
+
+
+def scripted_episode(tmp_path, monkeypatch, case, actions):
+    """Run the learning controller on the tiny tokenizer with scripted student calls."""
+    from pathlib import Path
+    import time
+    from transformers import AutoTokenizer
+    from quiblet import investigator as gen, overnight
+    from quiblet.learning.rollout import Episode
+    from quiblet.supervision import fingerprint
+    from test_solo import generate
+
+    responses = iter(actions)
+
+    def scripted(protocol, model, kind, seed, output, interpreter, **options):
+        result = generate(protocol, model, kind, seed, output, interpreter, responses=responses, **options)
+        path = output / "request.json"
+        gen.write(path, {**gen.read(path), "learning": options["learning"]})
+        result.update(request_sha256=digest(path), learning=options["learning"])
+        gen.write(output / "generation.json", result)
+        return result
+
+    monkeypatch.setattr(gen, "generate", scripted)
+    config = tmp_path / "offline.json"
+    write_json(config, {**read_json(overnight.COLD_CONFIG), "repair_assignment": True, "learning_offline": True})
+    model = tmp_path / "actor"
+    write_json(model / "quiblet-manifest.json", {})
+    tok = AutoTokenizer.from_pretrained(Path(case["directory"]) / "bundle/reference", local_files_only=True)
+    tok.chat_template = "{{ tools | tojson }} {{ messages | tojson }}"
+    tok.save_pretrained(model)
+    session = tmp_path / "session"
+    episode = Episode(config, model, case["directory"], session, registered_case=case)
+    meta = {"case_sha256": fingerprint(case), "split": case["split"], "state": fingerprint(case),
+            "actor": "student", "capture": False, "assisted": False, "arm_seed": 1, "start_turn": 0,
+            "policy": {"sha256": digest(model / "quiblet-manifest.json")}, "max_turns": len(actions),
+            "wall_seconds": 600, "deadline": time.time() + 600}
+    return session, episode.start(meta)
+
+
+def example(directory, *, pair=False):
+    """Prepare a disposable local integration study with optional bounded student draws."""
+    from pathlib import Path
+    from quiblet.team_investigator import ROOT
+
+    directory = Path(directory).resolve()
+    directory.mkdir(parents=True)
+    write_json(directory / "registry.json", training_plan(directory))
+    teacher = {"provider": "scripted", "actions": [
+        {"action": "write", "path": "repair.py", "content": REPAIR},
+        {"action": "test", "strategy": "repair.py", "limit": 2},
+        {"action": "finish", "test": 0}]}
+    spec = {"version": 1, "model": str(ROOT / "data/cache/investigators/bonsai-2-27b-mlx"),
+            "config": str(ROOT / "configs/investigator_bonsai_from_scratch.json"),
+            "cases": "registry.json", "wall_seconds": 900, "max_turns": 6,
+            "jobs": [{"id": "demo", "kind": "teach", "case": "fixture", "teacher": teacher},
+                     {"id": "fit", "kind": "sft", "examples": ["demo"]}]}
+    if pair:
+        cfg = read_json(spec["config"])
+        cfg.update(device_context_tokens=5504, quantized_kv_start=5440)
+        cfg["team"].update(max_prompt_tokens=5376, rebuild_prompt_tokens=4608,
+                           context_rationale="Bounded integration fixture only. Do not compare capability.")
+        write_json(directory / "short.json", cfg)
+        spec.update(config="short.json", wall_seconds=480, max_turns=3)
+        spec["jobs"].extend([
+            {"id": "rl", "kind": "rloo", "policy": "fit",
+             "pairs": [{"case": "fixture", "seeds": [121, 232]}]},
+            {"id": "matched", "kind": "refit", "policy": "fit", "source": "rl"}])
+    write_json(directory / "study.json", spec)
+    return directory / "study.json"
+
+
+if __name__ == "__main__":
+    import argparse
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("directory")
+    parser.add_argument("--pair", action="store_true", help="Include two short on-policy Bonsai attempts")
+    args = parser.parse_args()
+    print(example(args.directory, pair=args.pair))

@@ -51,7 +51,9 @@
   "sampling_guidance": "https://huggingface.co/prism-ml/Ternary-Bonsai-2-27B-mlx-2bit#best-practices",
   "team": {
     "max_prompt_tokens": 15360,
-    "context_rationale": "15,360 input tokens retained more prior tool exchanges in the archived run than 12,288. Prompts and saved prefixes use native precision. After 16,384 combined tokens use 8-bit attention storage. The 65,536-token decode allocation check left 1.96 GB below the M4 recommendation.",
+    "rebuild_prompt_tokens": 10000,
+    "continuity": {"keep_reasoning": true, "track_patches": true},
+    "context_rationale": "Keep experiments and recent reasoning across appends. Rebuild toward 10,000 tokens to leave room for new results within the 15,360 prompt limit. The newest exchange can use the full window. Saved prefixes use native precision and attention switches to 8 bits at 16,384 combined tokens.",
     "mode": "solo"
   },
   "overnight": {

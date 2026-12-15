@@ -2,6 +2,7 @@
 
 from decimal import Decimal
 from fractions import Fraction
+from functools import lru_cache
 import json
 import re
 
@@ -46,17 +47,22 @@ def _numeric_answer(text, check):
         parse(line) == final for line in lines[:-1] if _FINAL.fullmatch(line))
 
 
+def _object(pairs):
+    value = dict(pairs)
+    if len(value) != len(pairs):
+        raise ValueError("Duplicate JSON key")
+    return value
+
+
+def _bad_constant(value):
+    raise ValueError(f"Invalid JSON constant: {value}")
+
+
+_DECODER = json.JSONDecoder(parse_float=Decimal, parse_constant=_bad_constant, object_pairs_hook=_object)
+
+
 def _json(text):
-    def object_pairs(pairs):
-        value = dict(pairs)
-        if len(value) != len(pairs):
-            raise ValueError("Duplicate JSON key")
-        return value
-
-    def bad(value):
-        raise ValueError(f"Invalid JSON constant: {value}")
-
-    return json.loads(text, parse_float=Decimal, parse_constant=bad, object_pairs_hook=object_pairs)
+    return _DECODER.decode(text)
 
 
 def _same_json(a, b):
@@ -69,6 +75,103 @@ def _same_json(a, b):
     if isinstance(b, list):
         return len(a) == len(b) and all(_same_json(x, y) for x, y in zip(a, b))
     return a == b
+
+
+@lru_cache(maxsize=1)
+def _validator_type():
+    from jsonschema import Draft202012Validator, validators
+
+    # JSON integers include 1.0. Keep fractional values exact while checking them.
+    def integer(checker, value):
+        return type(value) is int or isinstance(value, Decimal) and value == value.to_integral_value()
+
+    return validators.extend(Draft202012Validator,
+        type_checker=Draft202012Validator.TYPE_CHECKER.redefine("integer", integer))
+
+
+@lru_cache(maxsize=128)
+def _schema_validator(serialized):
+    from jsonschema.exceptions import SchemaError
+    from referencing import Registry
+    from referencing.exceptions import Unresolvable
+    from referencing.jsonschema import DRAFT202012
+
+    schema = _json(serialized)
+    validator_type = _validator_type()
+    try:
+        validator_type.check_schema(schema)
+    except SchemaError as error:
+        raise ValueError("Invalid draft 2020-12 schema: " + error.message) from error
+    registry = Registry()  # No retrieval function, including for file: and https: URLs.
+    resource = DRAFT202012.create_resource(schema)
+    pending = [(resource, registry.resolver_with_root(resource))]
+    while pending:
+        item, resolver = pending.pop()
+        value = item.contents
+        if isinstance(value, bool):
+            continue
+        if "$schema" in value and value["$schema"] != "https://json-schema.org/draft/2020-12/schema":
+            raise ValueError("Only JSON Schema draft 2020-12 is supported")
+        for keyword in ("$ref", "$dynamicRef"):
+            if keyword in value:
+                ref = value[keyword]
+                if not ref.startswith("#"):
+                    raise ValueError("Schemas may reference only local fragments")
+                try:
+                    resolver.lookup(ref)
+                except Unresolvable as error:
+                    raise ValueError(f"Unresolved schema reference {ref}") from error
+        pending.extend((child, resolver.in_subresource(child)) for child in item.subresources())
+    return validator_type(schema, registry=registry)
+
+
+def _schema(value):
+    return _schema_validator(json.dumps(value, sort_keys=True, allow_nan=False))
+
+
+def _call(value):
+    return (isinstance(value, dict) and set(value) == {"name", "parameters"}
+            and isinstance(value["name"], str) and bool(value["name"].strip())
+            and isinstance(value["parameters"], dict))
+
+
+def validate_tools(tools, calls=()):
+    if not isinstance(tools, list):
+        raise ValueError("A tools field must be a list of function definitions")
+    definitions = {}
+    for tool in tools:
+        if not isinstance(tool, dict):
+            raise ValueError("Expected a function definition")
+        if tool.get("type") == "function":
+            tool = tool.get("function")
+        if (not isinstance(tool, dict) or not isinstance(tool.get("name"), str)
+                or not tool["name"].strip() or tool["name"] in definitions or "parameters" not in tool):
+            raise ValueError("Each function needs a unique name and a parameters schema")
+        definitions[tool["name"]] = _schema(tool["parameters"])
+    for call in calls:
+        if (call["name"] not in definitions or not definitions[call["name"]].is_valid(
+                _json(json.dumps(call["parameters"], allow_nan=False)))):
+            raise ValueError("Expected call must match an offered function and its argument schema")
+
+
+def _calls(text):
+    # Llama emits an object, an array, or several objects separated by ';' or ','.
+    # Parse each complete value, so delimiters inside string arguments remain data.
+    text = text.strip()
+    value, end = _DECODER.raw_decode(text)
+    if isinstance(value, list):
+        return value if not text[end:].strip() and all(_call(call) for call in value) else None
+    calls = []
+    while _call(value):
+        calls.append(value)
+        rest = text[end:].lstrip()
+        if not rest:
+            return calls
+        if rest[0] not in ";,":
+            break
+        text = rest[1:].lstrip()
+        value, end = _DECODER.raw_decode(text)
+    return None
 
 
 def validate(check):
@@ -91,7 +194,14 @@ def validate(check):
         if fields == {"answer"}:
             json.dumps(check["answer"], allow_nan=False)
             return
-    raise ValueError("Causal case checks support exact, number and JSON answers; use Inspect tasks for general benchmarks")
+    if kind == "json_schema" and fields == {"schema"}:
+        _schema(check["schema"])
+        return
+    if (kind == "tool_calls" and fields == {"calls"}
+            and isinstance(check["calls"], list) and all(map(_call, check["calls"]))):
+        json.dumps(check["calls"], allow_nan=False)
+        return
+    raise ValueError("Invalid causal answer contract; expected exact, number, json, json_schema or tool_calls")
 
 
 def correct(check, text):
@@ -103,6 +213,18 @@ def correct(check, text):
         if check["kind"] == "json":
             expected = check["answer_json"] if "answer_json" in check else json.dumps(check["answer"])
             return _same_json(_json(text), _json(expected))
+        if check["kind"] == "json_schema":
+            return _schema(check["schema"]).is_valid(_json(text))
+        if check["kind"] == "tool_calls":
+            remaining = _calls(text)
+            if remaining is None or len(remaining) != len(check["calls"]):
+                return False
+            for expected in _json(json.dumps(check["calls"])):
+                match = next((i for i, call in enumerate(remaining) if _same_json(call, expected)), None)
+                if match is None:
+                    return False
+                remaining.pop(match)
+            return True
     except (ArithmeticError, ValueError, RecursionError):
         return False
     raise ValueError("Unknown causal answer contract")

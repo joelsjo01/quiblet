@@ -1,0 +1,194 @@
+"""Small public projections. Never infer a historical file version from today's workspace."""
+
+import json
+from pathlib import Path
+import re
+
+from . import investigator as gen
+
+WRITERS = {"python", "run", "terminal", "write", "edit", "research"}
+
+
+def changes(before, after, call):
+    """Bind each changed patch to the precise call that created, replaced or deleted it."""
+    return [{"path": name, "before": before.get(name), "after": after.get(name), "call": call}
+            for name in sorted(before.keys() | after.keys())
+            if name.endswith(".safetensors") and before.get(name) != after.get(name)]
+
+
+def _source(action, observation, directory):
+    command = observation.get("command")
+    if type(command) is not int or action["action"] not in ("python", "run"):
+        return {}
+    if action["action"] == "run":
+        script = Path(directory) / f"command-{command:03d}-script.py"
+        if script.is_symlink() or gen.sha(script) != observation["script"]["sha256"]:
+            raise ValueError("Archived patch source changed")
+        text = script.read_text()
+    else:
+        text = action["code"]
+    # Show actual assignment lines rather than inferring the scientific method.
+    # This is explicitly an excerpt, never proof that a line was reached.
+    lines = [line.strip() for line in text.splitlines() if not line.lstrip().startswith("#")]
+    relevant = [line for line in lines if re.search(r"\]\s*[-+*/]?=|\.(?:copy_|add_|lerp_)\(", line)]
+    snippet = " ".join((relevant or [line for line in lines if "=" in line])[-2:])
+    return {"inspect_source": command, "source_excerpt": snippet[:240]}
+
+
+def _origin(turns, path, digest, directory, historical):
+    for row in reversed(turns):
+        if historical:
+            # Old sessions have no per-call file hashes. A mentioned filename
+            # is useful for lookup but cannot establish which bytes were measured.
+            for action, obs in reversed(list(zip(row["actions"], row["observations"]))):
+                if (action["action"] == "python" and path in action["code"]
+                        and "save" in action["code"] and obs.get("status") == "ok"):
+                    return {"possible_source_unverified": _source(action, obs, directory)}
+        else:
+            for delta in reversed(row["patch_changes"]):
+                if delta["path"] == path:
+                    if delta["after"] != digest:
+                        return {}
+                    i = delta["call"]
+                    if i is None:
+                        return {}
+                    return {"written_at_turn": row["turn"], **_source(
+                        row["actions"][i], row["observations"][i], directory)}
+    return {}
+
+
+def measurement(directory, turns, action, observation, *, historical=False):
+    """Use only the immutable public rows of this benchmark and strictly earlier calls."""
+    number = observation["result"]
+    if number != len(turns) or observation["rows_file"] != f"result-{number}.json":
+        raise ValueError("Invalid benchmark ordering or public result path")
+    report = Path(directory) / "benchmarks" / str(number) / "result.json"
+    if report.is_symlink() or gen.sha(report) != observation["report_sha256"]:
+        raise ValueError("Measured benchmark report changed")
+    request = gen.read(report)["request"]
+    path = request["patch"]
+    rows_file = Path(directory) / "public-scores" / observation["rows_file"]
+    if rows_file.is_symlink():
+        raise ValueError("Published patch score rows changed")
+    rows = gen.read(rows_file)
+    result = {"result": number, "file": path, "sha256": observation["patch_sha256"],
+              "split": observation["split"], "questions": len(rows),
+              "sample": "selected IDs" if "ids" in request else "benchmark selection",
+              "rows": observation["rows_file"]}
+    if "method" in action:
+        result["method_unverified"] = action["method"][:240]
+    result.update(_origin(turns, path, result["sha256"], directory, historical))
+    binary = [r for r in rows if "candidate_correct" in r]
+    if binary:
+        result["correct"] = [sum(r["candidate_correct"] for r in binary), len(binary)]
+    if metrics := observation.get("totals", {}).get("continuous_metrics"):
+        result["continuous_metrics"] = metrics
+    if binary and "reference_correct" in binary[0]:
+        losses = [r for r in binary if r["reference_correct"] and not r["updated_correct"]]
+        gains = [r for r in binary if not r["reference_correct"] and r["updated_correct"]]
+        stable = [r for r in binary if r["reference_correct"] and r["updated_correct"]]
+        result.update(recovered=[sum(r["candidate_correct"] for r in losses), len(losses)],
+                      gains_kept=[sum(r["candidate_correct"] for r in gains), len(gains)],
+                      stable_broken=[sum(not r["candidate_correct"] for r in stable), len(stable)])
+        for label, group in (("unrecovered", losses), ("lost_gain", gains), ("new_damage", stable)):
+            ids = [r["id"] for r in group if not r["candidate_correct"]]
+            if ids:
+                result[label] = ids
+    return result
+
+
+def _file_status(sample, versions):
+    current = versions.get(sample["file"]) if versions is not None else None
+    return ("unrecorded" if versions is None else "missing" if current is None
+            else "matches" if current == sample["sha256"] else "replaced")
+
+
+def summarize(sample, versions):
+    """Attach current status separately from the historical measurement."""
+    row = {**sample, "file_now": _file_status(sample, versions)}
+    for key in ("unrecovered", "lost_gain", "new_damage"):
+        if key in row:
+            ids = row[key]
+            row[key] = [s[:80] for s in ids[:4]]
+            if len(ids) > 4:
+                row[key + "_more"] = len(ids) - 4
+    return row
+
+
+def compact_briefing(briefing, turns, versions, *, track_patches):
+    """Keep immutable IDs in the archive and use command/result numbers in the live window."""
+    briefing["activity"] = [[r["turn"], r["action"]] for r in briefing["activity"][-4:]]
+    briefing["command_index"] = [{k: r[k] for k in ("command", "status")} for r in briefing["command_index"]]
+    briefing["public_artifact_index_page"] = {
+        "retrieval": "search(query) finds older evidence. recall(id) pages an archived result."}
+    if note := briefing["memory"]:
+        briefing["memory"] = {"excerpt": note["excerpt"], "status": note["status"],
+                              "recall": note["artifact"]["id"]}
+    for test in briefing["tested_candidates"]:
+        test.pop("evidence")
+    if track_patches:
+        samples = [r["measurement"] for r in turns if r.get("measurement")]
+        briefing["public_experiments"] = [summarize(s, versions) for s in samples[-3:]]
+        briefing["earlier_results"] = [s["result"] for s in samples[:-3][-12:]]
+
+
+def history_view(history, turns, policy, now, deadline, *, max_turns=None):
+    """Annotate the rendered copy, never the canonical exchanges or action targets.
+
+    Append one immutable time update per exchange. Reusing the *recorded* clocks
+    is essential for preserving exact prompt prefixes on subsequent turns.
+    """
+    if len(history) != len(turns):
+        raise ValueError("Continuity requires one committed exchange per turn")
+    rendered, seen, measurements = [], set(), []
+    for i, exchange in enumerate(history):
+        row = turns[i]
+        stamp = now if i + 1 == len(turns) else turns[i+1]["context"]["presented_at"]
+        update = {"turn": i + 1, "seconds_left": max(0, int(deadline - stamp))}
+        if max_turns is not None:
+            update["turns_left"] = max_turns - i - 1
+        if policy["track_patches"]:
+            if row.get("patch_changes"):
+                changes = {d["path"]: d["after"] for d in row["patch_changes"]}
+                update["changed_files"] = list(changes.items())[-4:]
+                affected = [s for s in measurements if s["file"] in changes]
+                if affected:
+                    update["result_files"] = [[s["result"], _file_status(s, changes)] for s in affected[-12:]]
+            if row.get("measurement"):
+                measurements.append(row["measurement"])
+                update["public_experiment"] = summarize(row["measurement"], row.get("patch_versions"))
+        repeated = []
+        for j, (action, obs) in enumerate(zip(row["actions"], row["observations"])):
+            if action["action"] == "read" and "text" in obs:
+                # Match bytes as well as coordinates, so a revised file is always fresh.
+                key = (action["path"], action["offset"], obs.get("sha256"), obs["text"])
+                if key in seen:
+                    repeated.append(j)
+                seen.add(key)
+        rendered.append({**exchange, "update": update, "keep_reasoning": policy["keep_reasoning"],
+                         "repeated_reads": repeated})
+    return rendered
+
+
+def compact_result(message, *, repeated):
+    """Leave every full receipt in the evidence store, including any omitted text."""
+    try:
+        page = json.loads(message["content"])
+    except ValueError:
+        return
+    if not isinstance(page, dict) or not isinstance(page.get("evidence_artifact"), dict):
+        return
+    reference = page.pop("evidence_artifact")["id"]
+    page["recall"] = reference
+    page.pop("execution_working_directory", None)
+    if "command" in page:
+        for key in ("stdout", "stderr", "stdout_tail", "stderr_tail"):
+            if isinstance(page.get(key), dict):
+                page[key].pop("sha256", None)
+                if not page[key].get("more") and page[key].get("text") == "":
+                    page.pop(key)
+    if repeated and len(page.get("text", "")) > 1600:
+        text = page.pop("text")
+        page.update(repeated_page=True, excerpt_start=text[:800], excerpt_end=text[-800:],
+                    omitted_characters=len(text)-1600, retrieve_full_observation=reference)
+    message["content"] = json.dumps(page, separators=(",", ":"), ensure_ascii=False)

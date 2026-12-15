@@ -16,13 +16,15 @@ import time
 
 from . import research_investigator as flow
 from .cases import digest, read_json, write_json
-from .causal_case import CASE_NAMES, check_patch, load_private
+from .causal_case import CASE_NAMES, SINGLE_CASE, check_patch, load_private
 from .causal_evaluation import require_qualification
 from .research_case import validate_patch
 from .supervision import ControlledInterrupt, kill_process_group
 
 
 def ordered_cases(cases):
+    if set(cases) == {SINGLE_CASE}:
+        return (SINGLE_CASE,)
     if set(cases) != set(CASE_NAMES):
         raise ValueError("Declare both the update and healthy cases")
     return CASE_NAMES
@@ -67,6 +69,7 @@ def _case_identity(directory):
     return {"directory": str(directory), "private_sha256": digest(path),
             "bundle_files": {**info["files"], "case.json": private["bundle_sha256"]}, "case_id": private["case_id"],
             "healthy": private["healthy"], "case_group": private["case_group"],
+            "standalone_healthy": private.get("standalone_healthy", False),
             "model_sha256": private["models"], "preparation_seconds": private["preparation_seconds"],
             "shared_acquisition": private["sources"],
             "starting_evidence": "public_fit_comparison" if "fit_summary" in info else "unmeasured",
@@ -74,10 +77,18 @@ def _case_identity(directory):
 
 
 def _case_contract(cases):
-    update_case, control = (cases[name] for name in ordered_cases(cases))
+    names = ordered_cases(cases)
+    if names == (SINGLE_CASE,):
+        case = cases[SINGLE_CASE]
+        if (case["standalone_healthy"] is not True or case["healthy"] is not True
+                or case["model_sha256"]["reference"] == case["model_sha256"]["updated"]):
+            raise ValueError("Expected a qualified standalone healthy update")
+        return
+    update_case, control = (cases[name] for name in names)
     update, healthy = update_case["model_sha256"], control["model_sha256"]
     if (update_case["directory"] == control["directory"] or update_case["healthy"] is not False
-            or control["healthy"] is not True or update["reference"] == update["updated"]
+            or control["healthy"] is not True or update_case["standalone_healthy"] or control["standalone_healthy"]
+            or update["reference"] == update["updated"]
             or healthy["reference"] != update["updated"]
             or update_case["starting_evidence"] != control["starting_evidence"]
             or update_case["case_group"] != control["case_group"]
@@ -363,6 +374,18 @@ def summarize(output, *, control=None):
              "checker_peak_rss_bytes": max([r.get("worker_cost", {}).get("peak_rss_bytes", 0) for r in workers], default=0),
              "completion_stage_cpu_seconds": sum(sum(r.get(k, 0) for k in ("host_cpu_user_seconds", "host_cpu_system_seconds", "child_cpu_user_seconds", "child_cpu_system_seconds")) for r in (frozen, checks, replays)),
              "accounting": "Nested times are not additional costs. CPU covers recorded execution/checker workers only; generation and unrecorded host CPU are unavailable, not zero. RSS maxima are not additive. No submitted forward counters are trusted. Preparation/acquisition remain separate case receipts."}
+    benchmark_turns = [row for row in session.get("turns", []) if row["actions"] and row["actions"][0]["action"] == "benchmark"]
+    if benchmark_turns:
+        benchmark_dir = Path(frozen["session"]) / "benchmarks"
+        processes = [read_json(path) for row in benchmark_turns
+                     if (path := benchmark_dir / str(row["turn"]) / "result.process.json").is_file()]
+        measured = [row["observations"][0] for row in benchmark_turns if "result" in row["observations"][0]]
+        costs["public_patch_benchmarks"] = {
+            "requests": len(benchmark_turns), "worker_processes": len(processes), "completed": len(measured),
+            "worker_wall_seconds_nested": sum(p["wall_seconds"] for p in processes),
+            "peak_rss_bytes_observed": max((p.get("peak_rss_bytes_observed", 0) for p in processes), default=0),
+            "newly_generated_questions_in_completed_requests": sum(m["generated_questions"] for m in measured),
+        }
     web_jobs = [entry for entry in session.get("research", []) if entry.get("retrieval_sha256")]
     if session.get("research_policy") == "open_workspace":
         records = [read_json(Path(entry["request"]).with_name("retrieval.json")) for entry in web_jobs]
@@ -432,7 +455,7 @@ def main():
         p.add_argument("--output", required=True)
     p = sub.add_parser("_worker")
     p.add_argument("--output", required=True)
-    p.add_argument("--case", choices=CASE_NAMES, required=True)
+    p.add_argument("--case", choices=(*CASE_NAMES, SINGLE_CASE), required=True)
     p.add_argument("--stage", choices=("check", "replay"), required=True)
     args = parser.parse_args()
     if args.command in ("freeze", "complete"):

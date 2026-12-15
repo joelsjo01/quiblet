@@ -32,7 +32,9 @@ EXPOSURE = ("Use public sources for methods and tools. Prior Quiblet solutions a
 EXCLUDED = re.compile(r"quiblet|hate[\s_-]*check|dynabench|dynahate|dynamically[\s_-]*generated[\s_-]*hate|"
                       r"roberta[\s_-]*hate[\s_-]*speech[\s_-]*dynabench|\btommccoy1/hans\b|"
                       r"\bheuristics[\s_-]*evaluation[\s_-]*set\b|(?:^|[\s/_.-])"
-                      r"(?:hans|mnli|multi[\s_-]*nli|glue|superglue)(?:$|[\s/_.?&=-])", re.I)
+                      r"(?:mnli|multi[\s_-]*nli|superglue)(?:$|[\s/_.?&=-])|"
+                      r"(?-i:\b(?:HANS|GLUE)\b)|(?:^|[/_.=-])(?:hans|glue)(?:$|[/_.?&=-])|"
+                      r"\b(?:hans|glue)[\s_-]+(?:benchmark|dataset|evaluation|answers|leaderboard|tasks?)\b", re.I)
 TEXT_LIMIT = 16 << 20  # HTML/JSON is parsed in memory; raw downloads stream to disk.
 
 

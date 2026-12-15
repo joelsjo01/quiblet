@@ -12,10 +12,12 @@ import zipfile
 
 from . import investigator as gen
 from . import research_investigator as flow
+from . import continuity
 from .supervision import ControlledInterrupt, canonical_action, fingerprint
 from .team_prompts import system_prompt, task_message
 from .team_investigator import recent_commands, team_tools, validate_config
-from .team_memory import ArtifactStore, compact_briefing_refs, load_encoder, project_context, token_ids_sha256
+from .team_memory import (ArtifactStore, compact_briefing_refs, load_encoder, project_context,
+                          rebuild_context, segment_projection, token_ids_sha256)
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -36,7 +38,7 @@ def _file(directory, path):
 
 def _sources(directory, record):
     expected = {str(path.relative_to(ROOT)): gen.sha(path)
-                for path in sorted((ROOT / "quiblet").glob("*.py"))}
+                for path in sorted((ROOT / "quiblet").rglob("*.py"))}
     _require(record["sources"] == expected, "Frozen team sources differ from current source")
     archive = _file(directory, directory / "source.zip")
     _require(gen.sha(archive) == record["source_archive_sha256"], "Investigation source archive changed")
@@ -52,7 +54,7 @@ def _sources(directory, record):
     _require(record.get("research_policy") == "open_workspace" and record.get("action_protocol") == "qwen3_coder",
              "Session policies differ from the public native workspace")
     case = Path(record["case_directory"])
-    _require(flow.tree_identity(case / "bundle") == record["bundle_files"]
+    _require(flow.tree_identity(case / "bundle") == record["bundle_files"] == flow.tree_identity(directory / "case")
              and gen.sha(case / "private.json") == record["private_sha256"],
              "Primary team case changed")
     return config
@@ -94,7 +96,27 @@ def _generation(directory, record, row, generation, protocol):
              and request.get("generator_sha256") == record["sources"]["quiblet/investigator.py"]
              and request.get("kind") == record["kind"]
              and request.get("seed") == record["seed"], "Investigation generation request identity differs")
-    _require(request.get("sampling_seed") == flow.turn_sampling_seed(record["seed"], row["turn"]),
+    episode = record["seed"]
+    if "learning" in record:
+        meta = record["learning"]
+        if row["turn"] >= meta["start_turn"]:
+            episode = meta["arm_seed"]
+            if meta["actor"] == "teacher":
+                _require("teacher" in generation and meta["assisted"]
+                         and generation["teacher"]["answer_sha256"] ==
+                         hashlib.sha256(generation["final_response"].encode()).hexdigest(),
+                         "Teacher provenance differs")
+            else:
+                _require(meta["actor"] == "student" and "teacher" not in generation
+                         and request["learning"] == {"policy": meta["policy"], "capture": meta["capture"]},
+                         "Learning policy differs")
+        else:
+            episode = meta["prefix_seed"]
+            _require("teacher" not in generation, "Assisted history in a student snapshot")
+    else:
+        _require("teacher" not in generation and "learning" not in request,
+                 "Undeclared learning generation")
+    _require(request.get("sampling_seed") == flow.turn_sampling_seed(episode, row["turn"]),
              "Sampling seed differs from the recorded turn")
     if record.get("model_directory") is not None:
         _require(Path(request["model_directory"]).resolve() == Path(record["model_directory"]).resolve(),
@@ -109,7 +131,8 @@ def _generation(directory, record, row, generation, protocol):
                           ("prompt.txt", "prompt_sha256"),
                           ("prompt-tokens.json", "prompt_tokens_sha256"),
                           ("response-tokens.json", "response_tokens_sha256"),
-                          ("tokens.jsonl", "token_log_sha256")):
+                          ("tokens.jsonl", "token_log_sha256"),
+                          ("features.safetensors", "features_sha256")):
         if key in generation:
             _require(gen.sha(_file(directory, path.parent / filename)) == generation[key],
                      "Investigation generation content changed: " + filename)
@@ -131,12 +154,9 @@ def _context(row, protocol, previous, encode, briefing, projection):
     retained, omitted = receipt["retained_exchange_ids"], receipt["omitted_exchange_ids"]
     _require(omitted + retained == [exchange["id"] for exchange in previous],
              "Investigation context omitted or invented role exchanges")
-    count = sum(len(exchange["messages"]) for exchange in previous[len(omitted):])
     messages = protocol["messages"]
-    _require(len(messages) > count, "Investigation context lacks pinned role/task input")
     pinned = briefing["messages"]
-    _require((messages[:-count] if count else messages) == pinned,
-             "Investigation pinned prompt differs from its declared briefing")
+    _require(messages[:len(pinned)] == pinned, "Investigation pinned prompt differs from its declared briefing")
     if projection is None:
         projection = project_context(pinned, previous, encode=encode,
                                      max_prompt_tokens=receipt["max_prompt_tokens"],
@@ -171,12 +191,16 @@ def _interruptions(directory, record):
     return events
 
 
-def _briefing(row, briefings, seen, active, previous, encode, max_prompt_tokens, interruptions, recovery, compact_workspace=False):
+def _briefing(row, briefings, seen, active, previous, encode, max_prompt_tokens, interruptions, recovery,
+              compact_workspace=False, rebuild_prompt_tokens=None):
     """Bind activation, compaction and explicit host-notice snapshots."""
     index = row["briefing"]
     _require(type(index) is int and 0 <= index < len(briefings), "Unknown team briefing snapshot")
     briefing = briefings[index]
-    _require(set(briefing) == {"id", "role", "activation", "turn", "messages", "omitted_at_refresh", "notice_indices"}
+    fields = {"id", "role", "activation", "turn", "messages", "omitted_at_refresh", "notice_indices"}
+    if rebuild_prompt_tokens is not None:
+        fields.add("history_forms")
+    _require(set(briefing) == fields
              and briefing["id"] == index and briefing["role"] == row["role"]
              and briefing["activation"] == row["activation"], "Investigation briefing identity differs")
     notices = [index for index, event in enumerate(interruptions)
@@ -189,17 +213,26 @@ def _briefing(row, briefings, seen, active, previous, encode, max_prompt_tokens,
     _require(len(snapshots) == 1 and json.loads(snapshots[0])["host_notices"] == [_notice(interruptions[i]) for i in notices],
              "Investigation briefing host notices differ from recorded interruptions")
     prior = active.get(row["activation"])
-    refresh = prior is None
+    refresh = (prior is None or prior["notice_indices"] != notices
+               or recovery is not None and recovery["turn"] + 1 >= prior["turn"])
     projection = None
-    if prior is not None:
-        projection = project_context(prior["messages"], previous, encode=encode,
-                                     max_prompt_tokens=max_prompt_tokens, compact_workspace=compact_workspace)
-        _, old_receipt = projection
-        refresh = (prior["notice_indices"] != notices
-                   or recovery is not None and recovery["turn"] >= prior["turn"]
-                   or bool(old_receipt["omitted_exchange_ids"]
-                           and old_receipt["omitted_exchange_ids"] != prior["omitted_at_refresh"]))
+    if not refresh:
+        if rebuild_prompt_tokens is None:
+            projection = project_context(prior["messages"], previous, encode=encode,
+                                         max_prompt_tokens=max_prompt_tokens, compact_workspace=compact_workspace)
+            omitted = projection[1]["omitted_exchange_ids"]
+            refresh = bool(omitted and omitted != prior["omitted_at_refresh"])
+        else:
+            projection = segment_projection(prior["messages"], previous, len(prior["omitted_at_refresh"]),
+                                            prior["history_forms"], encode=encode, max_prompt_tokens=max_prompt_tokens)
+            refresh = projection is None
     if refresh:
+        projection = None
+        if rebuild_prompt_tokens is not None:
+            forms, projection = rebuild_context(briefing["messages"], previous, encode=encode,
+                                                max_prompt_tokens=max_prompt_tokens,
+                                                rebuild_prompt_tokens=rebuild_prompt_tokens)
+            _require(forms == briefing["history_forms"], "Investigation rebuilt history differs from original exchanges")
         _require(index == len(seen) and briefing["turn"] == row["turn"],
                  "Investigation briefing refresh lacks a new snapshot at its first turn")
         _require(briefing["omitted_at_refresh"] == row["context"]["omitted_exchange_ids"],
@@ -208,7 +241,7 @@ def _briefing(row, briefings, seen, active, previous, encode, max_prompt_tokens,
         active[row["activation"]] = briefing
     else:
         _require(briefing == prior, "Investigation briefing changed without activation or new compaction or a host notice")
-    return briefing, None if refresh else projection
+    return briefing, projection
 
 
 def _response(generation_directory, generation, row, exchange, tools, config):
@@ -377,7 +410,7 @@ def _execution_outcome(command):
     return {**outcome, "diagnostic": diagnostic}
 
 
-def _command(directory, action, observation, receipt, index):
+def _command(directory, action, observation, receipt, index, historical_workspace):
     from .team_investigator import _public_feedback
     folder = directory / f"command-{index:03d}"
     _execution(directory, receipt, folder)
@@ -392,12 +425,15 @@ def _command(directory, action, observation, receipt, index):
         _require(script["path"] == action["path"] and captured == directory / f"command-{index:03d}-script.py"
                  and gen.sha(captured) == script["sha256"],
                  "Investigation run differs from its immutable script")
-        path = Path(receipt["workspace"]) / action["path"]
+        path = historical_workspace / action["path"]
         code = (f"import sys\n__file__ = {str(path)!r}\nsys.argv = [__file__]\n"
                 f"_quiblet_captured_script_bytes = {captured.read_bytes()!r}\n"
                 "exec(compile(_quiblet_captured_script_bytes, __file__, 'exec'), globals())\n")
         _require(source == code, "Investigation run launcher differs from its captured script")
-    expected = _public_feedback(flow.execution_feedback(receipt, index))
+    # A branch copies immutable evidence. Only the original execution's
+    # launcher text and public cwd use the old path. All reads stay local.
+    expected = _public_feedback(flow.execution_feedback(
+        {**receipt, "workspace": str(historical_workspace)}, index))
     if "script" in receipt:
         expected["script"] = {key: receipt["script"][key] for key in ("path", "sha256")}
     actual = {key: value for key, value in observation.items() if key != "evidence_artifact"}
@@ -420,13 +456,46 @@ def _observations(directory, row, store):
                  "Investigation action commit receipt differs")
 
 
+def _audit_experiments(directory, turns, row, exchange):
+    """Reconstruct file versions in call order. Never use the final workspace for prior prompts."""
+    versions = turns[-1]["patch_versions"].copy() if turns else {}
+    _require(exchange.pop("patch_changes") == row["patch_changes"], "Patch change receipt differs")
+    last = -1
+    for delta in row["patch_changes"]:
+        name, call = delta["path"], delta["call"]
+        _require(name.endswith(".safetensors") and not Path(name).is_absolute()
+                 and ".." not in Path(name).parts and versions.get(name) == delta["before"]
+                 and delta["before"] != delta["after"], "Patch version history differs")
+        if call is not None:
+            _require(type(call) is int and last <= call < len(row["actions"]) and call >= 0
+                     and row["actions"][call]["action"] in continuity.WRITERS,
+                     "Invalid patch writer")
+            last = call
+        if delta["after"] is None:
+            versions.pop(name)
+        else:
+            _require(len(delta["after"]) == 64 and all(c in "0123456789abcdef" for c in delta["after"]),
+                     "Invalid patch SHA-256")
+            versions[name] = delta["after"]
+    _require(exchange.pop("patch_versions") == row["patch_versions"] == versions,
+             "Patch versions differ from committed changes")
+    if (row["actions"] and row["actions"][0]["action"] == "benchmark"
+            and "result" in row["observations"][0]):
+        expected = continuity.measurement(directory, turns, row["actions"][0], row["observations"][0])
+        _require(versions.get(expected["file"]) == expected["sha256"]
+                 and exchange.pop("measurement") == row["measurement"] == expected,
+                 "Benchmark summary or measured file version differs")
+    else:
+        _require("measurement" not in row, "Invented public measurement")
+
+
 def _briefing_contents(directory, record, row, briefing, replay, config, recovery):
     """Bind a fresh role context to the evidence available before that turn."""
     role, turn = row["role"], row["turn"]
     messages = briefing["messages"]
     deadline = record["deadline_unix_seconds"]
     _require(len(messages) == 3 and messages[:2] == [
-        {"role": "system", "content": system_prompt()},
+        {"role": "system", "content": system_prompt(config)},
         task_message(Path(record["case_directory"]) / "bundle", replay.workspace(), role, config)],
         "Investigation briefing role contract or public task differs from frozen sources")
     actual = json.loads(messages[-1]["content"].split("\n", 1)[1])
@@ -444,10 +513,20 @@ def _briefing_contents(directory, record, row, briefing, replay, config, recover
             for index in replay.tests][-12:],
         "deadline_unix_seconds": deadline,
     }
-    if recovery:
+    if "learning_max_turns" in config:
+        expected["turns_left"] = config["learning_max_turns"] - turn
+        _require(type(actual.get("turns_left")) is int and expected["turns_left"] > 0,
+                 "Investigation exceeded its declared turn allowance")
+    if recovery and recovery["turn"] == turn - 1:
         expected["loop_notice"] = {"turn": recovery["turn"], "evidence": recovery["evidence"]["id"],
-            "message": "Repeated work produced the same result. Read the saved evidence and change your approach."}
-    if "device_context_tokens" in config:
+            "message": "The supervisor detected repetition on the last turn. Use recall on the evidence ID for details."}
+    if policy := config["team"].get("continuity"):
+        previous = record["turns"][:turn]
+        continuity.compact_briefing(expected, previous, previous[-1].get("patch_versions") if previous else {},
+                                    track_patches=policy["track_patches"])
+        _require(actual["snapshot_unix_seconds"] == row["context"]["presented_at"],
+                 "Investigation briefing clock differs")
+    elif "device_context_tokens" in config:
         compact_briefing_refs(expected)
     _require({key: value for key, value in actual.items()
               if key not in {"snapshot_unix_seconds", "remaining_wall_seconds_at_snapshot"}} == expected,
@@ -468,6 +547,7 @@ class _Replay:
         self.activity, self.memories = [], {}
         self.available = set()
         self.tests, self.test_evidence, self.commands, self.research = [], {}, [], []
+        self.benchmarks = {}
         self.execution_history = {"lead": []}
         self.action_cycle_history = {"lead": []}
 
@@ -545,6 +625,9 @@ class _Replay:
 
     def call(self, action, observation, turn):
         name, role = action["action"], self.role
+        origin = self.record.get("branch_origin")
+        historical_workspace = (Path(origin["directory"]) / "workspace"
+                                if origin and turn < origin["turns"] else self.workspace())
         artifact = observation["evidence_artifact"]
         public = {key: value for key, value in observation.items() if key != "evidence_artifact"}
         accepted = public.get("type") != "action_error" and public.get("status") != "not_executed"
@@ -554,16 +637,44 @@ class _Replay:
             # this copy, matching the host's public path contract independently.
             if name in {"write", "edit", "run", "test", "publish", "inspect_test"}:
                 field = "strategy" if name == "test" else "path"
-                action = {**action, field: _workspace_path(self.workspace(), action[field])}
-            if name == "find_output":
+                action = {**action, field: _workspace_path(historical_workspace, action[field])}
+            if name == "scores":
+                from .score_tools import lookup
+                _require(public == lookup(self.directory / "public-scores", action, self.benchmarks),
+                         "Score lookup differs from the saved public evidence")
+            elif name == "benchmark":
+                from .score_tools import benchmark_observation, candidate_file, candidate_rows
+                folder = self.directory / "benchmarks" / str(turn)
+                receipt = _file(self.directory, folder / "result.json")
+                report = gen.read(receipt)
+                bundle = self.directory / "case"
+                expected_action = {**action, "patch": _workspace_path(historical_workspace, action["patch"])}
+                expected_action.pop("method", None)
+                process = gen.read(_file(self.directory, folder / "result.process.json"))
+                log_path = _file(self.directory, folder / "result.log")
+                _require(process["status"] == "ok" and process["returncode"] == 0
+                         and process["log"] == str(log_path) and process["log_sha256"] == gen.sha(log_path)
+                         and gen.read(_file(self.directory, folder / "request.json")) == report["request"] == expected_action
+                         and report["case_sha256"] == gen.sha(bundle / "case.json")
+                         and public == benchmark_observation(report, turn, receipt),
+                         "Patch benchmark receipt differs from the requested measurement")
+                rows = _file(self.directory, self.directory / "public-scores" / candidate_file(turn))
+                _require(gen.read(rows) == candidate_rows(bundle, report), "Published patch score rows changed")
+                self.benchmarks[turn] = public
+            elif name == "find_output":
                 from .team_investigator import find_output
                 _require(action["command"] in self.commands
                          and public == find_output(self.record["commands"], action),
                          "Output search differs from the previously executed command")
             elif name == "inspect":
-                command = action["command"]
-                _require(command in self.commands, "Inspection references a future command")
-                stream = self.record["commands"][command][action["stream"]]
+                if "test" in action:
+                    index = action["test"]
+                    _require(index in self.tests, "Inspection references a future test")
+                    stream = self.record["tests"][index]["execution"][action["stream"]]
+                else:
+                    index = action["command"]
+                    _require(index in self.commands, "Inspection references a future command")
+                    stream = self.record["commands"][index][action["stream"]]
                 _require(public == flow.read_page(_file(self.directory, stream["path"]),
                                                  action["offset"], action["length"]),
                          "Inspected output differs from captured command bytes")
@@ -586,9 +697,9 @@ class _Replay:
                 command = self.record["commands"][index]
                 _require(command.get("workspace") == str(self.workspace()),
                          "Command ran outside its assigned workspace")
-                _require(command.get("readonly") == [str(Path(self.record["case_directory"]) / "bundle")],
+                _require(command.get("readonly") == [str(self.directory / name) for name in ("case", "public-scores")],
                              "Command has an unexpected read-only mount")
-                _command(self.directory, action, observation, command, index)
+                _command(self.directory, action, observation, command, index, historical_workspace)
                 self.commands.append(index)
                 if (not command.get("supervision")
                         and not any(event["turn"] == turn for event in self.record["interruptions"])):
@@ -599,7 +710,8 @@ class _Replay:
                 _require(role == "lead" and type(index) is int and index == len(self.tests)
                          and index < len(self.record["tests"]), "Investigation test ledger differs from actual investigator tests")
                 test = self.record["tests"][index]
-                _require(test["strategy"] == action["strategy"] and test["valid"] == public.get("valid"),
+                _require(test["strategy"] == action["strategy"] and test["valid"] == public.get("valid")
+                         and test.get("public_limit_per_split") == action.get("limit"),
                          "Investigation test receipt differs from actual test")
                 self.tests.append(index)
                 from .team_investigator import _public_feedback
@@ -637,10 +749,20 @@ class _Replay:
                 _require(action["test"] in self.tests and self.record["tests"][action["test"]]["valid"],
                          "The investigator selected a candidate before a valid test")
         self.available.add(artifact["id"])
-        if accepted and name in {"write", "edit", "python", "run", "terminal", "test", "research", "publish"}:
+        if accepted and name in {"write", "edit", "python", "run", "terminal", "benchmark", "test", "research", "publish"}:
             self.activity.append({"turn": turn, "role": role, "action": name, "artifact": artifact})
 
     def finish(self):
+        from .public_scores import score_rows
+        from .score_tools import candidate_file
+        directory = self.directory / "public-scores"
+        files = {p.name for p in directory.iterdir()}
+        expected_files = {"fit.json", "verify.json"} | {candidate_file(turn) for turn in self.benchmarks}
+        _require(files == expected_files, "Unexpected or missing published score files")
+        for split in ("fit", "verify"):
+            rows = _file(self.directory, directory / f"{split}.json")
+            _require(gen.read(rows) == score_rows(self.directory / "case", split),
+                     "Published baseline scores differ from frozen public answers")
         for key, expected in (("activity", self.activity), ("memories", self.memories), ("test_evidence", self.test_evidence)):
             _require(self.record[key] == expected, f"Session {key} differs from independently replayed calls")
         _require(len(self.tests) == len(self.record["tests"]), "Investigation test lacks an actual investigator test action")
@@ -662,6 +784,7 @@ def _recovery(directory, replay, row, generation, recovery, config, snapshot):
         flow.relative_file(snapshot, name)
     state = fingerprint({
         "workspace": files,
+        "benchmarks": sorted({gen.sha(directory / "public-scores" / obs["rows_file"]) for obs in replay.benchmarks.values()}),
         "tests": sorted({fingerprint({"valid": replay.record["tests"][i]["valid"],
              "patch": replay.record["tests"][i].get("patch_sha256"),
              "development": flow.cycle_observation(_public_feedback(replay.record["tests"][i].get("development")))})
@@ -758,12 +881,22 @@ def verify_session(directory, *, control=None):
             if key not in encoders:
                 encoders[key] = load_encoder(request["model_directory"], config, tools)
             previous = histories[role]
+            policy = config["team"].get("continuity")
+            if policy:
+                now = row["context"]["presented_at"]
+                _require(type(now) in (float, int) and math.isfinite(now), "Invalid presentation timestamp")
+                previous = continuity.history_view(previous, record["turns"][:index], policy, now,
+                                                    record["deadline_unix_seconds"],
+                                                    max_turns=config.get("learning_max_turns"))
             _require(row["context"]["max_prompt_tokens"] == config["team"]["max_prompt_tokens"],
                      "Investigation working-context budget differs")
             recovery = seen_recoveries[-1] if seen_recoveries else None
             briefing, projection = _briefing(row, briefings, seen_briefings, active_briefings,
                                             previous, encoders[key], config["team"]["max_prompt_tokens"], interruptions, recovery,
-                                            compact_workspace="device_context_tokens" in config)
+                                            compact_workspace="device_context_tokens" in config,
+                                            rebuild_prompt_tokens=config["team"].get("rebuild_prompt_tokens"))
+            if policy:
+                projection[1]["presented_at"] = now
             _context(row, protocol, previous, encoders[key], briefing, projection)
             if briefing["turn"] == index:
                 _briefing_contents(directory, record, row, briefing, replay, config, recovery)
@@ -772,13 +905,16 @@ def verify_session(directory, *, control=None):
                      and metadata.get("producer") == role, "Duplicate or misattributed investigator exchange")
             seen_exchanges.add(metadata["id"])
             exchange = _artifact(store, metadata)
-            _require(set(exchange) == {"role", "turn", "activation", "messages"}
-                     and exchange["role"] == role and exchange["turn"] == index
+            _require(exchange["role"] == role and exchange["turn"] == index
                      and exchange["activation"] == activation, "Investigation exchange identity differs")
             messages = _response(generation_directory, generation, row, exchange, tools, config)
             _observations(directory, row, store)
             for action, observation in zip(row["actions"], row["observations"]):
                 replay.call(action, observation, index)
+            if policy and policy["track_patches"]:
+                _audit_experiments(directory, record["turns"][:index], row, exchange)
+            _require(set(exchange) == {"role", "turn", "activation", "messages"},
+                     "Unexpected investigation exchange metadata")
             histories[role].append({"id": metadata["id"], "messages": messages,
                                     "activation": activation})
             replay.available.add(metadata["id"])
@@ -810,7 +946,7 @@ def verify_session(directory, *, control=None):
         if "device_context_tokens" in config:
             boundaries = [gen.memory_boundary(g) for g in record["generations"]]
             repeated = [i for i in range(1, len(boundaries)) if boundaries[i] and boundaries[i - 1]]
-            expected = [len(boundaries) - 1] if record["termination"] == "repeated_device_memory_boundary" else []
+            expected = [len(boundaries) - 1] if record.get("termination") == "repeated_device_memory_boundary" else []
             _require(repeated == expected, "Repeated memory stop differs from consecutive worker receipts")
         _require(record.get("termination") != "repeated_stagnation" or seen_terminal is not None,
                  "Investigation repeated-stagnation stop lacks its terminal recovery evidence")
@@ -826,7 +962,10 @@ def verify_session(directory, *, control=None):
             _require(flow.select_test(tests, selection["test"]) == selection,
                      "Investigation selection differs from exact tested strategy")
             final = record["turns"][-1]
-            _require(final["role"] == "lead" and final["actions"] == [{"action": "finish", "test": selection["test"], "reason": record["selection_reason"]}],
+            action = {"action": "finish", "test": selection["test"]}
+            if "selection_reason" in record:
+                action["reason"] = record["selection_reason"]
+            _require(final["role"] == "lead" and final["actions"] == [action],
                      "Investigation selection lacks an actual final lead FINISH")
             observation = final["observations"][0]
             _require(observation.get("status") == "finished"

@@ -1,6 +1,6 @@
 """Checkpoint qualification and patch acceptance using Inspect-scored responses."""
 
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from functools import lru_cache
 import hashlib
 from importlib.metadata import version
@@ -22,7 +22,7 @@ PARTITIONS = ("qualification", "fit", "verify", "check")
 RULE_FIELDS = {"role", "min_change", "min_recovery", "max_loss", "min_updated_accuracy", "min_gain_retention"}
 
 
-def validate_suite(suite):
+def validate_suite(suite, *, standalone_healthy=False):
     """Validate study partitions and outcome thresholds before exposing development data."""
     if set(suite) != {"version", "contract", "parts"} or suite["version"] != 1 or set(suite["parts"]) != set(PARTITIONS):
         raise ValueError("Expected a suite with qualification, fit, verify and check splits")
@@ -37,7 +37,10 @@ def validate_suite(suite):
                 or (rule["role"] == "regression" and rule["min_recovery"] == 0)
                 or (rule["role"] == "gain" and not all(rule[k] for k in ("min_updated_accuracy", "min_gain_retention")))):
             raise ValueError("Invalid causal behavior rule")
-    if not {"gain", "regression"} <= {rule["role"] for rule in rules.values()}:
+    if standalone_healthy:
+        if not rules or any(rule["role"] != "guard" or not rule["min_updated_accuracy"] for rule in rules.values()):
+            raise ValueError("A standalone healthy trial needs guard behaviors with positive accuracy floors")
+    elif not {"gain", "regression"} <= {rule["role"] for rule in rules.values()}:
         raise ValueError("A causal study requires both an adaptation and a regression")
 
     ids, seen, families = set(), {}, {}
@@ -47,7 +50,7 @@ def validate_suite(suite):
             raise ValueError(f"{part} must contain each declared behavior")
         for row in rows:
             required = {"id", "family", "behavior", "prompt", "check"}
-            if (not required <= row.keys() <= required | {"critical", "source"}
+            if (not required <= row.keys() <= required | {"critical", "source", "tools"}
                     or any(not isinstance(row[k], str) or not row[k].strip() for k in required - {"check"})
                     or type(row.get("critical", False)) is not bool or row["id"] in ids):
                 raise ValueError("Invalid or duplicate causal example")
@@ -56,6 +59,8 @@ def validate_suite(suite):
             if not isinstance(answer, dict):
                 raise ValueError("Each causal example needs an answer contract")
             causal_answers.validate(answer)
+            if "tools" in row or answer["kind"] == "tool_calls":
+                causal_answers.validate_tools(row.get("tools"), answer.get("calls", ()))
             group = row["family"]
             if families.setdefault(group, row["behavior"]) != row["behavior"]:
                 raise ValueError("A causal family must belong to one behavior")
@@ -139,6 +144,7 @@ def _score(rows, predictions, contract, *, healthy, identical, abstained=False):
         return list(grouped.values())
 
     alpha = contract["alpha"]
+    guard_only = bool(contract["behaviors"]) and all(rule["role"] == "guard" for rule in contract["behaviors"].values())
     qualification, repairs = {}, {}
     for name, rule in contract["behaviors"].items():
         subset = [row for row in rows if row["behavior"] == name]
@@ -150,6 +156,9 @@ def _score(rows, predictions, contract, *, healthy, identical, abstained=False):
             if identical:
                 preserve = {"status": "pass", "proof": "identical checkpoint"}
             criteria = {"preserved": preserve, "critical_items": critical}
+            if healthy and guard_only:
+                criteria["reference_accuracy"] = _rate(ref, alpha, rule["min_updated_accuracy"])
+                criteria["updated_accuracy"] = _rate(upd, alpha, rule["min_updated_accuracy"])
         elif role == "gain":
             criteria = {"gain": _delta(ref, upd, alpha, rule["min_change"]),
                         "updated_accuracy": _rate(upd, alpha, rule["min_updated_accuracy"])}
@@ -203,7 +212,14 @@ def _identity(value):
 
 
 def _predictions(directory, source, rows, predict, *, fresh=False):
-    key = _identity({"source": source, "inputs": [(row["id"], row["prompt"]) for row in rows]})
+    inputs = []
+    for row in rows:
+        fields = [row["id"], row["prompt"]]
+        if "tools" in row:
+            # Tool and property order can change rendered input tokens.
+            fields.append(json.dumps(row["tools"], ensure_ascii=False, allow_nan=False))
+        inputs.append(fields)
+    key = _identity({"source": source, "inputs": inputs})
     path = directory / f"{key}.json"
     start = time.monotonic()
     ids = {row["id"] for row in rows}
@@ -236,7 +252,7 @@ def _identical(private):
 def _runtime():
     return {"python": sys.version, "platform": platform.platform(), "processor": platform.machine(),
             "inspect_requirements": digest(benchmark.ROOT / "requirements-inspect.lock"),
-            "packages": {name: version(name) for name in ("torch", "transformers", "tokenizers", "safetensors", "scipy")}}
+            "packages": {name: version(name) for name in ("torch", "transformers", "tokenizers", "safetensors", "scipy", "jsonschema")}}
 
 
 def _predict(case, rows):
@@ -264,17 +280,33 @@ def _endpoints(cache, common, private, case, cases, *, fresh=False):
     return predictions, receipts
 
 
-def prepare_fit_report(bundle, checkpoints, shared_answers):
-    """Measure only public FIT. The paired update and control can share an endpoint."""
+def prepare_public_report(bundle, checkpoints, cache):
+    """Generate each unchanged checkpoint's public answers in restartable batches."""
     case = causal_lab.ResearchCase(bundle)
-    rows = case.fit
     settings = case.info["execution"]
-    predictions = {}
+    source = {"execution": settings, "runtime": _runtime(), "lab": case.info["files"]["lab.py"]}
+    answers = {"fit": {}, "verify": {}}
     for role, checksum in checkpoints.items():
-        if checksum not in shared_answers:
-            case.load(role)
-            shared_answers[checksum] = dict(zip((row["id"] for row in rows), case.predict(rows), strict=True))
-        predictions[role] = shared_answers[checksum]
+        def predict(batch):
+            if case.role != role:
+                case.load(role)
+            return case.predict(batch)
+
+        for split in answers:
+            rows = getattr(case, split)
+            replies = {}
+            hits = 0
+            print(f"Public benchmark {bundle.parent.name}/{role}/{split}: 0/{len(rows)}", flush=True)
+            for start in range(0, len(rows), settings["batch_size"]):
+                batch = rows[start:start + settings["batch_size"]]
+                values, receipt = _predictions(cache, {**source, "checkpoint": checksum}, batch, predict)
+                replies.update(values)
+                hits += len(batch) if receipt["cache_hit"] else 0
+                print(f"Public benchmark {bundle.parent.name}/{role}/{split}: "
+                      f"{len(replies)}/{len(rows)} ({hits} cached)", flush=True)
+            answers[split][role] = replies
+    rows = case.fit
+    predictions = answers["fit"]
     del case  # Release the target weights before starting the Inspect process.
     result = benchmark.grade_causal(rows, predictions, compare_endpoints=True)
     grades = result["grades"]
@@ -294,18 +326,27 @@ def prepare_fit_report(bundle, checkpoints, shared_answers):
     for item in result["changes"]:
         row = by_id[item["id"]]
         changes.append({"id": row["id"], "behavior": row["behavior"], "prompt": row["prompt"],
+                        **({"tools": row["tools"]} if "tools" in row else {}),
                         "expected": row["check"], "direction": item["direction"],
                         "reference_answer": item["reference_answer"], "updated_answer": item["updated_answer"]})
-    return {"split": "fit", "settings": settings, "summary": summary, "changes": changes}, predictions
+    return {"split": "fit", "settings": settings, "summary": summary, "changes": changes, "answers": answers}
 
 
-def seed_fit_cache(directory, private, info, rows, predictions):
+def seed_public_cache(directory, private, info, split, rows, predictions):
     # The bundle is staged atomically. Use the final identity for the cache key
     # and the staging directory for its files so a failed preparation leaves nothing behind.
-    _, common = _cache(private, info, "fit")
+    _, common = _cache(private, info, split)
+    cache = directory / ".inspect-predictions"
+    size = info["execution"]["batch_size"]
     for role, responses in predictions.items():
-        _predictions(directory / ".inspect-predictions", {**common, "checkpoint": private["models"][role]}, rows,
-                     lambda items: [responses[row["id"]] for row in items])
+        source = {**common, "checkpoint": private["models"][role]}
+        def saved(items):
+            return [responses[row["id"]] for row in items]
+        # The conventional blend evaluator reads full partitions and formal tests
+        # can read any of their canonical batches.
+        _predictions(cache, source, rows, saved)
+        for start in range(0, len(rows), size):
+            _predictions(cache, source, rows[start:start + size], saved)
 
 
 def qualify_case(path, *, load_private):
@@ -347,6 +388,78 @@ def require_qualification(path, private):
     if result["status"] != "pass":
         raise ValueError(f"Target qualification {result['status']}; see {receipt_path}")
     return digest(receipt_path)
+
+
+def _public_batches(cache, source, rows, count, predict):
+    """Use the original batch boundaries even when an investigator requests a prefix."""
+    batch_size = source["execution"]["batch_size"]
+    answers, reused = {}, 0
+    started = time.monotonic()
+    for start in range(0, count, batch_size):
+        batch = rows[start:start + batch_size]
+        values, receipt = _predictions(cache, source, batch, predict)
+        for row in batch[:count - start]:
+            answers[row["id"]] = values[row["id"]]
+        if receipt["cache_hit"]:
+            reused += min(len(batch), count - start)
+    return answers, {"cache_hit": reused == count, "cached_questions": reused, "questions": count,
+                     "predictions_sha256": _identity(answers), "wall_seconds": time.monotonic() - started}
+
+
+def _public_subset_score(rows, predictions):
+    grades = benchmark.grade_causal(rows, predictions)
+
+    def counts(items):
+        return _transitions(*([grades[role][r["id"]] for r in items] for role in ("reference", "updated", "proposed")))
+
+    return {"status": "public_subset", "grades": grades, "totals": counts(rows),
+            "behaviors": {name: {"items": counts([r for r in rows if r["behavior"] == name])}
+                          for name in sorted({r["behavior"] for r in rows})}}
+
+
+def measure_public(private, info, case, patch, patch_identity, limit):
+    """Grade an executable strategy on the public splits, reusing trustworthy host outputs."""
+    if limit is not None and (type(limit) is not int or limit <= 0):
+        raise ValueError("Public test limit must be a positive integer per split")
+    if info.get("screen_benchmark"):
+        from .public_patch import measure_screen_rows
+        scores, receipts = {}, {}
+        for split, rows in (("fit", case.fit), ("verify", case.verify)):
+            report = measure_screen_rows(case.directory, private, patch, patch_identity, split,
+                                         [row["id"] for row in rows[:limit]])
+            scores[split] = {"format": "screen", "summary": report["summary"]}
+            receipts[split] = {"generated_questions": report["generated_questions"], "questions": report["questions"],
+                               "examples": report["examples"]}
+        return scores, receipts
+    scores, receipts = {}, {}
+    for part, rows in (("fit", case.fit), ("verify", case.verify)):
+        count = len(rows) if limit is None else min(limit, len(rows))
+        cache, source = _cache(private, info, part)
+        predictions, receipts[part] = {}, {}
+        for role in ("reference", "updated", "proposed"):
+            checkpoint = "updated" if role == "proposed" else role
+            key = {**source, "checkpoint": private["models"][checkpoint]}
+            if role == "proposed" and not patch_identity["empty"]:
+                key["patch"] = patch_identity["sha256"]
+            with ExitStack() as edit:
+                applied = False
+
+                def predict(batch):
+                    nonlocal applied
+                    if case.role != checkpoint:
+                        case.load(checkpoint)
+                    if "patch" in key and not applied:
+                        edit.enter_context(case.patch(patch))
+                        applied = True
+                    return _predict(case, batch)
+
+                predictions[role], receipts[part][role] = _public_batches(cache, key, rows, count, predict)
+        if count == len(rows):
+            scores[part] = _score(rows, predictions, private["contract"], healthy=private["healthy"],
+                                  identical=_identical(private), abstained=patch_identity["empty"])
+        else:
+            scores[part] = _public_subset_score(rows[:count], predictions)
+    return scores, receipts
 
 
 def measure(private, info, case, partitions, patch, patch_identity, *, replay=False, audit_reset=False):

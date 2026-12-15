@@ -166,6 +166,38 @@ def test_memory_safeguard_is_explicit_failure(tmp_path):
     assert result["seconds_limit"] is None
 
 
+def test_missing_rss_uses_previous_sample_only_for_kernel_confirmed_exit(monkeypatch):
+    from types import SimpleNamespace
+
+    pid = 1234
+    samples = iter([("rss", 600), ("running", 0), ("exiting", 4), ("zombie", 0), ("unknown", 0)])
+    mode, value = None, None
+
+    def proc_pidinfo(requested_pid, flavor, arg, buffer, size):
+        nonlocal mode, value
+        assert requested_pid == pid
+        if flavor == 4:
+            mode, value = next(samples)
+            if mode == "rss":
+                buffer[1] = value
+                return size
+            return 0
+        assert (flavor, arg, size) == (13, 1, 64)
+        buffer[0], buffer[3], buffer[8] = pid, (5 if mode == "zombie" else 2), value
+        return 0 if mode == "unknown" else size
+
+    monkeypatch.setattr(rw.ctypes, "CDLL", lambda _: SimpleNamespace(proc_pidinfo=proc_pidinfo))
+    read = rw._memory_reader()
+    assert [read(pid) for _ in range(5)] == [600, None, 600, 600, None]
+
+
+@requires_seatbelt
+def test_worker_with_unreadable_live_rss_is_stopped(tmp_path, monkeypatch):
+    monkeypatch.setattr(rw, "_memory_reader", lambda: lambda pid: None)
+    result = execute(tmp_path, "import time; time.sleep(5)")
+    assert result["status"] == "monitor_failed" and result["returncode"] != 0
+
+
 @requires_seatbelt
 def test_caller_requested_deadline_is_optional_and_reported(tmp_path):
     result = execute(tmp_path, "import time; time.sleep(3)", seconds=.15)
