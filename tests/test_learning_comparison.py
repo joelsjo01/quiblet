@@ -23,9 +23,10 @@ def test_controls_use_real_nonempty_patch_and_select_before_assessment(tmp_path)
     assert read_json(out / "controls.json") == report
 
 
-def test_token_disagreement_invalidates_controls_even_when_grade_matches():
-    original = {"tokens": [1], "answer": "", "grade": {"correct": False}}
-    proposed = {**original, "tokens": [2]}
+@pytest.mark.parametrize("change", [{"tokens": [2]}, {"finish": "length"}])
+def test_generation_disagreement_invalidates_controls_even_when_grade_matches(change):
+    original = {"tokens": [1], "answer": "", "finish": "stop", "grade": {"correct": False}}
+    proposed = {**original, **change}
     with pytest.raises(ValueError, match="calibration"):
         _require_endpoint({"generated_questions": 1, "answers": {"q": {"reference": original,
                                                                        "proposed": proposed}}}, "reference")

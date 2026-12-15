@@ -212,7 +212,8 @@ def _require_endpoint(evidence, role):
     """Prevent worker or batch differences from masquerading as a repair."""
     if "generated_questions" in evidence:
         for record in evidence["answers"].values():
-            if any(record[role][k] != record["proposed"][k] for k in ("tokens", "answer", "grade")):
+            if (any(record[role][k] != record["proposed"][k] for k in ("tokens", "answer", "grade"))
+                    or record[role].get("finish") != record["proposed"].get("finish")):
                 raise ValueError(f"{role} token or grade calibration failed")
     else:
         # The causal runner returns decoded strings per question. Its prediction

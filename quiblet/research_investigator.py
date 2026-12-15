@@ -397,11 +397,11 @@ def controlled_process(command, output, *, control, rss_limit_bytes=None):
     result = {"status": "running", "log": str(log_path)}
     process = None
     if rss_limit_bytes is not None:
-        from .research_workspace import _memory_reader
+        from .research_workspace import _group_memory_reader
         if type(rss_limit_bytes) is not int or rss_limit_bytes <= 0:
             raise ValueError("Worker RSS ceiling must be a positive byte count")
-        resident = _memory_reader()
-        result.update(rss_limit_bytes=rss_limit_bytes, peak_rss_bytes_observed=0)
+        resident = _group_memory_reader()
+        result.update(rss_scope="process_group", rss_limit_bytes=rss_limit_bytes, peak_rss_bytes_observed=0)
     missing = 0
     try:
         with log_path.open("w") as log:

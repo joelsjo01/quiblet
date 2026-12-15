@@ -20,6 +20,341 @@ The [24-hour run](../artifacts/bonsai-qwen05b-repair-20261130/run.json) ended on
 
 Across 299 completed calls, the first token arrived after a cumulative 10.45 hours. Subsequent generation took 12.41 hours. Of the former, 8.39 hours occurred on turns with a fresh briefing. These are elapsed times from the first token in each `tokens.jsonl` and `generation_seconds` in the [session record](../artifacts/bonsai-qwen05b-repair-20261130/session/session.json). They include runtime overhead. The 303 generation calls used 98.8% of the total day including setup and interruptions. Shrinking targets alone barely addresses this run's cost. With more frequent experiments, target grading may become significant.
 
+## Harness engineering for a frozen Bonsai
+
+**15 December 2026 · Research and proposed experiments.** In 24 hours Bonsai issued 204 execution commands, identified a regression and submitted no repair. First test whether introducing the executable experiment earlier in the assignment improves independently verified repairs. Hold the model, tools, case and budget fixed. The effect is unknown.
+
+<details>
+<summary>Read the full study, from the legal benchmark and Bonsai trace to the comparison design and training implications</summary>
+
+### What should change before training?
+
+Quiblet asks one model, Bonsai, to investigate a second model whose weights have changed. A good intervention recovers a lost ability, preserves useful learning and leaves previously sound behavior intact. Bonsai must express its method as a program that can run again from clean inputs. That last requirement changes what counts as success.
+
+The **harness** is the software around the investigator. It determines what Bonsai sees, how it acts, which evidence survives a context rebuild and how it submits work. A harness can lose a discovery the investigator already made. It can also quietly do the research for the investigator. The evaluation must detect both errors.
+
+| Question | Evidence that would answer it |
+| --- | --- |
+| Can the environment help? | Frozen Bonsai produces more verified repairs on matched starts after one change. |
+| Has Bonsai learned? | A trained investigator outperforms frozen Bonsai with the same environment, evidence and budget. |
+| Has it discovered a reusable method? | Its frozen source transfers to new target pairs without another investigator call. |
+
+**Where does the investigation stall?** If Bonsai writes and tests programs but loses the results, prioritize memory. If it runs sound experiments and repeatedly chooses damaging changes, investigate training.
+
+### What the legal benchmark measured
+
+The [Hugging Face video](https://www.youtube.com/watch?v=yZS9o1nhwBw) introduces [Joel Niklaus's experiment](https://joelniklaus-harness-optimization.hf.space/). A separate model proposed changes around frozen DeepSeek V4 Pro. The team used 24 development matters with three trials each and held out 100 other matters from 1,251 public tasks. The figures below come from the research report and repository. The researchers constructed their own split, which limits comparisons with [Harvey's leaderboard](https://www.harvey.ai/blog/legal-agent-benchmark-initial-results).
+
+| Held-out outcome | Original | Optimized |
+| --- | ---: | ---: |
+| Individual rubric criteria passed, pooled | 63.4% | 80.1% |
+| Matters passing every criterion | 0 of 100 | 5 of 100 |
+| Mean tokens per matter | 1.76 million | 2.19 million |
+
+The [test protocol](https://github.com/JoelNiklaus/harness-optimization/blob/main/legal_agent_bench/README.md) used one trial per matter, a Sonnet 4.6 judge and reruns for transient provider failures. The 16.7 percentage point increase in criteria is substantial. Only five additional matters passed completely. Mean token volume rose about 24%, including a final design with extra auditing. These observations leave the equal-compute effect unresolved.
+
+**Where the improvement entered.** The [candidate history](https://github.com/JoelNiklaus/harness-optimization/blob/main/legal_agent_bench/HARNESSES.md) records the following cumulative development sequence. Each row inherits earlier changes, so individual increments cannot isolate causes.
+
+| Development configuration | Criteria passed | All passed |
+| --- | ---: | ---: |
+| Original | 63.1% | 0% |
+| Analysis instructions | 69.0% | 0% |
+| Drafting instructions | 72.8% | 1.4% |
+| Deliver files to the required location | 79.2% | 1.4% |
+| Block an empty submission | 78.7% | 0% |
+| Additional factual check | 80.6% | 0% |
+| Markup instructions and repetition check | 82.7% | 2.8% |
+| Wider audit and voting | 83.3% | 4.2% |
+
+The largest step, 6.4 points, came when existing files reached the grader. Complete success stayed flat at that step. The [intermediate harness](https://github.com/JoelNiklaus/harness-optimization/blob/main/legal_agent_bench/README.md) gained 13.5 points on Pro, 14.4 on Flash and only 0.4 on Nemotron-3 Ultra. The authors report that fewer crashes on Nemotron were largely offset by weaker performance on completed tasks. Separate mechanical reliability from model-specific guidance.
+
+### Where Bonsai spent the day
+
+In the [TactLM Qwen 0.5B session](../artifacts/bonsai-qwen05b-repair-20261130/session/session.json), Bonsai recorded the regression by turn 112. Its first explicit writes, on turns 173 and 177, produced supporting data and an analysis script. The session ended after 303 turns, 204 execution commands, three operator interventions, zero formal tests and no submission.
+
+| First 187 turns, before operator assistance | Observed |
+| --- | ---: |
+| Parsed actions | 228 |
+| Python calls / distinct source strings | 99 / 99 |
+| Successful / execution error / memory limit | 68 / 30 / 1 |
+| Read calls returning text / repeated pages | 46 / 28 |
+| Turns spent exclusively on repeated pages | 19 |
+| Patch benchmarks / formal strategy tests | 0 / 0 |
+
+Repeated pages occupied about 1.02 hours of generation in those 19 turns. Some information may already have left the active context. Even recovering every minute would leave the central question open. Why did the investigator never turn its diagnosis into a tested method?
+
+With assistance, a [50/50 blend](../artifacts/bonsai-qwen05b-repair-20261130/session/benchmarks/214/result.json) recovered six of eight selected losses and retained four of six gains. The 14 questions contained no stable controls. Two successful benchmarks used the same saved patch. The remaining 88 turns contained 69 more Python calls, no further benchmark and no strategy test. This is evidence of a stalled investigation, with no established cause.
+
+**Would the video's guard have fired?** The [legal agent's code](https://github.com/JoelNiklaus/harness-optimization/blob/main/legal_agent_bench/agents/matter_audit_allwork.py) looks for 16 consecutive near-identical calls when usable output is missing. Across all 353 Quiblet actions the longest exact streak was one. Using the same tool and the first 200 characters of serialized arguments gave five. Tool name alone gave 17, including different Python programs. The approximate rule misses the stall. A name-only rule risks interrupting useful exploration.
+
+The current workspace has better continuity and full-practice feedback. This older trace motivates a fresh baseline. It cannot estimate today's failure rate.
+
+### Which research transfers to Quiblet?
+
+**Improve one experiment before multiplying attempts.** In [AIRA, sections 4 and 5](https://arxiv.org/html/2507.02554v1), revised experiment operations raised the MLE-bench Lite medal rate from 39.8% to 45.5% with greedy search held fixed. Completion tokens per operation roughly doubled on average. Sophisticated search had limited value with weak operations. First establish a reliable single experiment. Later compare branching against independent attempts with the same total time.
+
+**Planning takes time.** On SWE-bench Verified with a 128k context, [a coding-agent study, tables 3 and 6](https://arxiv.org/html/2609.20804v1) found that planning reduced endings without edits from 68.6% to 27.8% for Nemotron-3 30B. Resolution rose from 13.6% to 25.2%, while median turns rose from five to 40. On the 120B model, no-edit endings rose from 15.6% to 24.4%. Test one question about the next decision before requiring a recurring plan.
+
+**Failures can be valuable memory.** In [ACED, appendix G, table 11](https://arxiv.org/html/2610.14381v2), Qwen3.8-27B's acceptance rate in synthetic causal repair environments rose from 4% with notes and the last result to 19% with full history. The effect varied across models. A compact record of failed interventions could help Bonsai avoid rediscovery. Only a comparison against the current history can establish that.
+
+**Advice can interfere.** In [TransHarness, tables 2 and 4](https://arxiv.org/html/2611.33757v3), a trigger-based intervention on 113 DeepSWE tasks moved success from 73.2% to 76.4%. The paired 95% interval for the difference ran from -2.4 to +8.8 points. Keeping the trigger and prescribing a solution scored 65.5%. On a support benchmark, [Anthropic's tool-call reviewer](https://claude.dev/blog/unhobbling-agent-harnesses/) raised cost per ticket by 89% without improving accuracy. A factual reminder deserves a test only where a specific stall persists.
+
+These studies suggest mechanisms to test. None measures selective neural repair by Bonsai on a 16 GB Mac.
+
+### Make the first experiment executable
+
+The [current assignment](../quiblet/team_prompts.py) already asks for a tested program. It also explains file navigation and saved-patch benchmarking before detailing how to write that program. A plausible interpretation is that the investigator should finish understanding everything before it starts preparing a submission. The trace cannot distinguish that reading from inadequate coding skill, excessive reasoning time or uncertainty about the scientific method.
+
+**Change only the opening.** Present the program interface earlier and make its experimental use explicit. Retain all public evidence, native tools, free-form Python, execution restrictions and explicit selection. An example for the guided repair assignment follows.
+
+> Use the supplied public results to find one uncertainty that would change your next experiment. When the evidence warrants a weight change, write the smallest experiment that could prove your idea wrong as `investigate(case_dir, output_dir)` in a Python file. Use `test` to run it on both public splits. A separate patch benchmark is optional. Examine what the intervention recovers, preserves and damages. Revise or reject it, then use `finish` to choose a tested version.
+
+The wording supplies neither a diagnosis nor a repair recipe. Keep the separate neutral assignment for discovery and healthy controls. It must leave the investigator free to preserve the updated weights.
+
+| If the next runs show... | Investigate next |
+| --- | --- |
+| No runnable source | Can Bonsai implement a specified idea in a separate diagnostic exercise? |
+| Runnable source, no test | Check the time left, failed writes and friction in the testing interface. |
+| Valid tests, no selection | Check whether outcomes and version identities survive context rebuilds. |
+| Frequent submissions, destructive repairs | Examine experimental design and candidate selection against rollback and blends. |
+
+The initial review favored combining writing and testing. A failed write could leave stale code in place, and an automatic test could spend the remaining budget prematurely. If this bottleneck is observed, a future combined action should test the exact newly supplied source, record its digest and fail atomically. Selection stays explicit. A host-generated wrapper around a patch would compromise the claim that Bonsai authored a reusable method.
+
+### What should survive a context rebuild?
+
+In the old session, a measured patch disappeared from the live prompt between [turn 218](../artifacts/bonsai-qwen05b-repair-20261130/session/protocol-218.json) and [turn 219](../artifacts/bonsai-qwen05b-repair-20261130/session/protocol-219.json). By [turn 296](../artifacts/bonsai-qwen05b-repair-20261130/session/protocol-296.json) a note conveyed an inaccurate interpretation. The [current controller](../quiblet/continuity.py) keeps the latest three patch measurements and references to older results. It removes detailed formal-test evidence from the compact list of tested candidates. A valid execution alone says little about repair quality.
+
+**A worked example.** The following numbers come from a later [scripted midpoint blend](../artifacts/screen-final/probe-ek3af92d/blend.json) over the binary questions in a larger public evaluation. They describe a different experiment from the assisted 14-question measurement. Both splits are visible to the investigator.
+
+| Binary outcome | Practice | Public verification |
+| --- | ---: | ---: |
+| Previously lost answers recovered | 7 of 10 | 17 of 24 |
+| Useful gains retained | 10 of 16 | 10 of 14 |
+| Previously stable answers broken | 2 of 35 | 2 of 33 |
+| Solved after both checkpoints failed | 4 of 101 | 5 of 85 |
+| Correct before and after the edit | 51 to 54 of 162 | 47 to 63 of 156 |
+
+On practice, the blend recovered seven lost answers and solved four questions both checkpoints missed. It also erased six gains and broke two stable answers. The net increase of three hides the trade-off. The next experiment might ask whether the same recovery is possible while preserving those six gains. Bonsai decides how to test it.
+
+**Proposed record.** Keep the test number, source and patch digests, changed-file status, split, coverage, denominators, continuous metric shifts, error state and a few changed example IDs. Compare with the last distinct candidate, including a rejected one. A missing group means insufficient evidence. Preserve exact results on demand and distinguish model notes from measurements.
+
+**A check on the comparison.** A change confined to post-test feedback cannot affect the first test. If the prompts diverge earlier in a deterministic replay with the same clocks, tools and seed, the comparison has another difference. Test memory separately from the opening.
+
+### Time, context and the cost of intervention
+
+During the [24-hour run](../artifacts/bonsai-qwen05b-repair-20261130/run.json), investigator generation calls occupied 98.8% of elapsed time. For the 299 completed calls, 10.45 hours elapsed before first tokens and another 12.41 hours during subsequent generation. Calls starting with a fresh briefing accounted for 8.39 hours of first-token delay. That delay includes runtime overhead. Faster target grading alone would have saved little on this run. Its importance will grow if Bonsai begins testing frequently.
+
+| Measurement | What it establishes |
+| --- | --- |
+| 2,885 of 4,136 opening tokens | The 21 tool definitions occupied about 70% of one offline prompt. Exact prefix caching can reuse these tokens. |
+| 1,248,657 to 705,562 uncached tokens | [Fixed-history replay](../artifacts/bonsai-continuity-validation/repair.json) projects a 43.5% reduction. It cannot predict live choices or wall time. |
+| 45,946 to 27,063 tokens over four prompts | [Shorter read pages](../artifacts/learning-paging-review/fixed-page-counts.json) save 41.1% with later requests fixed. Additional reads could erase the saving. |
+
+**Reasoning effort.** Compare [the current xhigh setting](../configs/investigator_bonsai_from_scratch.json) with [Bonsai's medium setting](https://huggingface.co/prism-ml/Ternary-Bonsai-2-27B-mlx-2bit#best-practices) from fresh starts. The [pinned template](../data/cache/investigators/bonsai-2-27b-mlx/chat_template.jinja) places the xhigh instruction before the tools. Medium retains thinking without a hard length cap. Switching mid-run could invalidate a long cached prefix. Measure completed experiments and verified outcomes per hour, including failed attempts.
+
+**Context and reminders.** Keep the 15,360-token prompt ceiling and 10,000-token rebuild target fixed initially. Later, compare removing redundant descriptions or changing page size one at a time. Preserve tool access and exact retrieval. Test a single factual reminder only when unchanged evidence recurs, no comparable result has emerged and time to test and select is running short.
+
+> You revisited the same evidence. No strategy has been tested. Two decisions remain. Testing and selecting a program require one decision each.
+
+This example applies only if the stated facts hold. Suppress further reminders until the evidence changes. Useful exploration may include revisiting an old observation in light of a new hypothesis. Avoid read quotas, compulsory edits and rewards for activity.
+
+### A fair test of the harness
+
+The [policy evaluator](../quiblet/learning/evaluation.py) requires distinct policy identities and matched configurations and opening prompts. That is appropriate for comparing learning. A frozen-harness study needs a separate comparison that fixes the policy and permits only the declared environment difference. Keep the existing training checks intact.
+
+**Primary outcome.** Count independently verified selective repairs per assigned start within equal time and resource limits. Freeze the selected program and patch before checking. Re-execute from clean inputs on a fresh panel unavailable to the investigator. Require predeclared recovery, gain retention, stable-answer protection, critical-item and resource limits. Report each component and every failure. Both public splits are development feedback.
+
+| Hold constant | Record and compare |
+| --- | --- |
+| Investigator weights, sampler, seed and starting case | Time to first evidence, runnable program, patch, formal test and explicit selection |
+| Tool access, public inputs, target runtime and grading | Repeated pages, failed calls, tested versions, selection errors and false alarms |
+| Wall budget, turn allowance, initial cache conditions and isolation | Actual tokens, cache reuse, worker memory, inference, grading, retries and total time |
+
+Compare unchanged weights, full rollback and a public-selected blend. Allow conventional methods to use the budget saved on investigator inference. Report guided and blind assignments separately. The [current case checks](../quiblet/learning/cases.py) and [training plan](../quiblet/learning/plan.py) expect repair cases. A separate neutral comparison should include both healthy and regressed updates under identical wording. Measure appropriate abstention and damaging false positives there.
+
+**Generalization.** Preassign mechanisms and checkpoint ancestry before producing variants. Separate natural from constructed cases. Pair seeds within case, then summarize across independent lineages. With few groups, report observations and limits directly. Extra seeds on one regression do not create independent regressions. Reserve final cases until methods and selection rules are frozen.
+
+**What could fool us?** Faster submissions can increase the number of damaging edits. Better public scores can reflect repeated selection on the same examples. A shorter prompt can leave more time to think even if its wording teaches nothing. Record prompt length and actual compute. If the opening wins, compare it with a length-matched reordering before attributing the gain to its wording.
+
+### How much time would a fair pilot need?
+
+The [three-turn trial](../artifacts/learning-pair-5/validation/study.json) allowed 480 seconds per attempt. Bonsai spent both attempts inspecting material. Under the [action protocol](../quiblet/team_investigator.py), testing and finishing each occupy an exclusive turn. Starting empty, even the shortest path needs one decision to create a program, one to test and one to select it. Opening with only inspection exhausts that margin.
+
+The [six-turn trial](../artifacts/learning-verified-study/study.json) allowed 900 seconds. Both attempts timed out during their fourth generation. They counted as failures and yielded no policy-gradient update. These were engineering checks on one constructed task with different masks and budgets. They establish neither a capability ceiling nor a benefit from training.
+
+| Historical generation windows | Measured time |
+| --- | ---: |
+| Six consecutive turns, median of 182 windows | 27.3 minutes |
+| Six-turn windows within 15 minutes | 12 of 182 |
+| Eight consecutive turns, 90th percentile of 180 windows | 56.0 minutes |
+
+These windows overlap and omit tool execution. An old run under different conditions provides a starting estimate for calibration only.
+
+**Proposed pilot on the 16 GB M4.** Calibrate current timings, then predeclare the limits. A starting design is three matched seeds per opening, eight decisions and 75 minutes per attempt. Six sequential foreground attempts would allow at most 7.5 hours of investigation time, plus preparation and independent grading. Counterbalance order, reset workspaces and caches, use the same machine conditions and record system memory pressure. Verify equal opportunities to test. Record timeout and infrastructure failures separately.
+
+Use the pilot to locate the first stage where a difference appears. If both openings fail before authoring, move to capability diagnostics. If authoring improves, check whether independent outcomes follow across additional eligible cases. Six attempts cannot establish superiority. Keep TactLM in development, the 1.5B benchmark on hold and final panels sealed.
+
+### Where targeted teaching can help
+
+The [local training record](../artifacts/learning-verified-study/study.json) has no verified student repair and no policy update driven by different repair rewards. Scripted success validates execution and checking. A run that never reaches a decision about a real intervention gives little information about the quality of that decision.
+
+**Correct the decision that failed.** In [Co-Evolving Harnesses and Models, table 1](https://arxiv.org/html/2609.09134v2), full expert imitation under an evolved harness reduced a Qwen3-Coder-30B-A3B model's scores by 4.2 to 29.9 points across seven enterprise tasks. Under the baseline harness, imitation gained 6.5 points on average. Local corrections on six tasks with room to improve raised the mean from 74.8% to 83.0%. The teacher's value depended on the student's working environment.
+
+**Count the work behind a rescue.** The authors of [Harness-S, tables 1 and 9-10](https://arxiv.org/html/2611.04277v1) evaluated Qwen3.5-4B on AppWorld using the original harness after training. They report the following averages over three attempts.
+
+| Training method | Avg@3 | Training rollouts |
+| --- | ---: | ---: |
+| Standard group-relative policy optimization | 48.98% | 2,560 |
+| Extra retries under the same harness | 51.91% | 3,616 |
+| Rescue using alternative harnesses | 56.87% | 3,032 |
+
+All three used 40 updates. The alternative also required 4,010 search rollouts. Equal update counts conceal a substantial cost difference.
+
+**A decision worth teaching.** Suppose a student selects the midpoint blend solely because practice accuracy rose. A teacher could ask it to compare the erased gains with a second candidate. That correction earns a place in training only if the resulting action can be reproduced and independently checked. A persuasive explanation alone provides no evidence of a better repair.
+
+**Application.** Save the committed state where the student stalls. Let a teacher see the same allowed evidence and propose a local action. Execute it independently. Keep verified examples for supervised learning, masking prior context and observations from the target loss. Measure fresh unaided attempts afterward. Mark assisted work throughout. An occasional external teacher could serve this role if authorized. It has no access to reserved answers or authority over grading.
+
+### Find where reinforcement learning becomes useful
+
+A failed fresh start can hide a strong ability to revise an existing experiment. Diagnose the stages separately. Start near the end, then remove assistance one step at a time. These exercises identify bottlenecks. Hand-supplied states remain assisted diagnostics.
+
+| Starting state | Decision under test |
+| --- | --- |
+| Several measured candidates | Select a defensible version or reject harmful ones. |
+| A runnable program | Execute it, interpret the evidence and revise it. |
+| A specified intervention idea | Translate a method into correct reusable code. |
+| A measured regression | Design a discriminating experiment. |
+| Fresh public evidence | Complete the whole investigation autonomously. |
+
+**Branch where outcomes can differ.** [Rollout Pass-Rate Control](https://arxiv.org/html/2605.05112v3) studies Prefix Sampling, which reuses a learner's own earlier decisions and trains on fresh continuations. Its main experiments used eight draws per task with binary rewards. Its large coding runs used 32 B200 GPUs. A two-continuation study with selective-repair rewards on the M4 remains an open experiment.
+
+Use a committed student-generated state under one policy and one harness. Restore the same evidence, files, budget and execution state into isolated continuations. Count the prefix once and charge each branch, including failures. Exclude shared actions from the gradient. Pair only comparable unaided continuations. Never subtract an assisted reward from an unaided one.
+
+If useful contrasts first appear after a viable program exists, train revision there and gradually move the starting point earlier. If Bonsai cannot implement a specified method with sufficient time, target supervised teaching first. Retain fresh starts throughout. Compare reinforcement learning with further supervised training at a matched total budget.
+
+**Judge both signal and success.** Track differing valid rewards per hour alongside actual verified success. Two perfect attempts can tie, as can two hopeless attempts. Increasing disagreement alone can make a good policy worse. Give no reward for producing more files, tests or explanations.
+
+### How to improve the harness between runs
+
+Three roles should remain distinct. An engineer can review permitted development failures between batches. A teacher can help a student at selected training states. An independent checker executes submissions under fixed rules. The first two could use occasional API calls. The checker remains independent of their opinions. No continuously running chat is required.
+
+**Give the engineer the evidence.** In [Meta-Harness, table 3](https://arxiv.org/html/2603.28052v1), the median accuracy of proposed online classifiers was 34.6% with access to code and scores, 34.9% with summaries added and 50.0% with execution traces available. This supports detailed archives for the proposing model. The study leaves the best size of the live investigator’s context open.
+
+**Protect against overfitting.** [GEPA](https://arxiv.org/abs/2507.19457v2) uses traces to evolve prompts and retain candidates that solve complementary problems. [Harness-Delta](https://arxiv.org/abs/2610.22466) examined 11 executors and three frameworks. Across 21 settings selected for significant search-set gains, the authors attributed average shares of 54% to overfitting and 14% to extra inference. The remainder is an upper bound on transferable improvement. Those shares do not predict Quiblet's results.
+
+**A bounded optimization cycle.** Identify a repeated failure, propose one change and state what should improve. Replay old traces to check mechanical effects. Compare fresh frozen-model attempts under matched budgets, including previously successful cases. Recompute both candidates under the same scoring version. Count proposal, search, preparation, inference, target execution, instrumentation, failures, retries, teacher and grading costs. Retain a change only if its benefits survive the relevant controls.
+
+Keep the optimizer away from reserved data, grader logic, reward definitions and accounting. Wait for diverse development lineages before repeated automated search. One memorable failure makes a useful diagnostic and a very poor optimization dataset.
+
+### What would justify keeping a change?
+
+Three rounds of review narrowed the proposals to a sequence of tests. Start with one change. Keep the simpler configuration whenever the added complexity fails to improve independent results at an equal budget.
+
+| Order | Experiment | Reason to retain or redirect it |
+| --- | --- | --- |
+| 1 | Remeasure the current environment, then vary only the opening. | Earlier executable work should lead to more useful tests. If the baseline already finishes reliably, target repair quality. |
+| 2 | Preserve measured formal-test outcomes across rebuilds. | Look for better revision and selection after the first test, including appropriate rejection of harmful candidates. |
+| 3 | Compare medium and xhigh from clean starts. | Prefer higher verified success per hour within preservation and damage limits. |
+| 4 | Test reminders, shorter pages or simpler tool descriptions separately where indicated. | Reject savings offset by repeated retrieval, errors or lost exploration. |
+| 5 | Isolate missing skills, then teach verified local corrections. | Require improvement on fresh unaided starts. |
+| 6 | Branch from student states, then compare reinforcement learning with a supervised refit. | Require better independent outcomes at a matched cost. |
+| 7 | Explore automated harness search across several lineages. | Retain only changes that transfer to untouched development cases. |
+
+**Two transfer tests.** First, give the investigator an unfamiliar update and let it design a new program. Second, freeze a program authored on one pair and execute it unchanged on another compatible pair without further investigator inference. Test recovery, retained adaptation, damage, cost and healthy-case behavior in both designs. Report failures and incompatible inputs. A successful target patch alone establishes neither investigator learning nor method transfer.
+
+The strongest result would be a method that keeps working after the original investigation has ended. Automatic submission, a host-written repair wrapper or repeated selection on the final panel would make that claim impossible to interpret.
+
+### Audit notes and source trail
+
+**Session.** Read the [archived session](../artifacts/bonsai-qwen05b-repair-20261130/session/session.json) in recorded order. Its SHA-256 begins with `164fb62b0b3e1b9a`. Turn numbers are zero-based. The first unassisted interval is 0 through 186. Interventions occurred at 187, 196 and 213. The attempt at 199 failed. Measurements occurred at 206 and 214. The final interval covers 215 through 302. A Python source string counts as distinct if the recorded text differs. Two strings can perform the same experiment.
+
+**Repeated observations.** Of 47 early reads, 46 returned text. A repeat matched an earlier path, offset, file digest and returned text. Count a repeated-page turn only when every action on that nonempty turn met the rule. For the loop approximation, flatten parsed actions in order, omit turns with none and compare names plus sorted compact JSON for the remaining arguments. The legal agent receives a different serialization. This approximation tests the threshold, without simulating its full environment.
+
+**Timing.** Sum generation `total_seconds` for repeated-page turns and for every overlapping window wholly inside turns 0 through 186. The six-turn median is 1,638.5 seconds. The eight-turn exclusive sample decile at 90% is 3,361.34 seconds. For completed calls, use the first token's elapsed time and subtract it from generation duration for subsequent generation. Whole-call totals include overhead and interruptions. These estimates are descriptive.
+
+**Token and result checks.** Decode the [archived opening tokens](../artifacts/learning-verified-study/jobs/rl/pair-000-0/session/turn-000/prompt-tokens.json) with the pinned tokenizer. Count the block including the opening and closing tools tags. The [scripted comparison](../artifacts/screen-final/agent_probe.py) exports both public splits together. Join the [blend rows](../artifacts/screen-final/probe-ek3af92d/blend.json) by question ID to the [practice](../artifacts/screen-final/probe-ek3af92d/public-scores/fit.json) and [verification](../artifacts/screen-final/probe-ek3af92d/public-scores/verify.json) catalogs. Keep binary outcomes and group by the two checkpoints' correctness. Local links in the editable chapter require the research workspace. External studies are linked beside each finding. The video was available through indexed chapters and excerpts. Quantitative claims come from the underlying report, results and code.
+
+</details>
+
+
+## Fast checkpoint discovery
+
+**15 December 2026.** The [local command](../README.md#screen-a-checkpoint-pair-in-minutes) runs every development question once per checkpoint. It prepares the public case and feeds the same benchmark to saved edits, strategy tests and the independent checker. The investigator chooses a patch. The host chooses the generation schedule. The primary evidence is a question whose grade changed under matched local conditions. A model card can suggest what to test. Add a dedicated group of questions before screening if the catalog misses that behavior.
+
+### Why we dropped the shorter modes
+
+The strongest warning came from the fixed seed, 20261215. The TactLM survey found **5 gains and 2 losses on 17 math questions**. Completing the remaining 37 found **19 more losses and no more gains**. The update went from an apparent +17.6 points to −29.6. Supplemental writing compliance also reversed. Both reversals were already present when replaying the old answers on those IDs. We kept the seed. [Survey](../artifacts/screen-race-live/screen-3h8rmvt4/survey.json) · [Census](../artifacts/screen-race-live/screen-3h8rmvt4/census.json)
+
+For a uniform sample of n out of N families, the chance of missing all K fixed affected families is `C(N−K,n) / C(N,n)`. For one affected family it is `1 − n/N`. Detecting that one with 95% probability requires examining at least 95% of the task. This calculation assumes fixed outcomes. Different batch contexts can change answers.
+
+### Competing allocations
+
+We replayed exposed development records for TactLM 0.5B (349 questions, 335 families) and the retired Llama 3B pair (323, 309). The pairs share many prompts. Each cell below shows TactLM / Llama. We matched mean cost retrospectively using both endpoints' generated tokens including stops plus 0.25 per prompt token. This proxy measures work, not seconds. The rows use 1,024 seeded orders per pair. A task counts as found when at least one of its actual score drops is sampled. Direction scores tasks whose complete development change was at least five points in magnitude. A sampled tie counts as missed.
+
+| Method at roughly 52% of development work | Loss-bearing tasks found | Individual losses seen | Correct direction | Worst task miss for a randomly placed 10% cluster |
+| --- | ---: | ---: | ---: | ---: |
+| Equalize cluster miss alone | 87 / 90% | 56 / 73% | 83 / 84% | 5 / 4% |
+| Round robin across tasks | 92 / 96% | 58 / 77% | 91 / 93% | 11 / 8% |
+| Stratify by prompt length | 90 / 91% | 63 / 81% | 89 / 89% | 12 / 12% |
+| Adapt to observed cost | 96 / 96% | 66 / 82% | 96 / 94% | 14 / 13% |
+| **Survey with short and small tasks completed** | **96 / 96%** | **62 / 82%** | **96 / 94%** | **≤10 / ≤10%** |
+
+Adaptive cost allocation found more individual TactLM losses. The survey completed small tasks and short generations, then sampled the remaining tasks by family. Its per-task risk of missing a fixed 10% cluster was at most 10%. The high average partly comes from completing most tasks. Exact enumeration of the uncensused binary task outcomes gave only **60% / 61%** probability of getting *every* material direction right. The survey missed both existing TactLM instruction losses in 47% of draws. These are development comparisons on two selected archives, with limited evidence for generalization. [Alternatives and raw draws](../artifacts/screen-race-sampling/survey.json) · [Exact check and replay of the actual planner](../artifacts/screen-race-sampling/production.json) · [Reproduction commands](../artifacts/screen-race-sampling/SUMMARY.md)
+
+### Why preserve generated answers
+
+[tinyBenchmarks](https://proceedings.mlr.press/v235/maia-polo24a.html) estimates aggregate performance from curated subsets. [Active acquisition](https://proceedings.mlr.press/v267/li25bp.html) learns correlations among examples. [Factorized Active Querying](https://arxiv.org/abs/2601.20251) combines historical predictions with inference for mean accuracy. These are useful comparators once more independent lineages exist. [Zhang, Dorner and Hardt](https://arxiv.org/abs/2506.07673) found weaker extrapolation as model similarity declined. Our immediate objective is to find individual changes, including failures unrelated to a model card. [Negative flips](https://arxiv.org/abs/2407.09435) motivate tracking losses and gains separately. A net score alone hides cancellations.
+
+Filtering to previously correct questions can save work for a pure loss audit. It discards potential gains and misses strict instruction losses inside already-failing responses. [Weighted audits](https://proceedings.mlr.press/v216/shekhar23a.html) are promising for a loss-only extension with a cached base. We kept both directions here. [First-token shortcuts can disagree with generated choices](https://arxiv.org/abs/2402.14499). Quantization, shorter answer limits and forced formats would also change the measurement. The screen retains full unquantized FP16 generation, identical rendered token inputs, stop IDs, caps and the existing graders.
+
+The [report](../quiblet/screen_report.py) pairs each instruction occurrence, including repeated bounds of the same kind. In the archived TactLM development answers 10 strict checks got worse on prompts with unchanged overall grades. Collapsing repeated bounds before comparing missed three of those changes. The report also surfaces newly blank or invalid answers, truncations and tails where the last 64 tokens exactly repeat at a lag of 1–16. These are inspection leads. Legitimate lists can repeat and a capped answer can still be correct.
+
+### Measured cost and batch effects on the 16 GB M4
+
+The [historical logs](../artifacts/screen-race-engine/cost.json) span 28m00s for TactLM (1,122 questions per checkpoint) and 1h40m07s for the retired Llama pair (1,056 each), from validation to completion. The 50 TactLM worker launches consumed about 67 seconds before loading finished. Most time went into decoding. Math, writing and extra length checks consumed 90% and 88% of the two TactLM checkpoints’ public output positions. In two earlier patch calls the requested 43 prompts cost 139 generations because their six-row companions also had to run.
+
+[Speculative decoding](https://proceedings.mlr.press/v202/leviathan23a.html) is attractive when drafts match. Using the old answer as a single draft through its first disagreement would cover at most 5.91% of updated positions here, even crediting the first mismatch and charging nothing for verification. A separate [trace simulation](../artifacts/screen-race-engine/cost.py) used six-token matches within each answer to propose up to four more tokens. Ideal sparse verification cut serial rounds by 38–39%, but dense width-12 verification scored about 2.6× the positions. Neither is a measured hardware speedup.
+
+Two disjoint [48-question pilots](../artifacts/screen-race-metal/race.py) compared five queue schedules with original endpoint order reversed on the second panel. Paired generation and grading took 50.4 / 53.4 seconds at the original 6/3 decode and prefill settings, 48.0 / 55.6 after sorting, 49.1 / 55.3 at 12/3, 49.1 / 56.6 at 24/6 and 45.7 / 52.3 at sorted 24/6. Sorted 24/6 changed four scores across 192 answers versus unsorted 6/3. Long individual completions limit the benefit of a wide queue on a small sample. These were single timing passes.
+
+The first two runs completed a short sample, surveyed more questions and then finished the panel. The integrated version runs one queue per public split and checkpoint, with long generation caps first and then shorter inputs first. All timings below include setup, both checkpoints, all 349 questions each and grading. None reused answers. [Earlier comparison](../artifacts/screen-race-engine/compare.py) · [Integrated checks](../artifacts/screen-final/independent.py)
+
+| Generation schedule | Time to graded development answers | Peak MLX allocation | Archived losses seen | Individual scores differing from archive |
+| --- | ---: | ---: | ---: | ---: |
+| [Three stages, 6 decode / 3 prefill](../artifacts/screen-race-live/screen-3h8rmvt4/census.json) | 422.4 s | 1.61 GB | 47/48 | 9/698 |
+| [Three stages, 24/6 on larger groups](../artifacts/screen-race-wide/screen-91vri7zh/census.json) | 331.7 s | 2.39 GB | 46/48 | 11/698 |
+| [Practice and verification, 24/6](../artifacts/screen-integrated/bf8aee92556557580b8df2baa944dee9e08e03e6f0c96db51bf8a333939e92ba/screen/status.json) | **251.5 s** | 2.49 GB | 46/48 | 13/698 |
+
+The first integrated run took **258.1 seconds through case publication**. After tightening validation we repeated it from an empty cache alongside repository tests. The [repeat](../artifacts/screen-final/7da5584b6bb600af40bf4453be884196b4c937851d19461bb1547077fb108852/screen/status.json) took 338.5 seconds to graded endpoints and 345.7 seconds through case publication. All 698 token sequences, decoded answers, stopping reasons and grades matched. [Reopening the case](../artifacts/screen-final/resume.log) took 7.3 seconds. It measured 48 losses and 41 gains across 16 tasks, counting signed changes in continuous metrics too. Eleven instruction losses and ten new symptom flags occurred on questions whose overall scores stayed the same. Compared with the mixed-batch archive, 62 token streams and six paired directions changed. All ten archived task changes of at least five points kept their direction. A change in one answer is a lead to reproduce. Even greedy decoding can vary with batch shape. Timing comparisons are descriptive. Output lengths and other activity differed. MLX peaks exclude other system memory. No corresponding 3B timing is available.
+
+The [SmolLM2 360M healthy control](../artifacts/screen-race-control/screen-gwppiwfe/census.json) changed 1,920 weights with [paired sign changes](target-runs.md#what-the-evidence-actually-measures). On all 349 public questions, the earlier three-stage wide workflow produced identical tokens, decoded text, finish reasons and grades. It raised zero new behavioral flags. Both endpoints answered 79 binary questions correctly. Elapsed time was 387.5 seconds, including some concurrent testing. Peak reported MLX allocation reached 4.67 GB even on this smaller model. This checks one constructed control. It cannot establish a false alarm rate for natural updates.
+
+### What Bonsai sees and what is verified
+
+The former eight-question example included zero binary losses and zero gains on this practice split. Now `benchmark(patch="fix.safetensors")` checks the full practice split, returns paired counts and metric shifts and keeps that evidence across context rebuilds. The old targeted tools remain compatible. Filters restrict what is returned. A cold nonempty edit still runs the entire selected split. The same file can reuse that work in a formal test. A different file, runtime or batch arrangement cannot silently reuse the answers.
+
+We [scripted the actual benchmark calls](../artifacts/screen-integrated/agent_probe.py) and evaluated all 349 public questions through the learning evaluator. The first 178-question practice call took 62.7 seconds for a nonempty identity patch, 88.2 for the midpoint blend and 109.1 for rollback. Repeating identity took 3.0 seconds and generated zero answers. Each subsequent assessment generated only the 171 verification answers. Identity matched the updated checkpoint and full rollback matched the reference on all tokens, decoded text, stop reasons and grades. A separate [sandboxed strategy](../artifacts/screen-final/strategy-48szcnkm/test-000/test.json) regenerated the identity file. The formal test took 22.5 seconds during other work and reused all 349 public answers.
+
+The [repeat comparison](../artifacts/screen-final/compare.py) matched all 1,745 outputs across both endpoints and the three edits, including the generated tokens and stop reasons. In a separate [practice run](../artifacts/screen-final/memory-bl5x2602/benchmarks/0/result.process.json), a different identity patch took 71.8 seconds and generated all 178 answers. Its [sandboxed program](../artifacts/screen-final/memory-bl5x2602/test-000/test.json) regenerated the same weight file. The formal test took 62.0 seconds, reused all 178 answers and generated the remaining 171 for verification.
+
+The benchmark's 8 GiB resident-memory safeguard previously sampled only its Python wrapper. It now samples the worker process group, including child inference and grading. The fresh practice call peaked at 1.80 GB of sampled group RSS. Shared pages may count twice and sampling can miss brief peaks. This figure and the MLX allocation peak describe different resources. Neither measures system memory pressure.
+
+| Midpoint blend on binary questions | Losses recovered | Gains kept | Stable answers broken | Correct before → after edit |
+| --- | ---: | ---: | ---: | ---: |
+| Practice | 7/10 | 10/16 | 2/35 | 51 → 54 of 162 |
+| Public verification | 17/24 | 10/14 | 2/33 | 47 → 63 of 156 |
+
+The other 31 questions use separate continuous metrics. The aggregate improvement conceals ten erased gains and four new errors on previously stable answers. The [full public rows](../artifacts/screen-integrated/probe-4upbjbfd/blend.json) are development evidence. No unassisted investigator decisions, independent qualification, reserved scores or RL updates were measured here. Test whether this change reduces repeated reading by comparing time to first measured edit, repeated reads and formal submissions on matched new runs.
+
+### Operating boundaries
+
+- The [host](../quiblet/screen.py) accepts trusted local grading programs. It freezes the checkpoint receipts, token inputs, caps, versions, generation code and ordered question families. A complete matching parent cohort can serve several descendants. Interrupted cohorts rerun. A completed case is revalidated on reuse. An intentional one-second cancellation exited with code 124 and published no score. Local hashes detect drift under a trusted host.
+- The [scheduler](../quiblet/screen_protocol.py) admits 24/6 only for small Qwen2 or Llama pairs with at most 1 GiB of weight files per checkpoint and an estimated footprint within 8 GiB. It uses 6/3 otherwise. This is a conservative heuristic for this Mac. There is no mid-run batch fallback. The policy fixes admission order, while actual batch occupancy varies as answers finish.
+- A public census leaves reserved generations to the trusted checker after a selection freeze and exact strategy replay. Legacy mixed schedules stay separate. A new census cannot attach a legacy supplementary reserve. A historical catalog that has already been inspected cannot provide a fresh final test.
+- For learning, prepare a separate host catalog marked `learning_split` with value `train` or `development`. Run the same command with its own inputs and store. It exports no public case or scores. Match the generation protocol, grader, model pair and domains, and keep families disjoint. A different width fails qualification. Apply the existing independent learning gate and endpoint calibration. Keep TactLM in development.
+
+The [final suite](../artifacts/screen-final/stable-suite.log) passed **359 tests in 795 seconds** with all [99 source, test and configuration files](../artifacts/screen-final/sources.json) unchanged. An earlier run overlapped a source edit and produced invalid sandbox workers when Python used stale line numbers to extract a function. Restart long-running processes after source changes. The independent panel and deferred reserved paths were tested on synthetic fixtures. The live comparison used public development questions only.
+
 ## Carrying experiments across context rebuilds
 
 The original controller dropped a measured patch from the live prompt between [218](../artifacts/bonsai-qwen05b-repair-20261130/session/protocol-218.json) and [219](../artifacts/bonsai-qwen05b-repair-20261130/session/protocol-219.json). At [296](../artifacts/bonsai-qwen05b-repair-20261130/session/protocol-296.json) the note survived with an inaccurate interpretation and no formal test. Training against this failure alone would ask the policy to reconstruct evidence the controller discarded.
@@ -93,7 +428,7 @@ Quiblet runs the queue on the Mac. It owns the state, executes code inside the e
 
 1. **Collect two kinds of examples.** Get full investigations from an empty workspace, including alternative approaches and failures followed by successful revisions. Also collect expert continuations from actual Bonsai training states. Prioritize a known regression with no edit, a traceback, a repair that erased gains, and a promising patch that still needs a reusable program. Sample ordinary states too. These are collection triggers, never prescribed steps for the investigator.
 2. **Ask for an action.** Give the teacher only the public training state available to Bonsai. Request an executable tool call, Python program or revision with a brief testable prediction when useful. Quiblet executes it and returns the actual observation. Repeat as needed to reach `test` and `finish`. No privileged diagnosis, invented results or hidden teacher reasoning. Permit new methods, including activation-guided experiments, selective restoration, spectral filtering and projections that protect useful behavior.
-3. **Prove it works.** Screen with nested public samples containing losses, gains and previously stable correct answers. Expand to broad checks for finalists. Measure actual generated batches. [Benchmark 214](../artifacts/bonsai-qwen05b-repair-20261130/session/action-214-000.json) reported 14 questions but generated 55. Replay the program on clean weights without supplying its earlier patch, verify the regenerated tensors and grade on independent training questions. Retain failures for analysis. A verified mechanical fix can teach debugging. Only a passing full repair counts as a successful demonstration.
+3. **Prove it works.** Use all public practice questions, including losses, gains and previously stable correct answers. Test the program on both public splits. Measure actual generated batches. [Benchmark 214](../artifacts/bonsai-qwen05b-repair-20261130/session/action-214-000.json) reported 14 questions but generated 55. Replay the program on clean weights without supplying its earlier patch, verify the regenerated tensors and grade on independent training questions. Retain failures for analysis. A verified mechanical fix can teach debugging. Only a passing full repair counts as a successful demonstration.
 4. **Train by example.** For each decision, render the exact Bonsai prompt and desired next action in its native tool syntax. Increase the probability of the verified assistant response. Mask prompts, tool observations, hints, failed student prefixes and padding. Supervise the actual calls, code and end-of-action tokens. Check token boundaries, the thinking-to-action transition and round-trip parsing on real prompts. Never silently truncate a result. Compare a matched action-only format with native thinking if the training and generation prefixes diverge. Balance cases and decisions so long scripts and duplicate prefixes do not dominate.
 5. **Remove help.** After the first supervised fit, run fresh student investigations on training cases, correct recurring mistakes, then refit. Keep the teacher disconnected on development and final attempts. Compare full demonstrations alone against a mix with corrections at equal supervised-token budgets if resources allow. Keep a frozen checkpoint before every update.
 
@@ -170,12 +505,7 @@ In the [fresh calibration](../artifacts/learning-audit-study/study.json), the sc
 
 All 313 tests passed in 657 seconds. The 90 Python source, test and JSON configuration files matched the [calibration manifest](../artifacts/learning-audit-fixture/tested-files.json). Restart produced a byte-identical study summary. Direct restarts of the SFT, RLOO, refit and drift workers also preserved their manifests, adapters and optimizer states. On disposable copies, registration rejected eight changes covering lost intents, sessions and results, a changed grade, an empty checkpoint, a modified result with a recomputed digest and a stale summary chain. These checks detect inconsistent records. They assume a trusted local store and do not authenticate a coordinated rewrite of all records.
 
-Use the latest calibration for a restart check in this checkout. Keep a study at its original path. Its receipts contain absolute paths. Older studies pin their original sources and cannot resume under changed code. Their archived results remain available for inspection.
-
-```sh
-.venv/bin/python -m quiblet.learning status artifacts/learning-audit-study
-.venv/bin/python -m quiblet.learning run artifacts/learning-audit-fixture/paged.json artifacts/learning-audit-study
-```
+The audit study pins its original sources and absolute paths. The benchmark integration changed those sources. Keep old runs available for inspection and create a fresh [fixture and study](../README.md#train-bonsai-locally) for new calibration. Resume a study only at its original path with its original code and inputs.
 
 ## Reinforcement learning from executed repairs
 

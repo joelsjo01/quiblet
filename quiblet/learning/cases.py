@@ -205,7 +205,10 @@ def _screen_panel(private, panel):
     profile, baseline = manifest["profile"], original["profile"]
     if (digest(source / "manifest.json") != private["screen"]["manifest_sha256"]
             or directory.resolve() == source.resolve()
+            or "learning_split" in baseline
             or profile.get("learning_split") != panel["split"]
+            or ("protocol" in original) != ("protocol" in manifest)
+            or original.get("protocol") != manifest.get("protocol")
             or any(manifest[k] != original[k] for k in ("models", "stop_ids", "versions", "dtype", "runner_sha256"))
             or any(profile[k] != baseline[k] for k in ("template_date", "primary"))
             or set(profile["packs"]) != set(baseline["packs"])
@@ -215,9 +218,18 @@ def _screen_panel(private, panel):
                    for name in profile["packs"])
             or manifest["runner_sha256"] != digest(screen.__file__)
             or manifest["profile"] != read_json(directory / "profile.json")
-            or read_json(directory / "status.json")["status"] != "finished"):
+            or read_json(directory / "status.json")["status"] != (
+                "development_complete" if "protocol" in manifest else "finished")):
         raise ValueError("Use a separate, completed screen prepared specifically for this learning split")
+
     def identities(path, expected):
+        if "protocol" in expected:
+            from ..screen_selection import _frozen_inputs
+
+            checked, rows = _frozen_inputs(path)
+            if checked != expected:
+                raise ValueError("Screen protocol changed during panel verification")
+            return rows
         rows = read_json(path / "rendered-inputs.json")
         if hashlib.sha256(json.dumps(rows).encode()).hexdigest() != expected["rendered_inputs_sha256"]:
             raise ValueError("Screen inputs changed")
@@ -370,7 +382,7 @@ def require_screen_qualification(entry):
     manifest, rendered = screen_selection._frozen_inputs(directory)
     screen_selection._frozen_inputs(Path(panel["screen"]))
     if (digest(directory / "manifest.json") != source["manifest_sha256"]
-            or manifest["profile"].get("learning_split")
+            or "learning_split" in manifest["profile"]
             or read_json(path.with_name("qualification.json")) != {
                 "status": "exploratory", "baseline_manifest_sha256": source["manifest_sha256"]}):
         raise ValueError("Public catalog manifest or role changed")

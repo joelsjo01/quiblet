@@ -131,3 +131,16 @@ def test_blind_case_validation_and_cancellation(trial, tmp_path, monkeypatch):
     with pytest.raises(ValueError, match="Symlinks") as link:
         run(4)
     assert str(tmp_path) not in str(link.value)
+
+
+def test_public_benchmark_memory_ceiling_includes_inference_child(tmp_path):
+    from quiblet.research_investigator import controlled_process
+
+    child = "import time; data = bytearray(80 * 1024**2); time.sleep(2)"
+    wrapper = ("import subprocess, sys; "
+               f"subprocess.run([sys.executable, '-I', '-S', '-c', {child!r}], check=True)")
+    command = [sys.executable, "-I", "-S", "-c", wrapper]
+    result = controlled_process(command, tmp_path / "host.json", control=ExecutionControl(), rss_limit_bytes=64 << 20)
+    assert result["status"] == "memory_exceeded" and result["returncode"] != 0
+    assert result["rss_scope"] == "process_group"
+    assert result["peak_rss_bytes_observed"] > result["rss_limit_bytes"]

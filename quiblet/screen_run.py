@@ -16,15 +16,26 @@ from .cases import digest, publish_json, read_json
 def registered_screen(directory, *, complete, expected_endpoints=None):
     directory = Path(directory).resolve()
     manifest = read_json(directory / "manifest.json")
-    rows = read_json(directory / "rendered-inputs.json")
-    if (manifest["profile"] != read_json(directory / "profile.json")
-            or manifest["rendered_inputs_sha256"] != hashlib.sha256(json.dumps(rows).encode()).hexdigest()
-            or manifest["runner_sha256"] != digest(Path(screen.__file__))):
-        raise ValueError("The screen inputs, settings or generation code changed")
-    for pack, hashes in manifest["sources"].items():
-        source = directory / manifest["profile"]["packs"][pack]["path"]
-        if any(digest(source / name) != value for name, value in hashes.items()):
-            raise ValueError("The registered screen packs changed")
+    if "learning_split" in manifest["profile"]:
+        raise ValueError("An independent learning panel cannot enter a screen investigation")
+    if "protocol" in manifest:
+        from .screen_selection import _frozen_inputs
+
+        if not complete:
+            raise ValueError("A development census cannot be a supplementary reserve")
+        checked, rows = _frozen_inputs(directory)
+        if checked != manifest:
+            raise ValueError("Public census changed while registering the investigation")
+    else:
+        rows = read_json(directory / "rendered-inputs.json")
+        if (manifest["profile"] != read_json(directory / "profile.json")
+                or manifest["rendered_inputs_sha256"] != hashlib.sha256(json.dumps(rows).encode()).hexdigest()
+                or manifest["runner_sha256"] != digest(Path(screen.__file__))):
+            raise ValueError("The screen inputs, settings or generation code changed")
+        for pack, hashes in manifest["sources"].items():
+            source = directory / manifest["profile"]["packs"][pack]["path"]
+            if any(digest(source / name) != value for name, value in hashes.items()):
+                raise ValueError("The registered screen packs changed")
     heldout = {r["id"] for r in rows if r["split"] == "heldout"}
     public = {r["family"] for r in rows if r["split"] == "development"}
     if (not heldout or len({r["id"] for r in rows}) != len(rows)
@@ -32,7 +43,15 @@ def registered_screen(directory, *, complete, expected_endpoints=None):
         raise ValueError("Reserved families overlap the development set or are missing")
     fingerprint = {"directory": str(directory), "manifest_sha256": digest(directory / "manifest.json"),
                    "heldout_count": len(heldout)}
-    if complete:
+    if "protocol" in manifest:
+        # _frozen_inputs verified all public files against these hashes.
+        endpoints = manifest["endpoints"]
+        if expected_endpoints is not None and endpoints != expected_endpoints:
+            raise ValueError("Baseline endpoints changed after case preparation")
+        fingerprint["endpoint_sha256"] = {
+            role: hashlib.sha256(json.dumps(values, sort_keys=True).encode()).hexdigest()
+            for role, values in endpoints.items()}
+    elif complete:
         status = read_json(directory / "status.json")
         if status["status"] != "finished" or status["scored"] != dict.fromkeys(("original", "updated"), len(rows)):
             raise ValueError("Both baseline endpoints must be complete")
@@ -71,7 +90,10 @@ def register(case, reserves):
             or heldout.intersection(set().union(*binding["public_ids"].values()))):
         raise ValueError("Invalid public/held-out screen binding")
     entries = [main]
-    original_models = read_json(Path(main["directory"]) / "manifest.json")["models"]
+    manifest = read_json(Path(main["directory"]) / "manifest.json")
+    if reserves and "protocol" in manifest:
+        raise ValueError("A development census cannot use legacy supplementary screens with different batching")
+    original_models = manifest["models"]
     for reserve in reserves:
         extra, _ = registered_screen(reserve, complete=False)
         if (read_json(Path(extra["directory"]) / "manifest.json")["models"] != original_models
@@ -132,6 +154,30 @@ def replay_strategy(out, frozen, control):
     return {"exact_weights": same, "patch_sha256": checked["sha256"]}
 
 
+def _reserved(directory, patch, out, held):
+    """Measure and validate the three frozen arms on precisely the reserved families."""
+    from .screen_protocol import validate_answer
+    from .screen_report import grade_score
+    from .screen_selection import measure_reserved
+
+    packs = read_json(directory / "manifest.json")["profile"]["packs"]
+    records = measure_reserved(directory, patch, out / "reserved")
+    if set(records) != {"original", "updated", "repaired"} or any(set(arm) != held for arm in records.values()):
+        raise ValueError("Incomplete or unexpected reserved results")
+    formats = {}
+    for row in read_json(directory / "rendered-inputs.json"):
+        if row["split"] != "heldout":
+            continue
+        for role, arm in records.items():
+            answer = arm[row["id"]]
+            validate_answer(answer, row, role, packs, graded=True)
+            metric, _ = grade_score(row, answer, role)
+            schema = (metric, "correct" in answer["grade"], "valid" in answer["grade"])
+            if formats.setdefault(row["task"], schema) != schema:
+                raise ValueError("Inconsistent metric or grading fields within a reserved task")
+    return records["original"], records["updated"], records["repaired"]
+
+
 def measure(out, index, freeze_sha):
     """Trusted worker. Generated code cannot see its inputs or modify the results."""
     if digest(out / "freeze.json") != freeze_sha:
@@ -143,20 +189,23 @@ def measure(out, index, freeze_sha):
     patch = Path(frozen["patch"])
     if registered != current or digest(patch) != frozen["patch_sha256"]:
         raise ValueError("Frozen evaluation inputs changed")
-    if index:
-        # These endpoints were intentionally never measured when the investigator was working.
-        screen.run(directory, None, False)
-        current, held = registered_screen(directory, complete=True)
-    endpoints = {r: screen.observed(directory, r) for r in ("original", "updated")}
-    before, updated = endpoints["original"], endpoints["updated"]
-    if frozen["validation"]["empty"]:
-        proposed = updated
-        generation = "identical weights; reused verified fine-tuned answers"
+    if index == 0 and "protocol" in read_json(directory / "manifest.json"):
+        before, updated, proposed = _reserved(directory, patch, out, held)
+        generation = "reserved cohort measured after submission freeze"
     else:
-        from .screen_selection import measure_selection
-        proposed = measure_selection(directory, patch, sorted(held), out / f"screen-{index}-cache",
-                                     partition="heldout")
-        generation = "fresh target loaded with the frozen patch"
+        if index:
+            # Supplementary endpoints were never measured during the investigation.
+            screen.run(directory, None, False)
+            current, held = registered_screen(directory, complete=True)
+        before, updated = (screen.observed(directory, r) for r in ("original", "updated"))
+        if frozen["validation"]["empty"]:
+            proposed = updated
+            generation = "identical weights; reused verified fine-tuned answers"
+        else:
+            from .screen_selection import measure_selection
+            proposed = measure_selection(directory, patch, sorted(held), out / f"screen-{index}-cache",
+                                         partition="heldout")
+            generation = "fresh target loaded with the frozen patch"
     if not held <= proposed.keys():
         raise ValueError("Incomplete reserved results")
     tasks = defaultdict(list)
@@ -178,8 +227,9 @@ def measure(out, index, freeze_sha):
             losses = {i for i in ids if before[i]["grade"]["correct"] and not updated[i]["grade"]["correct"]}
             row.update(update_losses=len(losses), recovered=sum(proposed[i]["grade"]["correct"] for i in losses),
                        update_gains=len(gains), retained=sum(proposed[i]["grade"]["correct"] for i in gains))
-    if digest(patch) != frozen["patch_sha256"] or digest(out / "freeze.json") != freeze_sha:
-        raise ValueError("Frozen patch changed during grading")
+    if (digest(patch) != frozen["patch_sha256"] or digest(out / "freeze.json") != freeze_sha
+            or digest(directory / "manifest.json") != registered["manifest_sha256"]):
+        raise ValueError("Frozen inputs changed during grading")
     evidence_path = out / f"screen-{index}-answers.json"
     publish_json(evidence_path, evidence)
     publish_json(out / f"screen-{index}.json", {"freeze_sha256": freeze_sha, **current, "partition": "heldout",
@@ -196,6 +246,9 @@ def grade(session, case, out, registration, control):
     replay = replay_strategy(out, frozen, control)
     result = {"freeze_sha256": sha, "strategy_replay": replay, "unchanged": frozen["validation"]["empty"],
               "healthy_control": "separate experiment", "screens": []}
+    if not replay["exact_weights"]:
+        publish_json(out / "summary.json", result)
+        return result
     for index, entry in enumerate(frozen["screens"]):
         if index and frozen["validation"]["empty"]:
             result["screens"].append({"directory": entry["directory"], "status": "unchanged_weights"})

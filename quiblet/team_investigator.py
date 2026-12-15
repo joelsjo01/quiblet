@@ -110,10 +110,9 @@ def team_tools(role="lead", config=None):
          {"result": ordinal, "split": split, "behavior": text, "id": text, "row": ordinal, "field": text,
           "view": {"type": "string", "enum": list(VIEWS)},
           "offset": ordinal, "limit": {"type": "integer", "minimum": 1, "maximum": MAX_PAGE_ROWS}}, []),
-        ("benchmark", "Compare a saved workspace patch against the updated checkpoint on the same public questions. "
-         "Reuses saved answers. Default: full fit. "
-         "Choose limit=N, size=half/full, or explicit ids (a JSON array). Optional behavior and seed select a repeatable sample. "
-         "Returns a result number for scores. Call alone.",
+        ("benchmark", "Call alone with the saved patch path to grade all public fit questions. "
+         "With saved baselines, returns losses recovered, gains kept and stable answers broken "
+         "as [count, eligible], plus metric changes and a result number for scores.",
          {"patch": text, "split": split, "behavior": text, "size": {"type": "string", "enum": ["half", "full"]},
           "limit": {"type": "integer", "minimum": 1}, "seed": ordinal,
           "ids": {"type": "array", "items": text, "minItems": 1, "uniqueItems": True}}, ["patch"]),

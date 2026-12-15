@@ -18,6 +18,7 @@ _OBSERVATION = set("""
     offset next_offset more text characters repeated_page excerpt_start excerpt_end
     omitted_characters matches split totals comparison result questions correct
     generated_questions baseline_reused reference_correct updated_correct patch_sha256
+    coverage split_questions recovered gains_kept stable_broken metric_delta_vs_updated
     rows_file baseline_available by_behavior view matching example examples row field
     filter_scope failures_for
 """.split())

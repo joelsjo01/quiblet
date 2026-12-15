@@ -83,7 +83,7 @@ Bonsai can inspect tensors and activations, run its own PyTorch experiments, deb
 | Tool | What Bonsai can learn or do |
 | --- | --- |
 | `scores(view="losses")` | Read practice questions the original got right and the update missed. |
-| `benchmark(patch="fix.safetensors", limit=16)` | Measure saved weights on a public sample. |
+| `benchmark(patch="fix.safetensors")` | Check all practice questions. See losses recovered, gains kept and stable answers broken. |
 | `scores(result=N, view="newly_wrong")` | Inspect the errors introduced by benchmark result `N`. |
 | `test(strategy="repair.py")` | Run a reusable program on both public splits and save its exact source. |
 | `finish(test=N)` | Submit the frozen version from test `N` for independent checking. |
@@ -153,35 +153,31 @@ caffeinate -i .venv/bin/python -m quiblet \
 
 The [default budget](configs/investigator_bonsai_from_scratch.json) allows 24 hours for investigation and two hours for checking. Follow `artifacts/my-run/run.log`, then read `artifacts/my-run/SUMMARY.txt`. Ctrl-C requests a controlled stop.
 
+### Screen a checkpoint pair in minutes
+
+On Apple Silicon, point Quiblet at a trusted local [catalog](docs/target-runs.md#the-general-benchmark). It checks both checkpoints on every development question, prints losses and gains by task and prepares the public case for Bonsai.
+
+```sh
+.venv-mlx/bin/python -m quiblet screen artifacts/qwen05b-baseline artifacts/screen-final
+```
+
+This example uses the local TactLM archive. Catalogs, grader programs and checkpoints are excluded from Git. To try a new pair, pass `--original DIR --updated DIR` with verified local checkpoint directories. A fresh public catalog needs `"discovery": true` in its profile. Keep the host store outside the investigator workspace.
+
+**On the 16 GB M4**, screening both 0.5B checkpoints and preparing the case took **4m18s** for 349 questions each across 16 tasks. A cold repeat during repository testing took **5m46s** and reproduced all 698 answers. A partial sample had reversed the direction of the math result. Quiblet selects the batch settings and keeps the question order fixed for repairs. Larger models need separate timing. [Measurements and limitations](docs/04-training-research.md#fast-checkpoint-discovery)
+
+Rerun the same command after an interruption. Only complete groups are reusable. The optional `--seconds` budget requests cancellation once Python regains control. The printed host directory contains `report.json` with individual rule failures and signs of repetition or truncation. These are leads for investigation.
+
 ### Check a repair across domains
 
-<details>
-<summary>Compare two checkpoints using Inspect, or measure a patch on a prepared catalog screen</summary>
-
-Use the same prompts, settings and grader for both models. This example requires a local OpenAI-compatible server. Replace the model IDs and serve the checkpoints in turn.
+Use the printed `cases` path to start an exploratory investigation when ready. This separate step can run for a full day and checks a frozen, successfully replayed submission on reserved questions.
 
 ```sh
-export LOCAL_BASE_URL=http://127.0.0.1:8080/v1 LOCAL_API_KEY=unused-local
-export INSPECT_MLFLOW_ENABLED=false MLFLOW_ENABLE_TELEMETRY=false
-.venv-inspect/bin/inspect eval inspect_evals/gsm8k \
-  --model openai-api/local/ORIGINAL --log-dir artifacts/inspect/original
-.venv-inspect/bin/inspect eval inspect_evals/gsm8k \
-  --model openai-api/local/UPDATED --log-dir artifacts/inspect/updated
-.venv-inspect/bin/python -m quiblet.benchmark compare \
-  artifacts/inspect/original artifacts/inspect/updated --output artifacts/inspect/changes.json
+caffeinate -i .venv/bin/python -m quiblet.screen_run /path/to/cases artifacts/investigation --repair-assignment
 ```
 
-The comparison reads saved logs offline. It includes the prompts, answers and changed grades. For a broader test, the [catalog screen](docs/target-runs.md#the-general-benchmark) reuses both checkpoints’ answers and evaluates just the patched weights. Supply a separately prepared session outside the investigator workspace. Historical sessions and model files are local artifacts, excluded from Git.
+Inside the investigation, `benchmark(patch="fix.safetensors")` checks the practice split. `test(strategy="repair.py")` can reuse those answers if the file is identical and also checks public verification. For new catalog cases, requesting fewer rows can still cost a full split. Read saved results with `scores(result=N)`.
 
-```sh
-.venv-mlx/bin/python -m quiblet.checkpoint_screen /path/to/session
-.venv-mlx/bin/python -m quiblet.checkpoint_screen /path/to/session \
-  --patch /path/to/repair.safetensors --development
-```
-
-Read `status.json` in the session directory. Keep held-out questions sealed until the repair and evaluation protocol are frozen.
-
-</details>
+A screen creates an **exploratory** case. Training requires separate qualification on fresh, disjoint questions. Keep previously exposed targets such as TactLM in development.
 
 ## What we know
 

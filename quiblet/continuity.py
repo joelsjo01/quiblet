@@ -75,13 +75,19 @@ def measurement(directory, turns, action, observation, *, historical=False):
               "split": observation["split"], "questions": len(rows),
               "sample": "selected IDs" if "ids" in request else "benchmark selection",
               "rows": observation["rows_file"]}
+    if "split_questions" in observation:
+        result.update(split_questions=observation["split_questions"], coverage=observation["coverage"])
+        if "ids" not in request:
+            result.pop("sample")
     if "method" in action:
         result["method_unverified"] = action["method"][:240]
     result.update(_origin(turns, path, result["sha256"], directory, historical))
     binary = [r for r in rows if "candidate_correct" in r]
     if binary:
         result["correct"] = [sum(r["candidate_correct"] for r in binary), len(binary)]
-    if metrics := observation.get("totals", {}).get("continuous_metrics"):
+    if changes := observation.get("metric_delta_vs_updated"):
+        result["metric_delta_vs_updated"] = changes
+    elif metrics := observation.get("totals", {}).get("continuous_metrics"):
         result["continuous_metrics"] = metrics
     if binary and "reference_correct" in binary[0]:
         losses = [r for r in binary if r["reference_correct"] and not r["updated_correct"]]
@@ -156,7 +162,14 @@ def history_view(history, turns, policy, now, deadline, *, max_turns=None):
                     update["result_files"] = [[s["result"], _file_status(s, changes)] for s in affected[-12:]]
             if row.get("measurement"):
                 measurements.append(row["measurement"])
-                update["public_experiment"] = summarize(row["measurement"], row.get("patch_versions"))
+                sample = summarize(row["measurement"], row.get("patch_versions"))
+                if "split_questions" in sample:
+                    # The adjacent tool response already shows the scores. Keep provenance
+                    # and failure IDs here. A fresh briefing restores the complete summary.
+                    for key in ("split", "questions", "coverage", "split_questions", "correct",
+                                "recovered", "gains_kept", "stable_broken", "metric_delta_vs_updated"):
+                        sample.pop(key, None)
+                update["public_experiment"] = sample
         repeated = []
         for j, (action, obs) in enumerate(zip(row["actions"], row["observations"])):
             if action["action"] == "read" and "text" in obs:
@@ -181,6 +194,13 @@ def compact_result(message, *, repeated):
     reference = page.pop("evidence_artifact")["id"]
     page["recall"] = reference
     page.pop("execution_working_directory", None)
+    if message.get("name") == "benchmark" and "split_questions" in page:
+        # The full receipt is recallable. Keep one set of paired effects in view.
+        page.pop("report_sha256", None)
+        page.pop("comparison", None)
+        if totals := page.pop("totals", None):
+            page["totals"] = {key: totals[key] for key in ("binary_questions", "reference_correct",
+                              "updated_correct", "candidate_correct", "fixes", "newly_wrong") if key in totals}
     if "command" in page:
         for key in ("stdout", "stderr", "stdout_tail", "stderr_tail"):
             if isinstance(page.get(key), dict):

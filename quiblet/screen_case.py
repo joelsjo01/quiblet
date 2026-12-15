@@ -11,27 +11,7 @@ import time
 
 from . import causal_answers, causal_case, causal_lab, checkpoint_screen as screen
 from .cases import digest, read_json, write_json
-
-
-def public_splits(rendered):
-    """Divide development families without consulting answers; keep translations together."""
-    families = defaultdict(list)
-    assignments = {}
-    for row in rendered:
-        family, split = row["family"], row["split"]
-        if split not in ("development", "heldout") or assignments.setdefault(family, split) != split:
-            raise ValueError("A family must have exactly one frozen screen split")
-        if split == "development":
-            families[family].append(row)
-    strata = defaultdict(list)
-    for family, rows in families.items():
-        strata[tuple(sorted({r["task"] for r in rows}))].append(family)
-    result = {}
-    for group in strata.values():
-        ordered = sorted(group, key=lambda f: hashlib.sha256(("quiblet-fit-v1/" + f).encode()).digest())
-        for i, family in enumerate(ordered):
-            result[family] = "fit" if i % 2 == 0 else "verify"
-    return result
+from .screen_protocol import public_splits
 
 
 def _inputs(session, manifest):
@@ -115,6 +95,9 @@ def _extract(session, manifest):
         part = split.get(row["family"])
         if part is None:
             heldout.append(key)
+            if "protocol" in manifest:
+                # Only legacy full-catalog runs have frozen reserved answers.
+                continue
         else:
             public[part].append(public_row)
         for role, saved_role in (("reference", "original"), ("updated", "updated")):
@@ -132,19 +115,43 @@ def _extract(session, manifest):
                 grades[part][role][key] = grade
     if not heldout or any({r["behavior"] for r in rows} != set(manifest["task_counts"]) for rows in public.values()):
         raise ValueError("A public split misses a domain, or the protected split is empty")
+    if "protocol" in manifest and endpoint_hashes != manifest["endpoints"]:
+        raise ValueError("Public answers changed while extracting the census")
     return public, {"summary": _summary(public["fit"], grades["fit"]), "answers": answers, "grades": grades}, heldout, endpoint_hashes
+
+
+def _public_inputs(session):
+    manifest = read_json(session / "manifest.json")
+    profile = manifest["profile"]
+    if "learning_split" in profile:
+        raise ValueError("An independent learning panel cannot become a public case")
+    if "protocol" in manifest:
+        from .screen_selection import _frozen_inputs
+
+        checked, _ = _frozen_inputs(session)
+        if checked != manifest:
+            raise ValueError("Public census changed while preparing the case")
+    else:
+        status = read_json(session / "status.json")
+        total = sum(manifest["task_counts"].values())
+        if (profile != read_json(session / "profile.json") or status["status"] != "finished"
+                or status["scored"] != {"original": total, "updated": total}):
+            raise ValueError("A finished, fully scored original/updated comparison is required")
+    return manifest, _extract(session, manifest)
+
+
+def _binding(session, public, heldout, endpoint_hashes):
+    return {"directory": str(session), "manifest_sha256": digest(session / "manifest.json"),
+            "endpoint_files_sha256": endpoint_hashes,
+            "public_ids": {s: [r["id"] for r in rows] for s, rows in public.items()},
+            "heldout_ids": heldout}
 
 
 def _stage(session, output, final):
     started = time.monotonic()
-    manifest = read_json(session / "manifest.json")
+    manifest, (public, report, heldout, endpoint_hashes) = _public_inputs(session)
     profile = manifest["profile"]
-    status = read_json(session / "status.json")
-    total = sum(manifest["task_counts"].values())
-    if (profile != read_json(session / "profile.json") or status["status"] != "finished"
-            or status["scored"] != {"original": total, "updated": total}):
-        raise ValueError("A finished, fully scored original/updated comparison is required")
-    public, report, heldout, endpoint_hashes = _extract(session, manifest)
+    binding = _binding(session, public, heldout, endpoint_hashes)
     case = output / "update"
     bundle = case / "bundle"
     bundle.mkdir(parents=True)
@@ -179,14 +186,18 @@ def _stage(session, output, final):
         write_json(bundle / f"{part}.json", rows)
     execution = {"batch_size": 4, "max_new_tokens": max(r["max_new_tokens"] for r in public["fit"]),
                  "eos_token_ids": manifest["stop_ids"], "chat_template_date": profile["template_date"]}
-    write_json(bundle / "development-benchmark.json", {**report, "split": "fit", "settings": execution})
+    settings = execution
+    if "protocol" in manifest:
+        # The local investigation lab uses a separate, smaller PyTorch batch.
+        settings = {**execution, "batch_size": manifest["protocol"]["width"]}
+    write_json(bundle / "development-benchmark.json", {**report, "split": "fit", "settings": settings})
     files = {f.relative_to(bundle).as_posix(): digest(f) for f in bundle.rglob("*") if f.is_file()}
     write_json(bundle / "case.json", {
         "version": 1, "interface": causal_case.QUALIFIED_INTERFACE, "case_id": "causal-checkpoint-pair",
         "screen_benchmark": True, "parameters": specs["updated"], "execution": execution,
         "files": files, "fit_summary": report["summary"],
     })
-    manifest_hash = digest(session / "manifest.json")
+    manifest_hash = binding["manifest_sha256"]
     write_json(case / "qualification.json", {"status": "exploratory", "baseline_manifest_sha256": manifest_hash})
     write_json(case / "check.json", {"baseline_manifest_sha256": manifest_hash, "ids": heldout})
     write_json(case / "private.json", {
@@ -194,9 +205,7 @@ def _stage(session, output, final):
         "healthy": False, "bundle": str(final / "update" / "bundle"), "bundle_sha256": digest(bundle / "case.json"),
         "models": model_hashes, "sources": sources, "source_sha256": causal_case._sources(),
         "qualification_sha256": digest(case / "qualification.json"), "check_sha256": digest(case / "check.json"),
-        "screen": {"directory": str(session), "manifest_sha256": manifest_hash,
-                   "endpoint_files_sha256": endpoint_hashes, "public_ids": {s: [r["id"] for r in rs] for s, rs in public.items()},
-                   "heldout_ids": heldout},
+        "screen": binding,
         "preparation_seconds": time.monotonic() - started,
     })
     causal_case.validate_public_case(bundle)
@@ -214,9 +223,32 @@ def prepare(session, destination):
     return destination / "update"
 
 
+def validate_existing(session, destination):
+    """Reuse only an intact, locally staged case for this exact public comparison."""
+    session, destination = Path(session).resolve(), Path(destination)
+    case = destination.resolve() / "update"
+    if destination.is_symlink() or case.is_symlink() or (case / "private.json").is_symlink():
+        raise ValueError("Expected a local case directory without links")
+    private, info = causal_case.load_private(case / "private.json")
+    bundle = case / "bundle"
+    if (Path(private["bundle"]) != bundle or not info.get("screen_benchmark") or private["healthy"]
+            or private.get("screen", {}).get("directory") != str(session)):
+        raise ValueError("Existing case does not belong to this public screen")
+    manifest, (public, report, heldout, hashes) = _public_inputs(session)
+    binding = _binding(session, public, heldout, hashes)
+    baseline = read_json(bundle / "development-benchmark.json")
+    if (private["screen"] != binding
+            or any(read_json(bundle / f"{split}.json") != rows for split, rows in public.items())
+            or any(baseline[k] != value for k, value in report.items())
+            or ("protocol" in manifest and baseline["settings"]["batch_size"] != manifest["protocol"]["width"])):
+        raise ValueError("Existing case differs from the frozen public comparison")
+    return case
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("screen", type=Path)
     parser.add_argument("destination", type=Path)
     args = parser.parse_args()
-    print(prepare(args.screen, args.destination))
+    stage = validate_existing if args.destination.exists() else prepare
+    print(stage(args.screen, args.destination))

@@ -14,17 +14,17 @@ _GUIDES = {
 Use view="gains" for newly correct answers, "failures" for wrong answers, or id for one question.
 Each example includes the question, grading rule, answers and grades. If present, tools are part of the question.
 Python can read every unabridged row with json.loads((SCORES_DIR / "fit.json").read_text()) after import json.
-For a saved weight change, benchmark(patch="fix.safetensors", limit=8) returns a result number.
-scores(result=N, view="newly_wrong") shows which previously correct answers the patch broke.
+Call benchmark(patch="fix.safetensors") alone to grade the saved patch on all fit questions.
+With saved baselines, the result shows how many losses were recovered, gains kept and stable answers
+broken. Stable means both checkpoints got the answer right. Counts are [observed, eligible].
+For individual examples, scores(result=N, view="newly_wrong") shows answers the patch broke.
 Use view="fixes" for corrected answers. Use split="verify" for public verification.
-In benchmark, size="half", a question limit, or an explicit list of ids chooses the sample. Omit all three
-for the full split. With the same seed and behavior, expanding the sample keeps earlier questions.
-Generation runs whole batches, so some neighboring answers may already be cached for the next check.
+Catalog filters can still run the entire split. Use scores(result=N) to inspect a measured patch without generating again.
 For your own questions in Python, case.predict([{"prompt": "Your question"}]) returns a list of replies.
 To grade them, include a check in each question and call case.score(rows, replies).
 case.baseline(...) returns a report with saved replies under "examples". case.predict expects a list of prompts as row dictionaries.
 For catalog questions, call the benchmark tool with saved weights to get the official grades.
-For cases with local grading rules, case.benchmark("fit", limit=8) in Python measures live edits.""",
+For cases with local grading rules, case.benchmark("fit") in Python measures live edits.""",
     },
     "interventions": {
         "description": "Access live and original weights, reset experiments and save replacements.",
@@ -114,10 +114,14 @@ def task_message(bundle, workspace, role="lead", config=None):
     if role != "lead" or info.get("interface") != QUALIFIED_CAUSAL_CHECKPOINTS:
         raise ValueError("The solo workspace requires a qualified language-model checkpoint pair")
     benchmark_guide = "This is a blind start. No checkpoint answers were supplied. The public questions and grading rules are available."
-    live_measurement = 'In Python, case.benchmark("fit", limit=8) measures live weights.'
+    patch_result = "It returns the patch score."
+    live_measurement = 'In Python, case.benchmark("fit") measures live weights.'
     if info.get("screen_benchmark"):
-        live_measurement = "Use case.predict to inspect live answers. Save changed weights and call the benchmark tool for catalog grades."
+        live_measurement = "Use case.predict to inspect live answers. Only the benchmark tool grades saved catalog edits."
     if "fit_summary" in info:
+        patch_result = ("It reports [count, eligible] for losses recovered, gains kept and previously stable "
+                        "answers broken. Stable means both checkpoints answered correctly. "
+                        "[0, 0] means no eligible examples.")
         header = "Behavior | Questions | Original correct | Updated correct | Gained | Lost"
         lines = [header]
         for name, group in info["fit_summary"].items():
@@ -135,9 +139,9 @@ def task_message(bundle, workspace, role="lead", config=None):
             for name, group in continuous:
                 lines.append(f"{name} | {group['questions']} | {group['metric']} | "
                              f"{group['reference_mean']:.3f} | {group['updated_mean']:.3f}")
-        benchmark_guide = ("Both models already answered the same public practice questions.\n" + "\n".join(lines)
-                           + "\nscores() reads these saved grades. scores(view=\"failures\") shows questions, "
-                           "expected answers or rules, and both replies. Raw report: case:development-benchmark.json.")
+        benchmark_guide = ("Both models already answered the same public practice questions "
+                           "(case:development-benchmark.json).\n" + "\n".join(lines)
+                           + '\nscores(view="losses") shows individual questions the update broke.')
     if config and config.get("repair_assignment"):
         assignment = """Find what the fine-tuned model got worse at and try to fix it by changing its weights. Use the original model and the saved answers to find a regression. Once you find one, test a repair idea. Use what it fixes and what it breaks to improve it. Submit a tested repair that recovers lost answers while keeping what the fine-tuned model learned.
 
@@ -172,8 +176,8 @@ Each python or run call starts a new process. Files persist. Use remember for no
 In Python, CASE_DIR and WORKSPACE_DIR are paths. Open the supplied lab with
     from lab import ResearchCase
     case = ResearchCase(CASE_DIR)
-The benchmark tool compares a saved patch with the update on the same questions. For example,
-benchmark(patch="fix.safetensors", limit=8) returns a result number for scores(result=N).
+After saving a patch, call benchmark(patch="fix.safetensors") alone to grade all fit questions.
+{patch_result}
 {live_measurement} To ask your own question, use
 case.predict([{{"prompt": "Your question"}}]). SCORES_DIR contains full public rows as JSON.
 Only the host sees the final questions.

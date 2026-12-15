@@ -68,6 +68,56 @@ def _memory_reader():
     return resident
 
 
+def _group_memory_reader():
+    """Sample summed RSS for a trusted host job launched in its own process group.
+
+    The benchmark wrapper delegates inference and grading to children. Shared
+    resident pages can be counted more than once. Metal has separate counters.
+    """
+    resident = _memory_reader()
+    if platform.system() == "Darwin":
+        # macOS SDK libproc.h. proc_listpgrppids takes bytes and returns a PID count.
+        list_group = ctypes.CDLL("/usr/lib/libproc.dylib").proc_listpgrppids
+        list_group.argtypes = [ctypes.c_int, ctypes.c_void_p, ctypes.c_int]
+        list_group.restype = ctypes.c_int
+
+        def members(group):
+            size = 16
+            while True:
+                pids = (ctypes.c_int * size)()
+                count = list_group(group, pids, ctypes.sizeof(pids))
+                if count < size:
+                    return set(pids[:max(count, 0)])
+                size *= 2
+    else:
+        def members(group):
+            result = set()
+            for name in os.listdir("/proc"):
+                if name.isdecimal():
+                    try:
+                        if os.getpgid(int(name)) == group:
+                            result.add(int(name))
+                    except (ProcessLookupError, PermissionError):
+                        continue
+            return result
+
+    def group_resident(group):
+        pids = members(group)
+        if group not in pids:
+            return None
+        total = 0
+        for pid in pids:
+            rss = resident(pid)
+            if rss is None:
+                if pid == group or pid in members(group):
+                    return None
+                continue  # Short-lived helper exited during the sample.
+            total += rss
+        return total
+
+    return group_resident
+
+
 def _tree_safe(directory):
     """Do not stage links that could alias hidden data or immutable model files."""
     path = Path(directory)

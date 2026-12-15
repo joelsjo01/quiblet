@@ -220,4 +220,5 @@ def _measure(bundle, workspace, request, private_manifest=None, *, episode_cache
     if (not os.path.samestat(initial, final) or initial.st_ctime_ns != final.st_ctime_ns
             or identity["sha256"] != report["patch_sha256"]):
         raise ValueError("The patch changed during measurement; retry with the saved file")
-    return {**report, "request": request, "case_sha256": digest(bundle / "case.json"), "baseline_reused": saved_endpoint}
+    return {**report, "request": request, "split_questions": len(getattr(case, split)),
+            "case_sha256": digest(bundle / "case.json"), "baseline_reused": saved_endpoint}
