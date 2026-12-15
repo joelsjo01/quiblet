@@ -414,10 +414,67 @@ def _attribution(record):
                 max_turns=meta.get("max_turns"), wall_seconds=meta.get("wall_seconds"))
 
 
-def assess_attempt(session, case, output, *, control=None, assisted=False):
-    """Independently verify one submitted strategy. Keep operational failures distinct."""
-    from .. import causal_case, research_investigator as flow, team_audit
+def _audit_session(session, case, result, control, *, screen):
+    """Check the complete generation and worker history before executing a submission."""
+    from .. import team_audit
 
+    if event := control.poll():
+        raise ControlledInterrupt(event)
+    checksum = digest(session)
+    record = team_audit.verify_session(session.parent, control=control)
+    if (record["private_sha256"] != case["private_sha256"]
+            or Path(record["case_directory"]).resolve() != Path(case["directory"]).resolve()
+            or digest(session) != checksum):
+        raise ValueError("Session differs from the declared training case")
+    assisted = result["assisted"]
+    result.update(_attribution(record))
+    meta = record.get("learning")
+    if screen and (not meta or record.get("study_kind")
+                   or record.get("screen_qualification_sha256") != result["qualification_sha256"]):
+        raise ValueError("Session lacks matching public screen qualification")
+    if meta and (meta["case_sha256"] != result["case_sha256"] or meta["split"] != result["split"]):
+        raise ValueError("Learning case or split differs")
+    result.update(session_sha256=checksum, termination=record.get("termination"),
+                  assisted=bool(assisted or result["assisted"]),
+                  seed=record["seed"], config_sha256=record["config_sha256"],
+                  sources_sha256=fingerprint(record["sources"]), model_sha256=record["model_manifest_sha256"],
+                  first_prompt_sha256=record["turns"][0]["prompt_tokens_sha256"] if record["turns"] else None,
+                  turns=len(record["turns"]), tests=len(record["tests"]),
+                  investigation_seconds=record["wall_seconds"], paid_usd=record["paid_usd"],
+                  paid_eur=record.get("paid_eur", 0.),
+                  output_tokens=sum(g.get("recorded_generation_tokens", 0) for g in record["generations"]))
+    if case["split"] == "development" and result["assisted"]:
+        raise ValueError("Assisted trajectories are restricted to training")
+    require_healthy_workers(record)
+    return record
+
+
+def _replay_selection(record, bundle, output, control, result):
+    from .. import research_investigator as flow
+
+    if record["selection"] is None:
+        policy_stops = {"model_stop", "session_deadline", "turn_limit", "token_limit", "repeated_stagnation"}
+        if all(g.get("finish_reason") == "length" for g in record["generations"][-2:]):
+            policy_stops.add("repeated_device_memory_boundary")
+        if record["phase"] != "stopped" or result["termination"] not in policy_stops:
+            raise RuntimeError("Incomplete or interrupted investigator session")
+        result.update(status="failed", reason=result["termination"], reward=0.)
+        return
+    if record["phase"] != "finished" or record["termination"] != "model_finish":
+        raise ValueError("No matching FINISH")
+    selected = flow.select_test(record["tests"], record["selection"]["test"])
+    if selected != record["selection"]:
+        raise ValueError("Session selection differs from the tested code")
+    result.update(submitted=True, test=selected["test"], patch_sha256=selected["patch_sha256"])
+    error, frozen = _rerun(selected, bundle, output, control)
+    if error:
+        result.update(status="failed", reason=error, reward=0.)
+        return
+    result.update(replayed=True, empty_patch=frozen["validation"]["empty"])
+    return Path(frozen["patch"])
+
+
+def _assess_attempt(session, case, output, *, control, assisted, evaluate):
     session, output = Path(session).resolve(), Path(output).resolve()
     if session.is_dir():
         session = session / "session.json"
@@ -429,71 +486,15 @@ def assess_attempt(session, case, output, *, control=None, assisted=False):
     started = time.monotonic()
     control = control or ExecutionControl(stop_path=output / "STOP")
     result = {"version": 1, "case_id": case["id"], "split": case["split"], "case_sha256": fingerprint(case),
-              "panel_sha256": case["panel_sha256"], "kind": case["kind"], "lineage": case["lineage"],
+              "panel_sha256": case.get("panel_sha256"), "kind": case["kind"], "lineage": case["lineage"],
               "mechanism": case["mechanism"], "family": case["family"], "assisted": assisted,
               "submitted": False, "replayed": False, "status": "infra_error", "reward": None, "success": False}
 
-    def evaluate():
-        path = Path(case["directory"]) / "private.json"
-        private = read_json(path)
-        if "screen" in private:
-            result["qualification_sha256"] = require_screen_qualification(case)
-        else:
-            load_panel(case)
-            result["qualification_sha256"] = causal_case.require_qualification(path)
-        if event := control.poll():
-            raise ControlledInterrupt(event)
-        checksum = digest(session)
-        record = team_audit.verify_session(session.parent, control=control)
-        if (record["private_sha256"] != case["private_sha256"]
-                or Path(record["case_directory"]).resolve() != path.parent.resolve()
-                or digest(session) != checksum):
-            raise ValueError("Session differs from the declared training case")
-        result.update(_attribution(record))
-        meta = record.get("learning")
-        if "screen" in private and (not meta or record.get("study_kind")
-                                    or record.get("screen_qualification_sha256") != result["qualification_sha256"]):
-            raise ValueError("Session lacks matching public screen qualification")
-        if meta and (meta["case_sha256"] != result["case_sha256"] or meta["split"] != result["split"]):
-            raise ValueError("Learning case or split differs")
-        result.update(session_sha256=checksum, termination=record.get("termination"),
-                      assisted=bool(assisted or result["assisted"]),
-                      seed=record["seed"], config_sha256=record["config_sha256"],
-                      sources_sha256=fingerprint(record["sources"]), model_sha256=record["model_manifest_sha256"],
-                      first_prompt_sha256=record["turns"][0]["prompt_tokens_sha256"] if record["turns"] else None,
-                      turns=len(record["turns"]), tests=len(record["tests"]),
-                      investigation_seconds=record["wall_seconds"], paid_usd=record["paid_usd"],
-                      paid_eur=record.get("paid_eur", 0.),
-                      output_tokens=sum(g.get("recorded_generation_tokens", 0) for g in record["generations"]))
-        if case["split"] == "development" and result["assisted"]:
-            raise ValueError("Assisted trajectories are restricted to training")
-        require_healthy_workers(record)
-        if record["selection"] is None:
-            policy_stops = {"model_stop", "session_deadline", "turn_limit", "token_limit", "repeated_stagnation"}
-            if all(g.get("finish_reason") == "length" for g in record["generations"][-2:]):
-                policy_stops.add("repeated_device_memory_boundary")
-            if record["phase"] != "stopped" or result["termination"] not in policy_stops:
-                raise RuntimeError("Incomplete or interrupted investigator session")
-            result.update(status="failed", reason=result["termination"], reward=0.)
-            return
-        if record["phase"] != "finished" or record["termination"] != "model_finish":
-            raise ValueError("No matching FINISH")
-        selected = flow.select_test(record["tests"], record["selection"]["test"])
-        if selected != record["selection"]:
-            raise ValueError("Session selection differs from the tested code")
-        result.update(submitted=True, test=selected["test"], patch_sha256=selected["patch_sha256"])
-        error, frozen = _rerun(selected, Path(private["bundle"]), output, control)
-        if error:
-            result.update(status="failed", reason=error, reward=0.)
-            return
-        result.update(replayed=True, empty_patch=frozen["validation"]["empty"])
-        score = _check_weights(case, Path(frozen["patch"]), output, control)
-        if digest(session) != checksum or digest(frozen["patch"]) != selected["patch_sha256"]:
-            raise ValueError("Session or submission changed while independently checking")
-        result.update(score)
-
     try:
-        evaluate()
+        evaluate(session, output, control, result)
+        if result["replayed"] and (digest(session) != result["session_sha256"]
+                                   or digest(output / "patch.safetensors") != result["patch_sha256"]):
+            raise ValueError("Session or submission changed while independently checking")
     except Exception as error:
         # A corrupt receipt, cancelled grader, failed worker or inconclusive
         # measurement is never a negative learning target.
@@ -505,6 +506,26 @@ def assess_attempt(session, case, output, *, control=None, assisted=False):
                   assessment_seconds=time.monotonic() - started)
     publish_json(output / "assessment.json", result)
     return result
+
+
+def assess_attempt(session, case, output, *, control=None, assisted=False):
+    """Independently verify one submitted strategy. Keep operational failures distinct."""
+    from .. import causal_case
+
+    def evaluate(session, output, control, result):
+        path = Path(case["directory"]) / "private.json"
+        private = read_json(path)
+        if "screen" in private:
+            result["qualification_sha256"] = require_screen_qualification(case)
+        else:
+            load_panel(case)
+            result["qualification_sha256"] = causal_case.require_qualification(path)
+        record = _audit_session(session, case, result, control, screen="screen" in private)
+        patch = _replay_selection(record, Path(private["bundle"]), output, control, result)
+        if patch is not None:
+            result.update(_check_weights(case, patch, output, control))
+
+    return _assess_attempt(session, case, output, control=control, assisted=assisted, evaluate=evaluate)
 
 
 if __name__ == "__main__":

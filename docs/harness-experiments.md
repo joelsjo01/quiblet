@@ -62,3 +62,46 @@ The primary measure is **independently verified selective repairs per assigned s
 Track time to source, valid execution, first test and selected version, distinct measured edits, repeated unchanged reads, errors, rebuilds, tokens, cache reuse, memory and elapsed cost including failures. These measurements carry no reward. Exploratory targets are 30% earlier executable strategies, 50% fewer unproductive repeated observations and twice as many formal tests when the baseline permits a ratio. Compare absolute differences at zero.
 
 Retain a candidate only with credible independent improvements on multiple unrelated updates, no new healthy-control failures, preserved limits and acceptable cost. Otherwise keep the baseline and record what remains uncertain. Use the resulting failures to decide which skills warrant supervised examples. Defer automated harness search, continuous reviewers, parallel investigators and substantial reinforcement learning until a reliable single investigation is established.
+
+## Operating a comparison
+
+Use the repository's [local environments](../README.md#try-the-workflow-locally) with the pinned Bonsai checkpoint installed. Run from the repository root. Supply the published `cases/update` directory from the [public census](../README.md#screen-a-checkpoint-pair-in-minutes), never a reserved panel. The first command prepares a new queue. It validates the case, model, tools and source versions and renders both opening prompts without sampling. The second runs the registered queue sequentially.
+
+```sh
+.venv/bin/python -m quiblet.harness pilot /path/to/cases/update artifacts/harness-opening --prepare-only
+caffeinate -i .venv/bin/python -u -m quiblet.harness resume artifacts/harness-opening
+```
+
+The opening pilot uses the exposed TactLM pair, current and program-first assignments, seeds 121, 232 and 343, eight decisions per start and 4,500 seconds per attempt. It alternates the order within pairs. Neither arm has a web tool or a trainable adapter. No API credentials are required.
+
+```sh
+.venv/bin/python -m quiblet.harness status artifacts/harness-opening
+touch artifacts/harness-opening/PAUSE
+```
+
+Use the status command alone to observe. Create `PAUSE` only to pause after the current decision. Move the marker away before using the same resume command. This restores the committed workspace and remaining active budget with a cold inference cache. Disclose pauses in timing comparisons. A `STOP` file requests hard cancellation. An interrupted operation or uncertain in-flight write requires inspection. Never splice a replacement into a comparison as though the interruption had not occurred.
+
+Keep the source, registered inputs and branch unchanged during execution. The registration records the queue and per-arm prompt hashes. Each attempt saves the raw session, timings and results. The final `report.json` includes the assigned attempts, per-case paired comparisons and equal-decision counts. Journal elapsed time includes pauses. Active investigation time includes failed actions. Time to a tested source refers to the first recorded file snapshot later confirmed in a valid test. A scratch Python file alone gets no such credit.
+
+### Running follow-up experiments
+
+For a fresh study, save the `plan` object from the registered JSON as a separate JSON file, edit the intended difference and pass it to the runner with a new output directory. Register one comparison at a time. Never modify a running queue.
+
+```sh
+.venv/bin/python -m quiblet.harness run /path/to/plan.json artifacts/harness-followup --prepare-only
+caffeinate -i .venv/bin/python -u -m quiblet.harness resume artifacts/harness-followup
+```
+
+The first entry in `arms` is the baseline. Unspecified fields use the original opening, xhigh reasoning and current memory. Up to four named configurations can share one comparison. Use the same assignment, max turns, wall time and seeds throughout.
+
+| Question | Set these fields in the new plan |
+| --- | --- |
+| Reasoning effort | `"arms": {"high": {}, "medium": {"reasoning": "medium"}}`. Allow a generous common turn ceiling. |
+| Evidence after testing | `"arms": {"current": {}, "compact": {"memory": "compact"}, "detailed": {"memory": "detailed"}}`. Set `"rebuild_after_test": true` for a controlled refresh across every arm. |
+| Combined candidate | Use `{"opening": "program_first", "reasoning": "medium", "memory": "compact"}` only if earlier evidence warrants it. Remove one change at a time. |
+| Assisted capability test | Add a nonempty `prefix` array of public native actions, with one case. A single arm is allowed. No paid, terminal submission or research action is needed. |
+| Fresh evaluation | Set `"assignment": "neutral"` for all matched regression and healthy cases. Use development entries from the [independent case registry](04-training-research.md#register-data-before-sampling). |
+
+A scripted prefix is executed once through the offline action loop. For example, `"prefix": [{"action": "scores"}]` starts after public inspection. A runnable-program exercise can instead write a known development strategy. A choice exercise can write, test, revise and test again. Use only material authorized for that public case. Never put private answers or a final case in the script. Each continuation gets a separate copy of the audited state, a fresh time budget and a forced context rebuild. Only memory may differ between branches. Scripted actions are excluded from student progress. Assisted rows have no autonomous success label or reward.
+
+For independent repair checks supply the full development entry including `panel` and `panel_sha256`. For a qualified standalone healthy control omit both and supply its public directory, private file digest and development labels. The checker requires an explicit replayed empty patch for abstention. A repair case without a separate panel receives public replay only, even after a successful submission. Use the [conventional comparison](../README.md#1-see-what-rollback-costs) on the same independent repair entries before interpreting a gain.

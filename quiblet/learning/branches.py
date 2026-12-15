@@ -94,6 +94,12 @@ def restore(state, destination, case, config):
     if (destination.is_relative_to(source) or state["case_sha256"] != fingerprint(case)
             or state["config_sha256"] != gen.sha(config) or seal(source) != state):
         raise ValueError("Branch origin or budget changed")
+    _copy_verified(state, destination)
+
+
+def _copy_verified(state, destination):
+    """Relocate an already validated snapshot without deciding who may branch."""
+    source = Path(state["directory"])
     destination.mkdir()
     for entry in source.iterdir():
         if entry.name in ("LOCK", "STOP", "PAUSE", "INTERRUPT") or entry.name.startswith("prefix-cache-"):

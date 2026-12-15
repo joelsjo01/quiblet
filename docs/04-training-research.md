@@ -24,6 +24,8 @@ Across 299 completed calls, the first token arrived after a cumulative 10.45 hou
 
 **15 December 2026 · Research and proposed experiments.** In 24 hours Bonsai issued 204 execution commands, identified a regression and submitted no repair. First test whether introducing the executable experiment earlier in the assignment improves independently verified repairs. Hold the model, tools, case and budget fixed. The effect is unknown.
 
+The [experiment schedule and operating instructions](harness-experiments.md) describe the matched runner. On 15 December a [fresh public census](../artifacts/harness-public-20261215/7a408f24ac6b724a7dccd8c1a3e2e1862c437d9824ee7e0c3269ac1a6fc22d9c/screen/status.json) took 250 seconds through publication. All 698 endpoint results matched the previous run on token IDs, answers, stopping reasons and grades. With the local tokenizer the guided control took 4,418 tokens, the program-first variant 4,478 and medium reasoning 4,380. Changing only post-test memory preserved the control's opening tokens. The first comparison measures the combined effect of wording, order and the additional 60 tokens. Public replay carries no independent repair label.
+
 <details>
 <summary>Read the full study, from the legal benchmark and Bonsai trace to the comparison design and training implications</summary>
 

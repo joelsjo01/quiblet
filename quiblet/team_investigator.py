@@ -218,16 +218,22 @@ def validate_config(config):
     if (team.get("mode") != "solo" or config.get("research_policy") != "open_workspace"
             or config.get("research_provider") != "public_web"):
         raise ValueError("Expected the solo investigator with the public research workspace")
-    if (set(team) - {"rebuild_prompt_tokens", "continuity"} != {"mode", "max_prompt_tokens", "context_rationale"}
+    if team.get("opening", "current") not in ("current", "program_first"):
+        raise ValueError("Unknown investigator opening")
+    if (set(team) - {"rebuild_prompt_tokens", "continuity", "opening"} != {"mode", "max_prompt_tokens", "context_rationale"}
             or type(team["max_prompt_tokens"]) is not int or team["max_prompt_tokens"] < 1
             or not isinstance(team["context_rationale"], str) or not team["context_rationale"].strip()):
         raise ValueError("Declare the working-context budget and its rationale")
     if "continuity" in team:
         policy = team["continuity"]
         if ("rebuild_prompt_tokens" not in team or not isinstance(policy, dict)
-                or set(policy) != {"keep_reasoning", "track_patches"}
-                or not all(type(v) is bool for v in policy.values())):
+                or set(policy) - {"test_memory", "rebuild_after_test"} != {"keep_reasoning", "track_patches"}
+                or not all(type(policy[k]) is bool for k in ("keep_reasoning", "track_patches"))):
             raise ValueError("Continuity requires a rebuild budget and boolean keep_reasoning and track_patches")
+        if policy.get("test_memory", "current") not in ("current", "compact", "detailed"):
+            raise ValueError("Unknown test memory policy")
+        if type(policy.get("rebuild_after_test", False)) is not bool:
+            raise ValueError("rebuild_after_test must be boolean")
     if "rebuild_prompt_tokens" in team and (
             type(team["rebuild_prompt_tokens"]) is not int
             or not 0 < team["rebuild_prompt_tokens"] < team["max_prompt_tokens"]
@@ -523,7 +529,8 @@ class Team:
         if policy:
             turns = self.record["turns"]
             continuity.compact_briefing(briefing, turns, turns[-1].get("patch_versions") if turns else {},
-                                        track_patches=policy["track_patches"])
+                                        track_patches=policy["track_patches"],
+                                        test_memory=continuity.test_memory_policy(policy, self.record, len(turns)))
         elif "device_context_tokens" in self.config:
             compact_briefing_refs(briefing)
         return [{"role": "system", "content": system_prompt(self.config)}, task,
@@ -547,6 +554,8 @@ class Team:
         notices = self.notice_indices(role)
         recovery = self.record["recoveries"][-1] if self.record["recoveries"] else None
         refresh = (briefing is None or notices != briefing["notice_indices"]
+                   or self.record.get("harness_diagnostic", {}).get("turns") == len(exchanges)
+                   or continuity.rebuild_after_test(policy, self.record["turns"][-1] if exchanges else None)
                    or recovery is not None and recovery["turn"] + 1 >= briefing["turn"])
         if not refresh:
             if rebuild_target is None:

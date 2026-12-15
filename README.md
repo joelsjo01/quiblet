@@ -179,6 +179,17 @@ Inside the investigation, `benchmark(patch="fix.safetensors")` checks the practi
 
 A screen creates an **exploratory** case. Training requires separate qualification on fresh, disjoint questions. Keep previously exposed targets such as TactLM in development.
 
+### Compare the harness with Bonsai frozen
+
+The [development pilot](docs/harness-experiments.md#operating-a-comparison) compares the original and program-first openings on the staged TactLM pair. It runs three matched seeds offline, one attempt at a time. Allow up to 7.5 hours of investigator time plus preparation and replay. No adapter training or hosted calls occur.
+
+```sh
+caffeinate -i .venv/bin/python -u -m quiblet.harness pilot /path/to/cases/update artifacts/harness-opening
+.venv/bin/python -m quiblet.harness status artifacts/harness-opening
+```
+
+Inspect `report.json` for paired progress and cost. Public replay confirms that the selected code regenerated the patch. A selective repair claim requires a separate independent development panel.
+
 ## What we know
 
 | Evidence | Finding |

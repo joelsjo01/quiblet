@@ -121,7 +121,74 @@ def summarize(sample, versions):
     return row
 
 
-def compact_briefing(briefing, turns, versions, *, track_patches):
+def _test_result(turn):
+    """A completed test is exclusive. A rejected call has no test number."""
+    if turn["actions"] and turn["actions"][0]["action"] == "test":
+        observation = turn["observations"][0]
+        if "test" in observation:
+            return observation
+    return None
+
+
+def rebuild_after_test(policy, last_turn):
+    return bool(policy and policy.get("rebuild_after_test") and last_turn and _test_result(last_turn))
+
+
+def test_memory_policy(policy, record, turn):
+    """A scripted fork changes only the student's reconstructed evidence."""
+    diagnostic = record.get("harness_diagnostic")
+    if diagnostic and turn >= diagnostic["turns"]:
+        return diagnostic["test_memory"]
+    return policy.get("test_memory", "current")
+
+
+def _test_counts(counts):
+    """Project the ordinary and catalog public score formats onto the same denominators."""
+    row = {"questions": counts["questions"]}
+    if "regressed_in_update" in counts:
+        losses, gains = counts["regressed_in_update"], counts["gained_in_update"]
+        lost_gains = counts["gains_lost_by_patch"]
+        newly_wrong = counts["previously_correct_lost_by_patch"]
+    elif "losses" in counts:
+        losses, gains = counts["losses"], counts["gains"]
+        lost_gains = gains - counts["gains_kept"]
+        newly_wrong = counts["newly_wrong"]
+    else:
+        losses = None  # Continuous-only scores have no binary controls.
+    if losses is not None:
+        row.update(recovered=[counts["recovered"], losses], gains_kept=[gains - lost_gains, gains],
+                   stable_broken=[newly_wrong - lost_gains, counts["updated_correct"] - gains])
+    if metrics := counts.get("continuous_metrics"):
+        row["metric_delta_vs_updated"] = {
+            name: {"questions": values["questions"], "delta": values["candidate_mean"] - values["updated_mean"]}
+            for name, values in metrics.items()}
+    return row
+
+
+def _test_memory(observation, *, detailed):
+    """Use only the committed public tool response. The archive retains all omitted rows."""
+    memory = {"recall": observation["evidence_artifact"]["id"]}
+    if not observation["valid"]:
+        memory["failure"] = (observation.get("error") or observation["execution"]["status"])[:240]
+        return memory
+    result = observation["development"]
+    memory["public_limit_per_split"] = result.get("public_limit_per_split", "all")
+    for split in ("fit", "verify"):
+        scores = result["scores"][split]
+        row = _test_counts(scores["totals"])
+        if detailed:
+            groups = scores["by_behavior"]
+            row["by_behavior"] = {name: _test_counts(groups[name]) for name in sorted(groups)[:4]}
+            if len(groups) > 4:
+                row["more_behaviors"] = len(groups) - 4
+            if changes := scores.get("changed_ids"):
+                row["changed_id_examples"] = {kind: [key[:80] for key in ids[:3]]
+                                              for kind, ids in changes.items()}
+        memory[split] = row
+    return memory
+
+
+def compact_briefing(briefing, turns, versions, *, track_patches, test_memory="current"):
     """Keep immutable IDs in the archive and use command/result numbers in the live window."""
     briefing["activity"] = [[r["turn"], r["action"]] for r in briefing["activity"][-4:]]
     briefing["command_index"] = [{k: r[k] for k in ("command", "status")} for r in briefing["command_index"]]
@@ -132,6 +199,14 @@ def compact_briefing(briefing, turns, versions, *, track_patches):
                               "recall": note["artifact"]["id"]}
     for test in briefing["tested_candidates"]:
         test.pop("evidence")
+    if test_memory != "current" and briefing["tested_candidates"]:
+        recent = {test["test"]: test for test in briefing["tested_candidates"][-2:]}
+        for turn in reversed(turns):
+            obs = _test_result(turn)
+            if obs and obs["test"] in recent:
+                recent.pop(obs["test"]).update(_test_memory(obs, detailed=test_memory == "detailed"))
+            if not recent:
+                break
     if track_patches:
         samples = [r["measurement"] for r in turns if r.get("measurement")]
         briefing["public_experiments"] = [summarize(s, versions) for s in samples[-3:]]

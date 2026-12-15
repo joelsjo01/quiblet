@@ -99,7 +99,10 @@ def _generation(directory, record, row, generation, protocol):
     episode = record["seed"]
     if "learning" in record:
         meta = record["learning"]
-        if row["turn"] >= meta["start_turn"]:
+        if row["turn"] < record.get("harness_diagnostic", {}).get("turns", 0):
+            from .harness_diagnostics import verify_scripted_call
+            episode = verify_scripted_call(record, row["turn"], request, generation, protocol)
+        elif row["turn"] >= meta["start_turn"]:
             episode = meta["arm_seed"]
             if meta["actor"] == "teacher":
                 _require("teacher" in generation and meta["assisted"]
@@ -192,7 +195,7 @@ def _interruptions(directory, record):
 
 
 def _briefing(row, briefings, seen, active, previous, encode, max_prompt_tokens, interruptions, recovery,
-              compact_workspace=False, rebuild_prompt_tokens=None):
+              compact_workspace=False, rebuild_prompt_tokens=None, force_refresh=False):
     """Bind activation, compaction and explicit host-notice snapshots."""
     index = row["briefing"]
     _require(type(index) is int and 0 <= index < len(briefings), "Unknown team briefing snapshot")
@@ -213,7 +216,7 @@ def _briefing(row, briefings, seen, active, previous, encode, max_prompt_tokens,
     _require(len(snapshots) == 1 and json.loads(snapshots[0])["host_notices"] == [_notice(interruptions[i]) for i in notices],
              "Investigation briefing host notices differ from recorded interruptions")
     prior = active.get(row["activation"])
-    refresh = (prior is None or prior["notice_indices"] != notices
+    refresh = (prior is None or prior["notice_indices"] != notices or force_refresh
                or recovery is not None and recovery["turn"] + 1 >= prior["turn"])
     projection = None
     if not refresh:
@@ -523,7 +526,8 @@ def _briefing_contents(directory, record, row, briefing, replay, config, recover
     if policy := config["team"].get("continuity"):
         previous = record["turns"][:turn]
         continuity.compact_briefing(expected, previous, previous[-1].get("patch_versions") if previous else {},
-                                    track_patches=policy["track_patches"])
+                                    track_patches=policy["track_patches"],
+                                    test_memory=continuity.test_memory_policy(policy, record, turn))
         _require(actual["snapshot_unix_seconds"] == row["context"]["presented_at"],
                  "Investigation briefing clock differs")
     elif "device_context_tokens" in config:
@@ -828,6 +832,9 @@ def verify_session(directory, *, control=None):
         record = gen.read(_file(directory, directory / "session.json"))
         _require(record.get("session_type") == "solo_v1", "Unknown solo session type")
         config = _sources(directory, record)
+        if "harness_diagnostic" in record:
+            from .harness_diagnostics import verify_diagnostic
+            verify_diagnostic(record, config)
         _require(set(record["role_history"]) == set(ROLES), "Unknown or missing team role history")
         _require(len(record["turns"]) == len(record["generations"]),
                  "Investigation turns and generation receipts disagree")
@@ -894,7 +901,10 @@ def verify_session(directory, *, control=None):
             briefing, projection = _briefing(row, briefings, seen_briefings, active_briefings,
                                             previous, encoders[key], config["team"]["max_prompt_tokens"], interruptions, recovery,
                                             compact_workspace="device_context_tokens" in config,
-                                            rebuild_prompt_tokens=config["team"].get("rebuild_prompt_tokens"))
+                                            rebuild_prompt_tokens=config["team"].get("rebuild_prompt_tokens"),
+                                            force_refresh=(record.get("harness_diagnostic", {}).get("turns") == index
+                                                or continuity.rebuild_after_test(
+                                                    policy, record["turns"][index - 1] if index else None)))
             if policy:
                 projection[1]["presented_at"] = now
             _context(row, protocol, previous, encoders[key], briefing, projection)

@@ -72,7 +72,7 @@ def training_plan(tmp_path):
                                      "mechanism": "head-columns", "kind": "constructed", **fields}]}
 
 
-def scripted_episode(tmp_path, monkeypatch, case, actions):
+def scripted_episode(tmp_path, monkeypatch, case, actions, *, episode_cls=None, repair_assignment=True):
     """Run the learning controller on the tiny tokenizer with scripted student calls."""
     from pathlib import Path
     import time
@@ -94,14 +94,15 @@ def scripted_episode(tmp_path, monkeypatch, case, actions):
 
     monkeypatch.setattr(gen, "generate", scripted)
     config = tmp_path / "offline.json"
-    write_json(config, {**read_json(overnight.COLD_CONFIG), "repair_assignment": True, "learning_offline": True})
+    write_json(config, {**read_json(overnight.COLD_CONFIG), "repair_assignment": repair_assignment,
+                        "learning_offline": True})
     model = tmp_path / "actor"
     write_json(model / "quiblet-manifest.json", {})
     tok = AutoTokenizer.from_pretrained(Path(case["directory"]) / "bundle/reference", local_files_only=True)
     tok.chat_template = "{{ tools | tojson }} {{ messages | tojson }}"
     tok.save_pretrained(model)
     session = tmp_path / "session"
-    episode = Episode(config, model, case["directory"], session, registered_case=case)
+    episode = (episode_cls or Episode)(config, model, case["directory"], session, registered_case=case)
     meta = {"case_sha256": fingerprint(case), "split": case["split"], "state": fingerprint(case),
             "actor": "student", "capture": False, "assisted": False, "arm_seed": 1, "start_turn": 0,
             "policy": {"sha256": digest(model / "quiblet-manifest.json")}, "max_turns": len(actions),

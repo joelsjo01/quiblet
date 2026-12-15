@@ -20,9 +20,12 @@ PATHS = {"directory", "private_sha256", "panel", "panel_sha256"}
 
 # This pair was exposed during development. Moving its directory or changing
 # its experiment name cannot make its checkpoints training examples.
+TACTLM_ENDPOINTS = {
+    "reference": "e79bbf24743f0e687afbeb8c84f90717f038c0edf3ebcbbf5f24e0aafd39efd0",
+    "updated": "d36830d524c8983074132e24a5e1cedd4dfd9a0cf82ce511c16acd2b95a2a25c",
+}
 EXPOSED = {
-    "e79bbf24743f0e687afbeb8c84f90717f038c0edf3ebcbbf5f24e0aafd39efd0",
-    "d36830d524c8983074132e24a5e1cedd4dfd9a0cf82ce511c16acd2b95a2a25c",
+    *TACTLM_ENDPOINTS.values(),
     # Sorted staged shard digests for the same two checkpoints. Editing
     # tokenizer metadata or generation settings must not create new weights.
     "e3eb1b1ffe49f4eefd021612fb6f3648ece2de73d1d32369d8ec935131a0a0a5",
@@ -362,25 +365,21 @@ def load_panel(case):
     return panel
 
 
-def require_screen_qualification(entry):
-    """Qualify the registered public catalog endpoints for one offline study.
-
-    FIT and VERIFY are measured starts. Pool their disjoint families for this
-    gate only. No protected predictions, candidate inference or grader calls.
-    """
+def public_screen_rows(entry):
+    """Verify staged public endpoints without opening any held-out answers."""
     from .. import causal_case, checkpoint_screen as screen, screen_case, screen_selection
     from ..public_scores import score_rows
-    from .assessment import score_outcomes
 
-    panel = load_panel(entry)
     path = Path(entry["directory"]) / "private.json"
+    if path.is_symlink() or digest(path) != entry["private_sha256"]:
+        raise ValueError("The case changed since registration")
     private, info = causal_case.load_private(path)
-    if "screen" not in private or not info.get("screen_benchmark") or "screen_identity" not in panel:
-        raise ValueError("Expected a learning catalog case with a separate frozen screen")
+    if ("screen" not in private or not info.get("screen_benchmark") or private["healthy"] is not False
+            or Path(private["bundle"]).resolve() != path.parent.resolve() / "bundle"):
+        raise ValueError("Expected a staged public catalog case")
     source = private["screen"]
     directory = Path(source["directory"])
     manifest, rendered = screen_selection._frozen_inputs(directory)
-    screen_selection._frozen_inputs(Path(panel["screen"]))
     if (digest(directory / "manifest.json") != source["manifest_sha256"]
             or "learning_split" in manifest["profile"]
             or read_json(path.with_name("qualification.json")) != {
@@ -417,6 +416,20 @@ def require_screen_qualification(entry):
                     raise ValueError("Public catalog evidence differs from the frozen bundle")
                 row[role] = question[role + ("_score" if "metric" in row else "_correct")]
             rows.append({**row, "proposed": row["updated"]})
+    return rows
+
+
+def require_screen_qualification(entry):
+    """Pool the two public splits for qualification only, after validating the independent panel."""
+    from .. import screen_selection
+    from .assessment import score_outcomes
+
+    panel = load_panel(entry)
+    if "screen_identity" not in panel:
+        raise ValueError("Expected a learning catalog case with a separate frozen screen")
+    screen_selection._frozen_inputs(Path(panel["screen"]))
+    path = Path(entry["directory"]) / "private.json"
+    rows = public_screen_rows(entry)
     # Evaluate only the endpoint criteria. Recovery and patch side effects
     # remain unknown until a submitted program reaches independent checking.
     score = score_outcomes(rows, panel["contract"], max_stable_damage=panel["max_stable_damage"])

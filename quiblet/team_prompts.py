@@ -164,6 +164,21 @@ Keep exact-case repair answers and reserved evaluations out of your research."""
         if "learning_max_turns" in config:
             resources += (f" You have at most {config['learning_max_turns']} assistant turns in total,"
                           " including prior turns. Leave time to test and finish.")
+    strategy = f"""To submit, define investigate(case_dir, output_dir) in a workspace Python file. It will run again on
+other inputs. Read supporting files relative to __file__. Write a safetensors file with replacement
+weights under output_dir and return its path.{empty_patch_note}{replay} test(strategy) evaluates both public splits; limit sets questions per split."""
+    benchmark = 'After saving a patch, call benchmark(patch="fix.safetensors") alone to grade all fit questions.'
+    if (config or {}).get("team", {}).get("opening") == "program_first":
+        assignment += f"""
+
+Use the public evidence to identify an uncertainty that would change your next experiment.
+If you have a reason to change weights, write the smallest reusable experiment that could prove your idea wrong.
+{strategy}
+You can test the program directly. Check whether it erases gains or breaks previously stable answers."""
+        strategy = ""
+        benchmark = 'Optionally, call benchmark(patch="fix.safetensors") alone to grade a saved patch on all fit questions.'
+    else:
+        strategy += "\n"
     return {"role": "user", "content": f"""{assignment}
 
 The read-only case contains two checkpoints, a tokenizer and labeled fit and verify questions.
@@ -176,15 +191,12 @@ Each python or run call starts a new process. Files persist. Use remember for no
 In Python, CASE_DIR and WORKSPACE_DIR are paths. Open the supplied lab with
     from lab import ResearchCase
     case = ResearchCase(CASE_DIR)
-After saving a patch, call benchmark(patch="fix.safetensors") alone to grade all fit questions.
+{benchmark}
 {patch_result}
 {live_measurement} To ask your own question, use
 case.predict([{{"prompt": "Your question"}}]). SCORES_DIR contains full public rows as JSON.
 Only the host sees the final questions.
 
-To submit, define investigate(case_dir, output_dir) in a workspace Python file. It will run again on
-other inputs. Read supporting files relative to __file__. Write a safetensors file with replacement
-weights under output_dir and return its path.{empty_patch_note}{replay} test(strategy) evaluates both public splits; limit sets questions per split.
-The host checks the selection on unseen questions. Paid services and substantial training are outside this run.
+{strategy}The host checks the selection on unseen questions. Paid services and substantial training are outside this run.
 
 {lab_interface(bundle)}"""}
