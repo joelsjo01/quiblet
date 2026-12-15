@@ -65,14 +65,16 @@ Retain a candidate only with credible independent improvements on multiple unrel
 
 ## Operating a comparison
 
-Use the repository's [local environments](../README.md#try-the-workflow-locally) with the pinned Bonsai checkpoint installed. Run from the repository root. Supply the published `cases/update` directory from the [public census](../README.md#screen-a-checkpoint-pair-in-minutes), never a reserved panel. The first command prepares a new queue. It validates the case, model, tools and source versions and renders both opening prompts without sampling. The second runs the registered queue sequentially.
+Use the repository's [local environments](../README.md#try-the-workflow-locally) with the pinned Bonsai 2.5 27B checkpoint installed via `.venv/bin/python -m quiblet.investigator download`. Run from the repository root. Supply the published `cases/update` directory from the [public census](../README.md#screen-a-checkpoint-pair-in-minutes), never a reserved panel. The first command prepares a new queue. It validates the case, model, tools and source versions and renders both opening prompts without sampling. The second runs the registered queue sequentially.
 
 ```sh
 .venv/bin/python -m quiblet.harness pilot /path/to/cases/update artifacts/harness-opening --prepare-only
 caffeinate -i .venv/bin/python -u -m quiblet.harness resume artifacts/harness-opening
 ```
 
-The opening pilot uses the exposed TactLM pair, current and program-first assignments, seeds 121, 232 and 343, eight decisions per start and 4,500 seconds per attempt. It alternates the order within pairs. Neither arm has a web tool or a trainable adapter. No API credentials are required.
+Use a fresh output directory for each comparison. The [previous investigator’s results](04-training-research.md#bonsai-25-investigator) are historical. The opening pilot uses the exposed TactLM pair, current and program-first assignments, seeds 121, 232 and 343, eight decisions per start and 4,500 seconds per attempt. It alternates the order within pairs. Neither arm has a web tool or a trainable adapter. No API credentials are required.
+
+To repeat a completed pilot after changing investigators, add `--match /path/to/previous-pilot` to the preparation command. Quiblet checks the previous registration and results, reuses the clock shown in the opening, and requires identical messages and token IDs for each arm. The new registration records the previous run’s identity and result chain. Each attempt gets its own fresh wall timer. Later inputs depend on actions and elapsed time.
 
 ```sh
 .venv/bin/python -m quiblet.harness status artifacts/harness-opening

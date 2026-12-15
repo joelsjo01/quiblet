@@ -1,12 +1,14 @@
 # Next experiment
 
-**15 December 2026.** The [local training workflow](04-training-research.md#operating-the-local-study) runs on the M4 without a running chat. The [audit](04-training-research.md#independent-audit-on-15-december) tightened reward attribution, case separation, branch and cache isolation, billing and restart checks. A scripted repair passed independent grading again. Two earlier real Bonsai pairs on the constructed task produced no submissions. The short pair tied at zero and the longer pair exceeded its wall budget. Optimizer checks used synthetic advantages. There is still no evidence of improved unaided repair.
+**15 December 2026.** [Bonsai 2.5 27B](04-training-research.md#bonsai-25-investigator) is the sole supported investigator. Use the pinned MLX download and start new studies with fresh adapters, caches and optimizer state. The [previous opening pilot](../artifacts/harness-opening-20261215/report.json) ended with zero formal tests and zero submissions across six attempts.
 
-**Benchmarking.** [One local command](../README.md#screen-a-checkpoint-pair-in-minutes) checks all development questions and stages a public case. The [TactLM comparison](04-training-research.md#fast-checkpoint-discovery) showed why we dropped early samples. The investigator now sees the effects of a saved patch on all practice questions by default. Whether this reduces rereading or increases unaided submissions is unmeasured.
-
-**First frozen comparison.** Check the [opening pilot](../artifacts/harness-opening-20261215/progress.json) with `.venv/bin/python -m quiblet.harness status artifacts/harness-opening-20261215`. Review the paired milestones in `report.json` before choosing the next test from the [timeline](harness-experiments.md). Keep TactLM in development. Its public results cannot establish repair quality.
+**Matched comparison.** The [Bonsai 2.5 pilot](../artifacts/harness-bonsai25-opening-20261215/registration.json) started at 19:45 CET on the same public TactLM pair. Both openings match the previous prompts exactly. The six starts use seeds 121, 232 and 343 with eight turns and 75 minutes each. Check [progress](../artifacts/harness-bonsai25-opening-20261215/progress.json) with `.venv/bin/python -m quiblet.harness status artifacts/harness-bonsai25-opening-20261215`. Keep the code and inputs unchanged while running. Review tested programs, submissions, errors and time before changing the workspace. Repair quality requires an independent panel.
 
 **Before learning.** Preassign disjoint lineages and mechanisms. Qualify two contrasting training updates and an unrelated development case with fresh independent panels. Measure unchanged weights, rollback and a public-selected blend. Collect verified corrections where the student stalls. Check for different verified outcomes on unassisted draws before scaling RL. Keep the 1.5B benchmark on hold and final cases sealed. Hosted teaching and substantial training still need explicit authorization.
+
+## Historical development evidence
+
+The following investigations predate the change to Bonsai 2.5.
 
 The [24-hour TactLM repair run](../artifacts/bonsai-qwen05b-repair-20261130/run.json) finished on 1 December with 303 turns, zero formal tests and no submission. The 14-question blend measurement was assisted. [Assignment](../artifacts/bonsai-qwen05b-repair-20261130/session/protocol-000.json)
 

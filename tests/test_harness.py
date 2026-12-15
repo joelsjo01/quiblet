@@ -1,6 +1,7 @@
 """Execute the full queue with an offline tokenizer and deterministic student calls."""
 from copy import deepcopy
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -62,6 +63,46 @@ def test_frozen_queue_counts_stops_balances_order_and_restarts(pilot):
     (root / "attempt-003/session/session.json").write_text("{}")
     with pytest.raises(ValueError, match="altered job"):
         harness.resume(root)
+
+
+def test_matching_openings_freezes_displayed_time_and_checks_controls(pilot, monkeypatch):
+    plan, root, calls = pilot
+    plan.update(seeds=[121])
+    target = root.with_name("matched")
+    with monkeypatch.context() as earlier:
+        earlier.setattr(harness, "time", SimpleNamespace(time=lambda: 1000, monotonic=harness.time.monotonic))
+        prior = harness.register(plan, root)
+    with pytest.raises(ValueError, match="completed"):
+        harness.register(plan, target, match=root)
+    report = harness.resume(root)
+    with pytest.raises(ValueError, match="separate"):
+        harness.register(plan, root / "inside", match=root)
+    with pytest.raises(ValueError, match="plan"):
+        harness.register(dict(plan, seeds=[232]), target, match=root)
+    settings = gen.read(harness_plan.CONFIG)
+    settings["models"]["qwen"].update(repository="another", revision="different")
+    config = root.with_name("new.json")
+    gen.write(config, settings)
+    monkeypatch.setattr(harness_plan, "CONFIG", config)
+    matched = harness.register(plan, target, match=root)
+    assert matched["matched_opening"] == {k: report[k] for k in ("identity", "chain")}
+    assert matched["epoch"] == 1000 and matched["preview"] == prior["preview"]
+    assert matched["configs"]["current"]["models"]["qwen"]["revision"] == "different"
+    assert len(calls) == 2
+    with monkeypatch.context() as changed:
+        changed.setattr(harness, "_preview", lambda *args: {})
+        with pytest.raises(ValueError, match="prompt tokens"):
+            harness.register(plan, root.with_name("drift"), match=root)
+    settings["prefill_step_size"] *= 2
+    gen.write(config, settings)
+    with pytest.raises(ValueError, match="configuration"):
+        harness.register(plan, root.with_name("settings"), match=root)
+    settings["prefill_step_size"] //= 2
+    gen.write(config, settings)
+    report["attempts"][0]["seed"] += 1
+    gen.write(root / "report.json", report)
+    with pytest.raises(ValueError, match="report"):
+        harness.register(plan, root.with_name("altered"), match=root)
 
 
 def test_controlled_forks_report_only_assisted_progress(pilot):

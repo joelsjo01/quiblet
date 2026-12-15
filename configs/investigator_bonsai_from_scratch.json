@@ -15,8 +15,8 @@
   "process_rss_limit_bytes": null,
   "models": {
     "qwen": {
-      "repository": "prism-ml/Ternary-Bonsai-2-27B-mlx-2bit",
-      "revision": "24b5937a4a104a44f790b6ccbd0c79b6fabd4299",
+      "repository": "prism-ml/Ternary-Bonsai-2.5-27B-mlx-2bit",
+      "revision": "aa432fd0e17612f6684e728d4d3c42b6656bcabb",
       "sampling": {
         "temp": 1.0,
         "top_p": 0.95,
@@ -48,7 +48,7 @@
     "rationale": "A future local investigation may use up to 24 hours, with early submission, explicit stop and existing loop recovery. Preparation performs no inference."
   },
   "turn_seed_policy": "sha256_episode_turn_v1",
-  "sampling_guidance": "https://huggingface.co/prism-ml/Ternary-Bonsai-2-27B-mlx-2bit#best-practices",
+  "sampling_guidance": "https://huggingface.co/prism-ml/Ternary-Bonsai-2.5-27B-GGUF#best-practices",
   "team": {
     "max_prompt_tokens": 15360,
     "rebuild_prompt_tokens": 10000,

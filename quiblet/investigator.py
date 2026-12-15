@@ -132,18 +132,19 @@ def validate_prompt_prefix(rendered, enable_thinking):
         raise ValueError("Rendered prompt differs from the declared continuation mode")
 
 
+BONSAI_DIRECTORY = Path(__file__).resolve().parents[1] / "data/cache/investigators/bonsai-2.5-27b-mlx"
 BONSAI = {
-    "repository": "prism-ml/Ternary-Bonsai-2-27B-mlx-2bit",
-    "revision": "24b5937a4a104a44f790b6ccbd0c79b6fabd4299"
+    "repository": "prism-ml/Ternary-Bonsai-2.5-27B-mlx-2bit",
+    "revision": "aa432fd0e17612f6684e728d4d3c42b6656bcabb"
 }
 BONSAI_FILES = {
     "LICENSE": "69849221bfb90053de2134ef5e6d540287b4b98062326492f1f96f5da685524b",
     "NOTICE.txt": "de0e0c48fb6f691a31e74f338e3ccf93f9ecdfe2866ab769c4bf8b79a7636a30",
     "config.json": "238de7c512cc56a733421e3fd011d88f8260739e3d00e32c5d65b7943cc9f837",
-    "generation_config.json": "e70c136c1b78ddc1fb0905bac8e733a4dc448d4f852a5dd75143fffc70be550e",
+    "generation_config.json": "2a9c067fc2d6a652e174ffee36afede3a6c66261a88e4ac9baba476cee1d377e",
     "chat_template.jinja": "c3cf9e34abf4f9e36c2d72165aa9c132d3e2a725b6c2586aaa3a8af9d7a81041",
-    "model.safetensors": "130de5925082c168b7866b2e91b52e44abbafc99017e3ca352b77b5b55a269ed",
-    "tokenizer.json": "0997f410c57a1f4e53b09e4be8f4a172d90edd9564368fb0847030937229b9f3",
+    "model.safetensors": "b7b1cbfa351fca7039d0c9d5ac20e5ba3d69ec03c8a0d236a16e0c7f45b7cdd1",
+    "tokenizer.json": "87a7830d63fcf43bf241c3c5242e96e62dd3fdc29224ca26fed8ea333db72de4",
     "tokenizer_config.json": "b11349aafa7cdc6a320767cf7ceb29ed82f7eda5d65e8e0819e76f0ce947bf27"
 }
 
@@ -169,33 +170,40 @@ def immutable_digest(path):
     return _immutable_digest(path, version)
 
 
+def _check_pack_contents(directory):
+    allowed = BONSAI_FILES.keys() | {".cache", ".download.lock", ".DS_Store", "quiblet-manifest.json"}
+    unknown = {p.name for p in directory.iterdir()} - allowed
+    if unknown:
+        raise ValueError(f"Unexpected files in model directory: {', '.join(sorted(unknown))}")
+
+
+def _pinned_manifest(directory):
+    """Derive one reproducible policy identity from the pinned text inputs."""
+    _check_pack_contents(directory)
+    files = []
+    for name, checksum in sorted(BONSAI_FILES.items()):
+        path = directory / name
+        if path.is_symlink() or not path.is_file() or immutable_digest(path) != checksum:
+            raise ValueError("Model artifact changed or missing: " + name)
+        files.append({"path": name, "bytes": path.stat().st_size, "sha256": checksum})
+    return {**BONSAI, "files": files}
+
+
+def _require_revision(model):
+    if any(model.get(key) != value for key, value in BONSAI.items()):
+        raise ValueError(f"Expected {BONSAI['repository']} at {BONSAI['revision']}")
+
+
 def verify_model(directory, expected):
+    _require_revision(expected)
     directory = Path(directory).resolve()
-    manifest = read(directory / "quiblet-manifest.json")
-    if any(manifest[key] != expected[key] for key in ("repository", "revision")):
-        raise ValueError("Model repository/revision differs from frozen configuration")
-    if any(manifest[key] != BONSAI[key] for key in BONSAI):
-        raise ValueError("Unsupported Bonsai revision")
-    listed = set()
-    for row in manifest["files"]:
-        path = (directory / row["path"]).resolve()
-        if path.parent != directory or path.name != row["path"] or row["path"] in listed:
-            raise ValueError("Invalid or duplicate artifact path")
-        listed.add(row["path"])
-        if row["path"] in BONSAI_FILES and row["sha256"] != BONSAI_FILES[row["path"]]:
-            raise ValueError("Unexpected pinned Bonsai artifact: " + row["path"])
-        actual = immutable_digest(path)
-        if path.stat().st_size != row["bytes"] or actual != row["sha256"]:
-            raise ValueError("Model artifact changed: " + row["path"])
-        if row.get("publisher_lfs_sha256") not in (None, row["sha256"]):
-            raise ValueError("Model artifact differs from publisher LFS hash")
-    if not BONSAI_FILES.keys() <= listed:
-        raise ValueError("Incomplete Bonsai checkpoint")
-    # Extra files that a loader could use must not evade the manifest.
-    for path in directory.iterdir():
-        if (path.suffix in (".json", ".jinja", ".safetensors", ".model", ".py")
-                and path.name not in listed | {"quiblet-manifest.json"}):
-            raise ValueError("Unmanifested loader input: " + path.name)
+    path = directory / "quiblet-manifest.json"
+    if path.is_symlink():
+        raise ValueError("Expected a local model manifest")
+    manifest = read(path)
+    _require_revision(manifest)
+    if manifest != _pinned_manifest(directory):
+        raise ValueError("Model manifest differs from the pinned text checkpoint")
     return manifest
 
 
@@ -208,20 +216,13 @@ def download_model(directory):
     directory.mkdir(parents=True, exist_ok=True)
     with FileLock(directory / ".download.lock"):
         manifest_path = directory / "quiblet-manifest.json"
-        if manifest_path.exists():
+        if manifest_path.exists() or manifest_path.is_symlink():
             return verify_model(directory, BONSAI)
-        unknown = {p.name for p in directory.iterdir()} - BONSAI_FILES.keys() - {".cache", ".download.lock"}
-        if unknown:
-            raise ValueError(f"Choose a dedicated model directory; unexpected files: {', '.join(sorted(unknown))}")
-        snapshot_download(BONSAI["repository"], revision=BONSAI["revision"], allow_patterns=list(BONSAI_FILES),
-                          local_dir=directory)
-        files = []
-        for name, checksum in BONSAI_FILES.items():
-            path = directory / name
-            if path.is_symlink() or sha(path) != checksum:
-                raise ValueError("Downloaded model file differs from pinned revision: " + name)
-            files.append({"path": name, "bytes": path.stat().st_size, "sha256": checksum})
-        manifest = {**BONSAI, "files": files}
+        _check_pack_contents(directory)
+        if not all((directory / name).is_file() for name in BONSAI_FILES):
+            snapshot_download(BONSAI["repository"], revision=BONSAI["revision"],
+                              allow_patterns=list(BONSAI_FILES), local_dir=directory)
+        manifest = _pinned_manifest(directory)
         write(manifest_path, manifest)
         return manifest
 
@@ -330,6 +331,17 @@ def worker(request_path):
     """Called only in the isolated MLX interpreter, with offline environment."""
     request = read(request_path)
     out = Path(request_path).parent
+    # Refuse archived requests before writing anything. The parent verifies
+    # the large immutable files on both sides of this worker's lifetime.
+    protocol = request["protocol"]
+    _require_revision(protocol["config"]["models"][request["kind"]])
+    _require_revision(request["model_manifest"])
+    manifest_path = Path(request["model_directory"]) / "quiblet-manifest.json"
+    if (sha(__file__) != request["generator_sha256"]
+            or protocol["generator_sha256"] != request["generator_sha256"]
+            or sha(manifest_path) != request["model_manifest_sha256"]
+            or read(manifest_path) != request["model_manifest"]):
+        raise ValueError("Stale generator or model manifest in worker request")
     started = time.monotonic()
     result = {"status": "started", "phase": "initializing", "paid_usd": 0,
               "started_unix_seconds": time.time(), "kind": request["kind"],
@@ -729,11 +741,10 @@ def generate(protocol_path, model_directory, kind, seed, output, interpreter, *,
             failure = 'cache_integrity_or_accounting_error'
             result['prefix_cache']['accounting_error'] = type(error).__name__ + ': ' + str(error)
         result['prefix_cache']['io_completed'] = result['prefix_cache'].get('save_status') in ('saved', 'retained', 'opening_only', 'short_prompt_no_checkpoint', 'error')
-    if learning is not None and not process.returncode and not failure:
-        policy = learning["policy"]
+    if not process.returncode and not failure:
+        policy = learning["policy"] if learning is not None else None
         if (verify_model(model_directory, config["models"][kind]) != manifest
-                or sha(Path(model_directory) / "quiblet-manifest.json") != manifest_sha
-                or policy["adapter"] and sha(policy["adapter"]) != policy["sha256"]):
+                or policy and policy["adapter"] and sha(policy["adapter"]) != policy["sha256"]):
             failure = "policy_changed_during_generation"
     if process.returncode or failure:
         result.update(status="error", error=failure or "worker_exit", returncode=process.returncode)
@@ -774,7 +785,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
     download = sub.add_parser("download", help="Acquire or verify the pinned Bonsai investigator")
-    download.add_argument("directory", type=Path)
+    download.add_argument("directory", type=Path, nargs="?", default=BONSAI_DIRECTORY)
     internal = sub.add_parser("worker")
     internal.add_argument("request")
     args = parser.parse_args()

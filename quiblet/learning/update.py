@@ -22,7 +22,8 @@ from mlx_lm.models.cache import load_prompt_cache, save_prompt_cache
 from .. import investigator as gen
 from ..prefix_cache import opening_length
 from ..supervision import fingerprint
-from .adapter import Tail, attach, factors, load_factors, policy_logp, token_logp
+from .adapter import (Tail, attach, factors, load_factors, load_training_tensors, policy_logp,
+                      save_training_tensors, token_logp)
 from .journal import check_checkpoint
 
 
@@ -126,7 +127,7 @@ def extract(job, output):
                 following = prompts[i + 1] if i + 1 < len(prompts) else ()
                 data = supervised_features(model, tap, example, job["config"], prefix=prefix, following=following)
                 path = output / f"supervised-{len(items):05d}.safetensors"
-                mx.save_safetensors(str(path), data)
+                save_training_tensors(path, data)
                 labels = [x for x, kept in zip(example["tokens"], example["mask"]) if kept]
                 items.append({"file": str(path), "sha256": gen.sha(path), "tokens": labels,
                               "reused": prefix.reused, "slot": prefix.loaded, "example_sha256": fingerprint(example),
@@ -139,7 +140,7 @@ def feature_rows(item, hidden, vocabulary, online):
     path = item["file"]
     if gen.sha(path) != item["sha256"]:
         raise ValueError("Feature receipt mismatch")
-    data = mx.load(path)
+    data = load_training_tensors(path)
     count = len(item["tokens"])
     expected = {"h", "tokens", "logp"} if online else {"h", "tokens"}
     if (not count or set(data) != expected
@@ -219,16 +220,24 @@ def run(path, expected):
         fcntl.flock(lock, fcntl.LOCK_EX)
         if gen.sha(path) != expected:
             raise ValueError("Update job changed")
+        started = time.monotonic()
+        job = gen.read(path)
+        directory = Path(job["model"])
+        gen.verify_model(directory, job["config"]["models"]["qwen"])
+        base = gen.sha(directory / "quiblet-manifest.json")
+        if job["policy"]["base"] != base or (job.get("reference") and job["reference"]["base"] != base):
+            raise ValueError("Update base changed")
         committed = path.parent / "checkpoint.json"
         if committed.exists():
             saved = gen.read(committed)
             if (saved["job_sha256"] != expected
+                    or saved["policy"]["base"] != base
                     or saved["policy"]["adapter"] != str(path.parent / "adapter.safetensors")
                     or saved["optimizer"]["file"] != str(path.parent / "optimizer.safetensors")):
                 raise ValueError("Invalid checkpoint at update destination")
             check_checkpoint(saved)
             return
-        _fit(path, expected)
+        _fit(path, expected, job, started)
 
 
 def _optimizer(job):
@@ -236,19 +245,14 @@ def _optimizer(job):
     if previous := job.get("optimizer"):
         if gen.sha(previous["file"]) != previous["sha256"]:
             raise ValueError("Optimizer state changed")
-        optimizer.state = tree_unflatten(mx.load(previous["file"]))
+        optimizer.state = tree_unflatten(load_training_tensors(previous["file"]))
         optimizer.learning_rate = job["settings"]["lr"]
     return optimizer
 
 
-def _fit(path, expected):
-    started = time.monotonic()
-    job = gen.read(path)
+def _fit(path, expected, job, started):
     output, directory = path.parent, Path(job["model"])
     policy, cfg = job["policy"], job["settings"]
-    if policy["base"] != gen.sha(directory / "quiblet-manifest.json"):
-        raise ValueError("Update base changed")
-    gen.verify_model(directory, gen.BONSAI)
     args = SimpleNamespace(**gen.read(directory / "config.json")["text_config"])
     job["suppressed"] = gen.read(directory / "generation_config.json").get("suppress_tokens", [])
     mx.set_memory_limit(mx.device_info()["max_recommended_working_set_size"])
@@ -275,7 +279,7 @@ def _fit(path, expected):
     with tempfile.TemporaryDirectory(dir=output) as temp:
         for target, data in ((adapter, params), (state, dict(tree_flatten(optimizer.state)))):
             staging = Path(temp) / target.name
-            mx.save_safetensors(str(staging), data)
+            save_training_tensors(staging, data)
             with staging.open("rb") as stream:
                 os.fsync(stream.fileno())
             os.replace(staging, target)

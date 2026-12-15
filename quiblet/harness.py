@@ -1,6 +1,7 @@
 """Sequential, frozen-model harness comparisons on development cases only."""
 
 import argparse
+from copy import deepcopy
 import fcntl
 import json
 import os
@@ -130,7 +131,42 @@ def _preview(root, registration):
     return results
 
 
-def register(plan, root):
+def _match_opening(previous, root, resolved):
+    """Reproduce the first student inputs without loading a previous investigator."""
+    previous = Path(previous).resolve()
+    if root.is_relative_to(previous) or "prefix" in resolved["plan"]:
+        raise ValueError("Use separate output and an unassisted start for matched openings")
+    prior = gen.read(previous / "registration.json")
+    progress = gen.read(previous / "progress.json")
+    identity = fingerprint(prior)
+    if (progress["identity"] != identity or progress["phase"] != "complete"
+            or progress["completed"] != len(prior["schedule"])):
+        raise ValueError("Expected an intact, completed comparison")
+    for key in ("plan", "schedule", "scopes", "tools_sha256"):
+        if fingerprint(prior[key]) != fingerprint(resolved[key]):
+            raise ValueError(f"Opening comparison changed: {key}")
+    configs = deepcopy(resolved["configs"])
+    for arm, config in configs.items():
+        old = prior["configs"][arm]
+        for key in ("repository", "revision"):
+            config["models"]["qwen"][key] = old["models"]["qwen"][key]
+        config["sampling_guidance"] = old["sampling_guidance"]
+    if fingerprint(configs) != fingerprint(prior["configs"]):
+        raise ValueError("Opening comparison changed: configuration")
+    report = gen.read(previous / "report.json")
+    chain = fingerprint([identity, None])
+    for row in report["attempts"]:
+        chain = fingerprint([chain, row])
+    if (report["identity"] != identity or chain != report["chain"] or chain != progress["chain"]
+            or summarize(prior, report["attempts"]) != report["comparisons"]):
+        raise ValueError("Previous comparison report changed")
+    # Only the logical clock appears in the prompt. Episode.start starts a fresh wall timer.
+    resolved["epoch"] = prior["epoch"]
+    resolved["matched_opening"] = {"identity": identity, "chain": chain}
+    return prior["preview"]
+
+
+def register(plan, root, *, match=None):
     """Freeze a new queue. Existing directories can only be opened with resume."""
     started = time.monotonic()
     resolved = resolve(plan)
@@ -138,11 +174,15 @@ def register(plan, root):
     for path in [resolved["model"], *(c["directory"] for c in plan["cases"])]:
         if root.is_relative_to(Path(path).resolve()):
             raise ValueError("Keep harness output outside the model and case directories")
+    resolved["epoch"] = int(time.time())
+    if match is not None:
+        expected = _match_opening(match, root, resolved)
     root.mkdir(parents=True)
     for arm, config in resolved["configs"].items():
         gen.write(_config_file(root, arm), config)
-    resolved["epoch"] = int(time.time())
     resolved["preview"] = _preview(root, resolved)
+    if match is not None and resolved["preview"] != expected:
+        raise ValueError("Opening messages or prompt tokens differ from the previous comparison")
     resolved["preparation_seconds"] = time.monotonic() - started
     if resolved["sources"] != _sources():
         raise ValueError("Code changed during preparation")
@@ -402,6 +442,8 @@ def main():
         if name in ("pilot", "run"):
             command.add_argument("source", type=Path, help="TactLM public case" if name == "pilot" else "Plan JSON")
             command.add_argument("--prepare-only", action="store_true")
+        if name == "pilot":
+            command.add_argument("--match", type=Path, help="Require identical starts to a completed pilot")
         command.add_argument("output", type=Path)
     args = parser.parse_args()
     root = args.output.resolve()
@@ -410,7 +452,7 @@ def main():
         return
     if args.action in ("pilot", "run"):
         plan = opening_pilot(args.source) if args.action == "pilot" else gen.read(args.source)
-        registration = register(plan, root)
+        registration = register(plan, root, match=getattr(args, "match", None))
         print(f"Registered {len(registration['schedule'])} starts in {root}", flush=True)
         print(json.dumps(registration["preview"], indent=2), flush=True)
         if args.prepare_only:

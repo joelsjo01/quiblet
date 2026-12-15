@@ -306,14 +306,14 @@ def _tamper(job, output, args, suppressed):
     import mlx.core as mx
     import mlx.optimizers as optim
     from . import update
-    from .adapter import Tail, load_factors
+    from .adapter import Tail, load_factors, save_training_tensors
 
     params = load_factors(job["policy"], args)
     item = job["items"][0]
     altered = output / "negative-control.safetensors"
     data = mx.load(item["file"])
     data["logp"] = data["logp"].at[0].add(-.125)
-    mx.save_safetensors(str(altered), data)
+    save_training_tensors(altered, data)
     bad = {**item, "file": str(altered), "sha256": gen.sha(altered)}
     try:
         update.step(Tail.load(job["model"]), params, optim.Adam(_SETTINGS["lr"]), [bad],

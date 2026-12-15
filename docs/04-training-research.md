@@ -26,6 +26,16 @@ Across 299 completed calls, the first token arrived after a cumulative 10.45 hou
 
 The [experiment schedule and operating instructions](harness-experiments.md) describe the matched runner. On 15 December a [fresh public census](../artifacts/harness-public-20261215/7a408f24ac6b724a7dccd8c1a3e2e1862c437d9824ee7e0c3269ac1a6fc22d9c/screen/status.json) took 250 seconds through publication. All 698 endpoint results matched the previous run on token IDs, answers, stopping reasons and grades. With the local tokenizer the guided control took 4,418 tokens, the program-first variant 4,478 and medium reasoning 4,380. Changing only post-test memory preserved the control's opening tokens. The first comparison measures the combined effect of wording, order and the additional 60 tokens. Public replay carries no independent repair label.
 
+### Bonsai 2.5 investigator
+
+**15 December 2026.** The [first opening comparison](../artifacts/harness-opening-20261215/report.json) used Bonsai 2. Both openings produced zero formal tests and zero submissions across three starts each. Five attempts exhausted eight turns, one reached 75 minutes and 12 of 20 executions failed. This single public case cannot distinguish a general model limitation from the effects of the workspace or decision budget.
+
+The sole current investigator is [Ternary Bonsai 2.5 27B, MLX 2-bit](https://huggingface.co/prism-ml/Ternary-Bonsai-2.5-27B-mlx-2bit/tree/aa432fd0e17612f6684e728d4d3c42b6656bcabb). [PrismML reports better multi-step tool use](https://prismml.com/news/bonsai-2-5-27b). The model fits the same text architecture. Keep native precision, sampling, tool schemas, case, seeds, openings and budgets fixed. Reuse no earlier adapter, optimizer, prompt cache or learned features. Each training tensor file records the base weight digest. Use new study and run directories.
+
+The [tokenizer replay](../artifacts/bonsai25-validation/prompts.json) reproduced all 492,071 token IDs in the 48 archived prompts. The merge rules changed serialization only. At native precision, [Quiblet and the publisher’s text loader](../artifacts/bonsai25-validation/parity-56fsux39/report.json) matched bit for bit on 993,280 logits across one prefill and three cached steps. Both use the installed MLX-LM Qwen blocks. This checks text loading and packed projections. Vision and speculative decoding stay disabled. These measurements establish compatibility only.
+
+The [Bonsai 2.5 pilot](../artifacts/harness-bonsai25-opening-20261215/registration.json) started on 15 December. A [fresh preview](../artifacts/bonsai25-validation/fresh-clock-preview/registration.json) had the same lengths but different tokens because the opening includes two timestamps. Reusing the previous logical clock reproduced both message and token hashes, with 4,418 tokens in the current opening and 4,478 in program-first. The first live prompt also matched byte for byte. Each start gets a new real timer. Later context can diverge with elapsed time and actions.
+
 <details>
 <summary>Read the full study, from the legal benchmark and Bonsai trace to the comparison design and training implications</summary>
 
@@ -152,7 +162,7 @@ During the [24-hour run](../artifacts/bonsai-qwen05b-repair-20261130/run.json), 
 | 1,248,657 to 705,562 uncached tokens | [Fixed-history replay](../artifacts/bonsai-continuity-validation/repair.json) projects a 43.5% reduction. It cannot predict live choices or wall time. |
 | 45,946 to 27,063 tokens over four prompts | [Shorter read pages](../artifacts/learning-paging-review/fixed-page-counts.json) save 41.1% with later requests fixed. Additional reads could erase the saving. |
 
-**Reasoning effort.** Compare [the current xhigh setting](../configs/investigator_bonsai_from_scratch.json) with [Bonsai's medium setting](https://huggingface.co/prism-ml/Ternary-Bonsai-2-27B-mlx-2bit#best-practices) from fresh starts. The [pinned template](../data/cache/investigators/bonsai-2-27b-mlx/chat_template.jinja) places the xhigh instruction before the tools. Medium retains thinking without a hard length cap. Switching mid-run could invalidate a long cached prefix. Measure completed experiments and verified outcomes per hour, including failed attempts.
+**Reasoning effort.** Compare [the current xhigh setting](../configs/investigator_bonsai_from_scratch.json) with [Bonsai's medium setting](https://huggingface.co/prism-ml/Ternary-Bonsai-2.5-27B-GGUF#best-practices) from fresh starts. The [pinned template](../data/cache/investigators/bonsai-2.5-27b-mlx/chat_template.jinja) places the xhigh instruction before the tools. Medium retains thinking without a hard length cap. Switching mid-run could invalidate a long cached prefix. Measure completed experiments and verified outcomes per hour, including failed attempts.
 
 **Context and reminders.** Keep the 15,360-token prompt ceiling and 10,000-token rebuild target fixed initially. Later, compare removing redundant descriptions or changing page size one at a time. Preserve tool access and exact retrieval. Test a single factual reminder only when unchanged evidence recurs, no comparable result has emerged and time to test and select is running short.
 
@@ -451,19 +461,21 @@ For fixed input tokens, that residual is independent of these adapters. Run the 
 
 | From the pinned pack and local source | Size or implication |
 | --- | --- |
-| Packed language weights | 7.67 GB of tensor data. The recorded MLX peak during investigation was 10.96 GB. |
+| Packed language weights | 7.67 GB of tensor data. The earlier investigator peaked at 10.96 GB of MLX allocations. |
 | Final feed-forward weights, two norms and output head | About 433 MB of tensor data before activations, gradients and runtime overhead |
 | Three rank-8 adapters, widths 5,120 and 17,408 | 540,672 trainable parameters |
 | 10,000 retained residuals at native FP32 | 204.8 MB plus IDs, log probabilities and headers |
 | Scoring all 15,360 positions over 248,320 tokens at FP16 | 7.63 GB just for logits. Materialize only the current chunk. |
 
-These are decimal sizes from the local safetensors header, [configuration](../data/cache/investigators/bonsai-2-27b-mlx/config.json) and recorded inference. The [numeric acceptance check](../artifacts/learning-bonsai-probe-2/probe.json) on the real M4 pack passed in 31.3 seconds with 8.19 GB peak MLX allocation. All 248,320 logits at the checked position matched with a zero adapter. Four masked label positions matched full computation. The checked derivative was −0.01379 by autodiff and −0.01373 by central difference. All six factors and Adam state matched uninterrupted step three after reload. Eight residual rows across four cold and cached decisions agreed exactly, including an opening restore after a rebuild. The two five-token arms matched native sampling across a forced early 8-bit transition. Changed likelihoods were rejected.
+These are decimal sizes from the local safetensors header, [configuration](../data/cache/investigators/bonsai-2.5-27b-mlx/config.json) and recorded inference. The [Bonsai 2.5 numeric acceptance check](../artifacts/bonsai25-validation/numeric/probe.json) on the M4 passed in 31.6 seconds with 8.19 GB peak MLX allocation. All 248,320 logits at the checked position matched with a zero adapter. Four masked label positions matched full computation. The checked derivative was 0.011041 by autodiff and 0.011015 by central difference. All six factors and Adam state matched uninterrupted step three after reload. Eight residual rows across four cold and cached decisions agreed exactly, including an opening restore after a rebuild. The two five-token arms matched native sampling across a forced early 8-bit transition. Changed likelihoods were rejected.
 
-A separate [worker integration check](../artifacts/learning-verified-worker/probe.json) loaded the revised fixture adapter, generated two different 48-token draws through cold and warm caches, verified all 96 sampled probabilities exactly, and made a disposable policy update. Both arms used **assigned advantages**. The success-only refit worker processed exactly 45 of 48 positions after a synthetic three-token offset. An earlier seven-token check produced identical draws, so contradictory rewards for identical prompts and actions now fail batch admission. Full-window memory headroom and improvement on new tasks remain unmeasured.
+On Bonsai 2.5, a [scripted repair](../artifacts/bonsai25-validation/calibration/jobs/demo/attempt/grade/assessment.json) passed independent grading. One [supervised update](../artifacts/bonsai25-validation/calibration/jobs/fit/update/checkpoint.json) on its 201 labeled tokens took 137.1 seconds and peaked at 9.57 GB of MLX allocations. The [worker integration check](../artifacts/bonsai25-validation/worker/probe.json) reloaded that adapter, generated two different 48-token draws through cold and warm caches, verified all 96 sampled probabilities exactly, and made a disposable policy update. Both draws used **assigned advantages**. The success-only refit worker processed exactly 45 of 48 positions after a synthetic three-token offset. An earlier seven-token check produced identical draws, so contradictory rewards for identical prompts and actions now fail batch admission. Full-window memory headroom and improvement on new tasks remain unmeasured.
 
 **Capacity risk.** A final feed-forward adapter can change which action is likely but has limited ability to change information gathered earlier. If it learns syntax alone, compare a deeper adapter on the same examples. Cache the entire sequence entering the trainable blocks with the correct masks and positions. Token-only caching stops being valid across trainable attention. Escalate to wider layer coverage on an authorized GPU if that improves development repairs per cost. [AutoFreeze](https://arxiv.org/abs/2102.01386) illustrates the risk of freezing too much. [Bonsai-JEV](https://huggingface.co/dakebakery/Bonsai-JEV-mlx) reports adapter inference on an M4, while [Aitherium](https://chat.aitherium.com/blog/fine-tuning-bonsai-2-27b-end-to-end) reports generative LoRA training on one 80 GB GPU with a different runtime.
 
 ### What happened in the local trial
+
+The trials below predate the change to Bonsai 2.5.
 
 The [scripted demonstration](../artifacts/learning-verified-study/jobs/demo/attempt/grade/assessment.json) edited one output-head column in a constructed target. From clean weights it recovered 24/24 losses, retained 24/24 gains and broke 0/24 stable answers on separate questions. This is a deliberately simple known solution. Independent checks also exercise nonempty identity, rollback, a 50/50 blend, harmful changes and an unchanged submission. A nonempty identity patch must reproduce the updated endpoint. We discarded the initial synthetic fixture because distinct strings mapped to identical inputs. The replacement verifies tokenized partitions.
 
@@ -540,7 +552,7 @@ A first training utility to test is **R × G × (1 − D)** for replayable submi
 - **Next, no external spend.** Measure a full, natural training case from state capture to independent grade and reload after authorization. Record investigator input and output time separately. Time to a better verified repair is the optimization target.
 - **Check existing entitlements before paying.** [API billing is separate](https://help.openai.com/en/articles/9039756-managing-billing-for-chatgpt-and-the-api-platform). Some [eligible subscriptions](https://help.openai.com/en/articles/20001626-api-credits-benefit-for-eligible-chatgpt-subscriptions) include claimable API credits. Verify the receiving organization, remaining balance and expiration. No access, credits or authorization are assumed.
 - **Optional teacher pilot after approval.** At the linked short-context Standard rates, a request with 12,000 uncached input tokens and 3,000 total billable output tokens costs $0.216 on Astra 6.2 or $0.054 on Sol 6.2. Twenty such requests cost $4.32 or $1.08 before extras. They could produce zero verified demonstrations. Include [reasoning tokens](https://developers.openai.com/api/docs/guides/reasoning), tool charges, failed requests and taxes. Start with a proposed **$5 all-in ceiling**, subject to separate authorization and remaining funds. Compare cost per accepted demonstration, then the effect on unaided performance.
-- **Cloud only for a measured bottleneck.** Check [eligible student access](https://git.chalmers.se/karppa/minerva/-/raw/main/README.md) first. [RunPod](https://www.runpod.io/pricing) lists an A100 PCIe 80 GB at $2.09/hour before overhead. The [publisher's 4090 speed](https://huggingface.co/prism-ml/Ternary-Bonsai-2-27B-mlx-2bit#cross-platform-throughput) measures short generations. Verify same-model parity, tool calls, update and reload before moving work. Include staging, idle time, storage, shutdown, failures and tax. Never leave a rented accelerator waiting on a slow Mac or a queued teacher.
+- **Cloud only for a measured bottleneck.** Check [eligible student access](https://git.chalmers.se/karppa/minerva/-/raw/main/README.md) first. [RunPod](https://www.runpod.io/pricing) lists an A100 PCIe 80 GB at $2.09/hour before overhead. The [publisher's 4090 speed](https://huggingface.co/prism-ml/Ternary-Bonsai-2.5-27B-GGUF#inference-speed) measures short generations. Verify same-model parity, tool calls, update and reload before moving work. Include staging, idle time, storage, shutdown, failures and tax. Never leave a rented accelerator waiting on a slow Mac or a queued teacher.
 - **Protect evaluation.** At the latest duration, 15 cases × 3 policies × 24 hours would take 45 local days, with no repeats. Price the matched comparisons before scaling. Reserve their measured cost first, including failures. Reduce the number of cases transparently if necessary, preserving split integrity, baselines and the full benchmark. The initial budget is USD 100 with a standing EUR 100 total ceiling. Apply both limits after prior spending and currency conversion. [Budget](PROJECT.md)
 
 **Decision rule.** If the adapter cannot reproduce native behavior, fix that first. If it only improves completion, test deeper adaptation and contrasting demonstrations. If unaided repairs improve after supervision, compare RL with the saved supervised checkpoint and the same-data control. If RL adds nothing, retain the stronger checkpoint and report the null result.
@@ -555,7 +567,7 @@ After the [local setup](../README.md#try-the-workflow-locally), use new output n
 
 ```sh
 .venv-mlx/bin/python -m quiblet.learning.probe \
-  --model data/cache/investigators/bonsai-2-27b-mlx --output artifacts/numeric-check
+  --model data/cache/investigators/bonsai-2.5-27b-mlx --output artifacts/numeric-check
 PYTHONPATH=. .venv/bin/python tests/learning_fixture.py artifacts/fixture --pair
 .venv/bin/python -m quiblet.learning check artifacts/fixture/study.json
 .venv/bin/python -m quiblet.learning run artifacts/fixture/study.json artifacts/calibration
@@ -588,7 +600,7 @@ Study paths resolve relative to the JSON file. The example below assumes a file 
 ```json
 {
   "version": 1,
-  "model": "data/cache/investigators/bonsai-2-27b-mlx",
+  "model": "data/cache/investigators/bonsai-2.5-27b-mlx",
   "config": "configs/investigator_bonsai_from_scratch.json",
   "cases": "registry.json",
   "wall_seconds": 3600,

@@ -17,7 +17,7 @@ from quiblet.team_prompts import system_prompt, task_message
 
 
 ROOT = Path(__file__).resolve().parents[1]
-PACK = ROOT / "data/cache/investigators/bonsai-2-27b-mlx"
+PACK = gen.BONSAI_DIRECTORY
 
 
 @pytest.fixture(autouse=True)

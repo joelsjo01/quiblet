@@ -113,6 +113,7 @@ def scripted_episode(tmp_path, monkeypatch, case, actions, *, episode_cls=None, 
 def example(directory, *, pair=False):
     """Prepare a disposable local integration study with optional bounded student draws."""
     from pathlib import Path
+    from quiblet import investigator as gen
     from quiblet.team_investigator import ROOT
 
     directory = Path(directory).resolve()
@@ -122,7 +123,7 @@ def example(directory, *, pair=False):
         {"action": "write", "path": "repair.py", "content": REPAIR},
         {"action": "test", "strategy": "repair.py", "limit": 2},
         {"action": "finish", "test": 0}]}
-    spec = {"version": 1, "model": str(ROOT / "data/cache/investigators/bonsai-2-27b-mlx"),
+    spec = {"version": 1, "model": str(gen.BONSAI_DIRECTORY),
             "config": str(ROOT / "configs/investigator_bonsai_from_scratch.json"),
             "cases": "registry.json", "wall_seconds": 900, "max_turns": 6,
             "jobs": [{"id": "demo", "kind": "teach", "case": "fixture", "teacher": teacher},

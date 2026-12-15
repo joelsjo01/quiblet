@@ -8,10 +8,22 @@ import mlx.nn as nn
 from mlx_lm.models.activations import swiglu
 from mlx_lm.sample_utils import apply_top_k, apply_top_p, categorical_sampling
 
-from ..investigator import read, sha
+from ..investigator import BONSAI_FILES, read, sha
 from . import validate_sampling
 
 PROJECTIONS = ("gate", "up", "down")
+
+
+def save_training_tensors(path, tensors):
+    """Same-shaped adapters, moments and residuals can belong to different frozen weights."""
+    mx.save_safetensors(str(path), tensors, metadata={"base_sha256": BONSAI_FILES["model.safetensors"]})
+
+
+def load_training_tensors(path):
+    tensors, metadata = mx.load(str(path), return_metadata=True)
+    if metadata.get("base_sha256") != BONSAI_FILES["model.safetensors"]:
+        raise ValueError(f"Training tensors require the current base model: {path}")
+    return tensors
 
 
 def factors(hidden, intermediate, rank, seed):
@@ -30,7 +42,7 @@ def load_factors(policy, args):
     path = Path(policy["adapter"])
     if sha(path) != policy["sha256"]:
         raise ValueError("Adapter identity changed")
-    params = mx.load(str(path))
+    params = load_training_tensors(path)
     expected = factors(args.hidden_size, args.intermediate_size, policy["rank"], 0)
     if set(params) != set(expected) or any(
         p.shape != expected[key].shape or p.dtype != mx.float32
@@ -177,5 +189,5 @@ class Recorder:
         h, ids, logp = (mx.concatenate(xs) for xs in zip(*self.rows))
         if not mx.isfinite(logp).all().item():
             raise ValueError("Non-finite behavior likelihood")
-        mx.save_safetensors(str(path), {"h": h, "tokens": ids, "logp": logp})
+        save_training_tensors(path, {"h": h, "tokens": ids, "logp": logp})
         return sha(path)

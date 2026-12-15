@@ -27,7 +27,7 @@ from .supervision import ControlledInterrupt, ExecutionControl
 
 ROOT = Path(__file__).resolve().parents[1]
 COLD_CONFIG = ROOT / "configs/investigator_bonsai_from_scratch.json"
-COLD_MODEL = ROOT / "data/cache/investigators/bonsai-2-27b-mlx"
+COLD_MODEL = gen.BONSAI_DIRECTORY
 
 
 @contextmanager

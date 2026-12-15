@@ -4,7 +4,7 @@ import argparse
 import json
 from pathlib import Path
 
-from ..investigator import read
+from ..investigator import read, verify_model
 from .plan import resolve
 from .study import run
 
@@ -32,6 +32,7 @@ def main():
         return
     plan = resolve(args.plan, resume=args.action == "run" and (args.output / "registration.json").exists())
     if args.action == "check":
+        verify_model(plan["model"], plan["config"]["models"]["qwen"])
         print(f"Validated {len(plan['jobs'])} jobs. No teacher calls or model execution.")
         return
     renewal = read(args.renew_teacher_terms) if args.renew_teacher_terms else None

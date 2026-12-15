@@ -2,13 +2,13 @@
 
 **Can a language model learn to fix another model’s regressions while preserving the gains?**
 
-Quiblet gives **Bonsai**, the investigator, a target model’s weights before and after fine-tuning. Bonsai designs experiments in Python and writes a repair program. An independent checker reruns the program from clean weights and grades the repaired model on unseen questions.
+Quiblet gives **Bonsai 2.5 27B**, the investigator, a target model’s weights before and after fine-tuning. Bonsai designs experiments in Python and writes a repair program. An independent checker reruns the program from clean weights and grades the repaired model on unseen questions.
 
 [Run a small repair](#try-the-workflow-locally) · [Train Bonsai](#train-bonsai-locally) · [Bring your own target](#prepare-and-qualify-a-target) · [Research findings](#what-we-know)
 
 ## A patch that fixed every regression and erased every gain
 
-In an early Llama 3.2 3B experiment, fine-tuning changed the verdict on 12 of 48 unseen questions. Follow those 12 questions through a patch Bonsai wrote.
+In an early Llama 3.2 3B experiment with the previous investigator, fine-tuning changed the verdict on 12 of 48 unseen questions. Follow those 12 questions through a patch Bonsai wrote.
 
 ![Ten answers went from correct to wrong to correct. Two went from wrong to correct to wrong. The patch recovered 10 of 10 losses and retained 0 of 2 gains.](docs/repair-example.svg)
 
@@ -94,14 +94,14 @@ Long investigations outgrow the prompt. Quiblet keeps scripts, notes and full to
 
 ## Train Bonsai locally
 
-The foreground runner alternates investigator inference, target execution, grading and optimization. To fit the 16 GB M4 used for development, Quiblet freezes the [packed 27B Bonsai model](https://huggingface.co/prism-ml/Ternary-Bonsai-2-27B-mlx-2bit) and trains 540,672 parameters in a separate rank-8 LoRA adapter.
+The foreground runner alternates investigator inference, target execution, grading and optimization. To fit the 16 GB M4 used for development, Quiblet freezes the [Bonsai 2.5 27B MLX weights](https://huggingface.co/prism-ml/Ternary-Bonsai-2.5-27B-mlx-2bit/tree/aa432fd0e17612f6684e728d4d3c42b6656bcabb) and trains 540,672 parameters in a separate rank-8 LoRA adapter.
 
-Add the MLX environment and download the pinned investigator once. The commands below reuse the case from step 1.
+Add the MLX environment and download the pinned investigator once. The download command verifies the files in `data/cache/investigators/bonsai-2.5-27b-mlx`. Recreate step 1 in a fresh directory if your study was prepared with a previous model. Each adapter, training cache and optimizer state belongs to one base checkpoint.
 
 ```sh
 python3.14 -m venv .venv-mlx
 .venv-mlx/bin/python -m pip install -r requirements-mlx.lock
-.venv/bin/python -m quiblet.investigator download data/cache/investigators/bonsai-2-27b-mlx
+.venv/bin/python -m quiblet.investigator download
 
 .venv/bin/python -m quiblet.learning check artifacts/readme-case/study.json
 .venv/bin/python -m quiblet.learning run artifacts/readme-case/study.json artifacts/readme-study
@@ -191,6 +191,8 @@ caffeinate -i .venv/bin/python -u -m quiblet.harness pilot /path/to/cases/update
 Inspect `report.json` for paired progress and cost. Public replay confirms that the selected code regenerated the patch. A selective repair claim requires a separate independent development panel.
 
 ## What we know
+
+The earlier repair and training results below used the previous investigator. [Bonsai 2.5 validation](docs/04-training-research.md#bonsai-25-investigator) checks the implementation. Its unaided repair performance remains open.
 
 | Evidence | Finding |
 | --- | --- |

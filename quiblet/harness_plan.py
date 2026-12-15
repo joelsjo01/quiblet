@@ -11,7 +11,7 @@ from .supervision import fingerprint
 from .team_investigator import ROOT, _sources, team_tools, validate_config
 
 CONFIG = ROOT / "configs/investigator_bonsai_from_scratch.json"
-MODEL = ROOT / "data/cache/investigators/bonsai-2-27b-mlx"
+MODEL = gen.BONSAI_DIRECTORY
 DEFAULT_ARM = {"opening": "current", "reasoning": "xhigh", "memory": "current"}
 _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
 

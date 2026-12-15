@@ -84,6 +84,73 @@ def test_pinned_download_reuses_only_verified_bytes(tmp_path, monkeypatch):
     assert len(calls) == 1
 
 
+def test_default_investigator_is_shared_across_runners():
+    from quiblet import harness_plan, overnight
+
+    assert harness_plan.MODEL == overnight.COLD_MODEL == inv.BONSAI_DIRECTORY
+    for path in (harness_plan.CONFIG, overnight.COLD_CONFIG):
+        config = inv.read(path)["models"]["qwen"]
+        assert {k: config[k] for k in inv.BONSAI} == inv.BONSAI
+
+
+def test_offline_install_cannot_relabel_wrong_weights(tmp_path, monkeypatch):
+    weights = tmp_path / "model.safetensors"
+    monkeypatch.setattr(inv, "BONSAI_FILES", {weights.name: hashlib.sha256(b"current").hexdigest()})
+    (tmp_path / ".DS_Store").touch()
+    weights.write_bytes(b"earlier")
+    receipt = tmp_path / "quiblet-manifest.json"
+    with pytest.raises(ValueError, match="artifact changed"):
+        inv.download_model(tmp_path)
+    assert not receipt.exists()
+    weights.write_bytes(b"current")
+    manifest = inv.download_model(tmp_path)
+    assert inv.verify_model(tmp_path, inv.BONSAI) == manifest
+    stale = {**inv.BONSAI, "revision": "stale"}
+    with pytest.raises(ValueError, match="Expected"):
+        inv.verify_model(tmp_path, stale)
+    inv.write(receipt, {**manifest, **stale})
+    with pytest.raises(ValueError, match="Expected"):
+        inv.download_model(tmp_path)
+    inv.write(receipt, {**manifest, "files": manifest["files"] * 2})
+    with pytest.raises(ValueError, match="manifest"):
+        inv.verify_model(tmp_path, inv.BONSAI)
+    inv.write(receipt, manifest)
+    (tmp_path / "added_tokens.json").write_text("{}")
+    with pytest.raises(ValueError, match="Unexpected files"):
+        inv.verify_model(tmp_path, inv.BONSAI)
+
+
+def test_offline_and_downloaded_packs_get_same_identity(tmp_path, monkeypatch):
+    import huggingface_hub
+
+    contents = {"model.safetensors": b"model", "config.json": b"config"}
+    monkeypatch.setattr(inv, "BONSAI_FILES", {k: hashlib.sha256(v).hexdigest() for k, v in contents.items()})
+
+    def populate(local_dir, **kwargs):
+        for name, data in contents.items():
+            (local_dir / name).write_bytes(data)
+
+    fetched, staged = tmp_path / "fetched", tmp_path / "staged"
+    monkeypatch.setattr(huggingface_hub, "snapshot_download", lambda repo, **kw: populate(**kw))
+    inv.download_model(fetched)
+    staged.mkdir()
+    populate(staged)
+    monkeypatch.setattr(huggingface_hub, "snapshot_download", lambda *a, **k: pytest.fail("unnecessary download"))
+    inv.download_model(staged)
+    assert inv.sha(fetched / "quiblet-manifest.json") == inv.sha(staged / "quiblet-manifest.json")
+
+
+def test_stale_worker_request_cannot_overwrite_archived_generation(tmp_path):
+    archived = tmp_path / "generation.json"
+    inv.write(archived, {"status": "generated"})
+    path = tmp_path / "request.json"
+    inv.write(path, {"kind": "qwen", "protocol": {"config": {"models": {"qwen": inv.BONSAI}}},
+                     "model_manifest": {**inv.BONSAI, "revision": "stale"}})
+    with pytest.raises(ValueError, match="Expected"):
+        inv.worker(path)
+    assert inv.read(archived) == {"status": "generated"}
+
+
 @pytest.fixture
 def generation(tmp_path, monkeypatch):
     model = tmp_path / "model"
