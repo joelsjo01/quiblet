@@ -175,20 +175,20 @@ Use the printed `cases` path to start an exploratory investigation when ready. T
 caffeinate -i .venv/bin/python -m quiblet.screen_run /path/to/cases artifacts/investigation --repair-assignment
 ```
 
-Inside the investigation, `benchmark(patch="fix.safetensors")` checks the practice split. `test(strategy="repair.py")` can reuse those answers if the file is identical and also checks public verification. For new catalog cases, requesting fewer rows can still cost a full split. Read saved results with `scores(result=N)`.
+Inside the investigation, `test(strategy="repair.py")` grades a reusable program on public fit and verification examples. Inspect its frozen version with `scores(test=N, split="verify")` and submit it with `finish(test=N)`. The optional `benchmark(patch="fix.safetensors")` grades a saved patch on fit by default. Its results use `scores(result=N)` and cannot be submitted. For catalog cases, requesting fewer rows can still cost a full split.
 
 A screen creates an **exploratory** case. Training requires separate qualification on fresh, disjoint questions. Keep previously exposed targets such as TactLM in development.
 
 ### Compare the harness with Bonsai frozen
 
-The [development pilot](docs/harness-experiments.md#operating-a-comparison) compares the original and program-first openings on the staged TactLM pair. It runs three matched seeds offline, one attempt at a time. Allow up to 7.5 hours of investigator time plus preparation and replay. No adapter training or hosted calls occur.
+For one [public development run](docs/harness-experiments.md#one-day-with-the-integrated-workspace), give frozen Bonsai up to 24 active hours on the staged TactLM pair. It starts with no supplied code, can use as many turns as fit and may finish early. It runs locally with no hosted calls, training or access to reserved evaluation. Keep the Mac connected to power with the lid open.
 
 ```sh
-caffeinate -i .venv/bin/python -u -m quiblet.harness pilot /path/to/cases/update artifacts/harness-opening
-.venv/bin/python -m quiblet.harness status artifacts/harness-opening
+caffeinate -i .venv/bin/python -u -m quiblet.harness day /path/to/cases/update artifacts/harness-day
+.venv/bin/python -m quiblet.harness status artifacts/harness-day
 ```
 
-Inspect `report.json` for paired progress and cost. Public replay confirms that the selected code regenerated the patch. A selective repair claim requires a separate independent development panel.
+Read `report.json` for progress, costs and the public replay outcome. Audit the completed run with `.venv/bin/python -m tools.bonsai_results artifacts/harness-day` before changing the source. Public replay checks whether the selected code regenerated the patch. A selective repair claim requires an independent development panel. The [matched pilot](docs/harness-experiments.md#operating-a-comparison) compares two openings.
 
 ## What we know
 

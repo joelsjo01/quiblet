@@ -69,6 +69,101 @@ def _result():
                 development=dict(public_limit_per_split=4, scores=dict(fit=fit, verify=verify)))
 
 
+def test_workspace_keeps_valid_snapshots_after_failures_and_helper_edits(team):
+    team.config["team"].update(opening="workspace")
+    team.config["team"]["continuity"].update(test_memory="compact")
+    record = team.record
+    files = {"method.py": "a" * 64, "helper.py": "b" * 64}
+    for i in range(16):
+        test = dict(strategy="method.py", valid=i < 2, files={**files, "notes.txt": "not code"},
+                    patch_sha256=f"{i}" * 64, private="sealed")
+        obs = dict(_result(), test=i)
+        if not test["valid"]:
+            obs = dict(test=i, valid=False, error="bad tensor", evidence_artifact={"id": "error"})
+        record["tests"].append(test)
+        record["turns"].append(dict(turn=i, actions=[dict(action="test", strategy="method.py")],
+                                    observations=[obs], python_sources=files, exchange=f"version{i}"))
+    def snapshot():
+        pinned = team.pinned("lead")
+        assert "sealed" not in json.dumps(pinned)
+        return json.loads(pinned[-1]["content"].split("\n", 1)[1])
+
+    original = snapshot()
+    candidates = original["tested_candidates"]
+    assert original["valid_tests"] == 2 and len(candidates) == 12
+    assert [t["test"] for t in candidates[:2]] == [0, 1]
+    assert candidates[-1]["failure"] == "bad tensor"
+    assert all(t["python_files_match"] and t["fit"]["stable_broken"] == [1, 1] for t in candidates[:2])
+    assert candidates[0]["patch_sha256_prefix"] != candidates[1]["patch_sha256_prefix"]
+    assert original["python_files"] == ["helper.py", "method.py"]
+    record["turns"].append(dict(turn=16, actions=[], observations=[], exchange="edit",
+                                python_sources={**files, "helper.py": "c" * 64}))
+    revised = snapshot()["tested_candidates"]
+    assert not revised[0]["python_files_match"] and not revised[1]["python_files_match"]
+    assert revised[0]["strategy_matches"]
+    assert revised[0]["strategy_sha256_prefix"] == candidates[0]["strategy_sha256_prefix"]
+    record["turns"][-1]["python_sources"] = files
+    assert snapshot()["tested_candidates"] == candidates
+
+
+def test_file_change_notice_uses_only_preceding_successful_tests():
+    history = [{}] * 4
+    rows = [dict(actions=[], observations=[], context={"presented_at": i},
+                 python_sources={"one.py": "1" if i < 3 else "2"}) for i in range(4)]
+    for i in (1, 2):
+        rows[i].update(actions=[{"action": "test"}], observations=[{"test": i-1, "valid": i == 2}])
+    policy = {"track_patches": True, "keep_reasoning": True}
+    visible = continuity.history_view(history, rows, policy, 4, 50, workspace=True)
+    assert all("version_note" not in item["update"] for item in visible[:3])
+    assert "version_note" in visible[-1]["update"]
+    assert visible[-1]["update"]["python_files_changed"] == ["one.py"]
+    rows[2]["observations"][0]["valid"] = False
+    assert "version_note" not in continuity.history_view(history, rows, policy, 4, 50, workspace=True)[-1]["update"]
+
+
+def test_workspace_feedback_keeps_support_and_a_route_to_complete_results():
+    observation = _result()
+    message = dict(name="test", content=json.dumps(observation))
+    continuity.compact_result(message, repeated=False, workspace=True)
+    compact = json.loads(message["content"])
+    assert compact["recall"] == "test-outcome" and "scores(test=0" in compact["details"]
+    assert compact["development"]["public_limit_per_split"] == 4
+    scores = compact["development"]["scores"]
+    assert scores["fit"]["stable_broken"] == [1, 1]
+    assert scores["verify"]["gains_kept"] == [0, 0]
+    assert scores["verify"]["metric_delta_vs_updated"]["rouge"]["delta"] == -.25
+    assert "by_behavior" not in scores["fit"] and "by_behavior" in observation["development"]["scores"]["fit"]
+
+
+@pytest.mark.parametrize("stream", ["stderr", "stderr_tail"])
+@pytest.mark.parametrize(("error", "hint"), [
+    ("FileNotFoundError: case/fit.json", "path_help"),
+    ("TypeError: 'builtins.safe_open' object is not subscriptable", "weight_help"),
+    ("ValueError: an unrelated diagnostic", None)])
+def test_failed_command_guidance_survives_excerpts(stream, error, hint):
+    for field in ("text", "excerpt_end"):
+        page = dict(command=0, status="execution_error", evidence_artifact={"id": "command"})
+        page[stream] = {field: "traceback\n" + error + "\n"}
+        message = dict(name="run", content=json.dumps(page))
+        continuity.compact_result(message, repeated=False, workspace=True)
+        reviewed = json.loads(message["content"])
+        assert reviewed[stream] == page[stream]
+        assert set(reviewed) & {"weight_help", "path_help"} == ({hint} if hint else set())
+
+
+def test_unchanged_read_reminds_once_only_with_source_and_no_valid_test():
+    read = dict(action="read", path="case:lab.py", offset=0)
+    rows = [dict(actions=[read], observations=[{"text": "lab", "sha256": "same"}],
+                 context={"presented_at": i}, python_sources={"x.py": "a"} if i > 1 else {}) for i in range(5)]
+    policy = {"track_patches": True, "keep_reasoning": True}
+    def reminders():
+        return [i for i, t in enumerate(continuity.history_view([{}] * 5, rows, policy, 6, 50, workspace=True))
+                if "reminder" in t["update"]]
+    assert reminders() == [2]
+    rows[1].update(actions=[{"action": "test"}], observations=[{"test": 0, "valid": True}])
+    assert not reminders()
+
+
 @pytest.mark.parametrize("mode", ("current", "compact", "detailed"))
 def test_refresh_and_reconstruct_public_test_only(team, mode):
     options = team.config["team"]

@@ -21,6 +21,15 @@ def test_command_grammar_and_unknown_programs():
             terminal.pipeline(invalid, commands)
 
 
+@pytest.mark.parametrize("command", ["cd $CASE_DIR", 'cd $CASE_DIR && python -c "print(1)"',
+                                     "ls $CASE_DIR && cat foo", "ls || echo error", "ls | head -50; ls -la"])
+def test_shell_chains_explain_working_alternatives(command):
+    with pytest.raises(ValueError) as error:
+        terminal.pipeline(command, {"ls": "/bin/ls", "cat": "/bin/cat", "head": "/usr/bin/head"})
+    assert 'ls "$CASE_DIR"' in str(error.value)
+    assert 'python(code="print(CASE_DIR)")' in str(error.value)
+
+
 requires_seatbelt = pytest.mark.skipif(platform.system() != "Darwin" or not shutil.which("sandbox-exec"),
                                        reason="macOS Seatbelt required")
 
@@ -87,8 +96,11 @@ def test_snapshot_strategy_imports_vendored_code_offline(tmp_path):
     (site / 'fixture.pth').write_text('import sys; sys.exit(83)\n')
     (workspace / 'strategy.py').write_text("""
 def investigate(case_dir, output_dir):
+    import os
     from pathlib import Path
     from test_vendor import VALUE
+    assert os.environ["CASE_DIR"] == case_dir
+    assert os.environ["WORKSPACE_DIR"] == output_dir
     (Path(output_dir)/'file').write_bytes(VALUE)
     return 'file'
 """)

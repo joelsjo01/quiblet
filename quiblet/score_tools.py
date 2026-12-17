@@ -1,4 +1,4 @@
-"""Investigator-facing projections of saved public answers. Only the benchmark executes weights."""
+"""Read-only projections of public baselines, patch benchmarks and strategy tests."""
 
 from pathlib import Path
 
@@ -90,20 +90,73 @@ def benchmark_observation(report, result, report_path):
             "report_sha256": gen.sha(report_path), "rows_file": candidate_file(result)}
 
 
-def lookup(directory, action, previous):
+def _test_rows(bundle, test, split):
+    """Reconstruct only the measured prefix of a public split from the host's test receipt."""
+    report = test["development"]
+    limit = test.get("public_limit_per_split")
+    info = gen.read(bundle / "case.json")
+    if (report["phase"] != "complete" or report["case_id"] != info["case_id"]
+            or report["patch"]["sha256"] != test["patch_sha256"]
+            or report.get("public_limit_per_split") != limit
+            or limit is not None and (type(limit) is not int or limit <= 0)):
+        raise ValueError("Public test receipt differs from the measured case, patch or limit")
+    scores = report["scores"][split]
+    if info.get("screen_benchmark"):
+        measurement = report["inference"][split]
+        rows = candidate_rows(bundle, {"split": split, "format": "screen", "summary": scores["summary"],
+                                       "examples": measurement["examples"], "questions": measurement["questions"]})
+        questions = gen.read(bundle / f"{split}.json")
+        if [row["id"] for row in rows] != [q["id"] for q in questions[:limit]]:
+            raise ValueError("Public test answers differ from the requested question IDs")
+        return rows, len(questions)
+
+    # Ordinary tests retain grades, not answer text. Never reconstruct an answer
+    # from a cache or expose endpoint grades that a blind case did not publish.
+    questions = score_rows(bundle, split)
+    rows = questions[:limit]
+    proposed = scores["grades"]["proposed"]
+    if (proposed.keys() != {r["id"] for r in rows} or not all(type(v) is bool for v in proposed.values())
+            or scores["totals"]["n"] != len(rows) or scores["totals"]["correct"] != sum(proposed.values())):
+        raise ValueError("Public test grades differ from the measured questions")
+    for row in rows:
+        row["candidate_correct"] = proposed[row["id"]]
+        for role in ("reference", "updated"):
+            field = role + "_correct"
+            if field in row and scores["grades"][role][row["id"]] is not row[field]:
+                raise ValueError("Public test grades differ from the saved baselines")
+    return rows, len(questions)
+
+
+def lookup(directory, action, previous, tests=()):
+    options = {k: action[k] for k in ("view", "behavior", "id", "row", "field", "offset", "limit") if k in action}
+    split = action.get("split", "fit")
+    if split not in ("fit", "verify"):
+        raise ValueError("Public scores are available for fit and verify")
+    if "test" in action:
+        if "result" in action:
+            raise ValueError("Use scores(test=N) for a strategy or scores(result=N) for a benchmark, separately.")
+        index = action["test"]
+        if type(index) is not int or not 0 <= index < len(tests) or tests[index]["valid"] is not True:
+            raise ValueError("Use the number of a valid strategy test. For a benchmark use scores(result=N).")
+        test = tests[index]
+        rows, size = _test_rows(Path(directory).parent / "case", test, split)
+        page = score_view(rows, split=split, **options)
+        before = {"totals": page["totals"]} if "totals" in page and "behavior" not in options else {}
+        effects = _effects({"questions": len(rows), "split_questions": size}, before)
+        return {**page, **effects, "test": index, "strategy": test["strategy"],
+                "strategy_sha256": test["files"][test["strategy"]], "patch_sha256": test["patch_sha256"],
+                "questions": len(rows), "candidate_answers_available": "candidate_answer" in rows[0]}
     result = action.get("result")
-    if result is None:
-        split = action.get("split", "fit")
+    if "result" not in action:
         filename = f"{split}.json"
     else:
-        if result not in previous:
-            raise ValueError("Unknown benchmark result. Use the result number returned by benchmark.")
+        if type(result) is not int or result not in previous:
+            raise ValueError("Unknown benchmark result. For a strategy test use scores(test=N).")
         split = previous[result]["split"]
         if action.get("split", split) != split:
             raise ValueError(f"Result {result} measured {split}. Omit split or use {split}.")
         filename = candidate_file(result)
     if split not in ("fit", "verify"):
         raise ValueError("Public scores are available for fit and verify")
-    options = {k: action[k] for k in ("view", "behavior", "id", "row", "field", "offset", "limit") if k in action}
     page = score_view(gen.read(Path(directory) / filename), split=split, **options)
     return {**page, "rows_file": filename, **({"result": result} if result is not None else {})}

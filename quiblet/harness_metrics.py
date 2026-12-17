@@ -133,9 +133,12 @@ def trace_metrics(record):
     }
 
 
-def _validate(rows, names, seeds):
+def _validate(rows, names, seeds, ceilings):
     if names[0] == names[1] or not seeds or len(set(seeds)) != len(seeds) or any(type(s) is not int for s in seeds):
         raise ValueError("Supply two distinct arms and unique integer seeds")
+    if ceilings is not None and (set(ceilings) != set(names) or any(
+            type(n) is not int or n < 1 for n in ceilings.values())):
+        raise ValueError("Expected registered decision ceilings for both arms")
     index = {}
     scopes, assistance = set(), set()
     identities = {}
@@ -169,7 +172,13 @@ def _validate(rows, names, seeds):
         for key in ("case_id", "case_sha256", "panel_sha256", "model_sha256", "policy_sha256",
                     "sources_sha256", "max_turns", "wall_seconds"):
             value = outcome.get(key, row.get(key))
-            if value is not None and identities.setdefault(key, value) != value:
+            if key == "max_turns" and ceilings is not None:
+                if (assisted or arm not in ceilings or type(value) is not int or value != ceilings[arm]
+                        or row["metrics"]["turns"] > value):
+                    raise ValueError("Attempt differs from registered decision ceiling")
+                continue
+            # A null turn ceiling means time-only. It must match across arms.
+            if (value is not None or key == "max_turns") and identities.setdefault(key, value) != value:
                 raise ValueError(f"Unmatched {key}")
     if index.keys() != {(name, seed) for name in names for seed in seeds}:
         raise ValueError("Unmatched case/seed coverage")
@@ -210,14 +219,14 @@ def _within(metrics, common):
     return result
 
 
-def paired_report(rows, *, baseline, challenger, seeds):
+def paired_report(rows, *, baseline, challenger, seeds, ceilings=None):
     """Summarize exactly one preassigned case. Deltas are challenger minus baseline.
 
     A missing milestone is a failure to reach it, never a zero-second completion.
     No statistical independence is assumed between starts on the same case.
     """
     names = (baseline, challenger)
-    index, scope, assisted = _validate(rows, names, seeds)
+    index, scope, assisted = _validate(rows, names, seeds, ceilings)
     arms = {name: _summary([index[name, seed] for seed in seeds], scope == "public") for name in names}
     pairs = []
     for seed in seeds:
@@ -243,6 +252,7 @@ def paired_report(rows, *, baseline, challenger, seeds):
             pair["success_delta"] = int(b["outcome"]["success"] is True) - int(a["outcome"]["success"] is True)
         pairs.append(pair)
     return {
+        **({"decision_ceilings": ceilings} if ceilings is not None else {}),
         "scope": scope, "assisted": assisted, "baseline": baseline, "challenger": challenger,
         "arms": arms, "pairs": pairs, "infra_error": any("infra_error" in a["statuses"] for a in arms.values()),
         "interpretation": ("Descriptive paired attempts on one case. All assigned starts count. "

@@ -146,6 +146,36 @@ def test_snapshot_leaves_exploratory_answer_cache_in_workspace(tmp_path):
     assert (cache / "answers.json").is_file()
 
 
+def test_snapshot_is_independent_and_preserves_modes_for_large_files(tmp_path):
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    large = workspace / "model file"
+    large.write_bytes(b"s" * (1 << 20))
+    large.chmod(0o600)
+    output = tmp_path / "snapshot"
+    files = flow.snapshot(workspace, output)
+    preserved = output / large.name
+    assert not large.samefile(preserved)
+    assert preserved.stat().st_mode == large.stat().st_mode
+    large.write_bytes(b"new")
+    assert gen.sha(preserved) == files[large.name]
+    preserved.write_bytes(b"old")
+    assert large.read_bytes() == b"new"
+
+
+@pytest.mark.parametrize("name", ["Method.py", ".quiblet-benchmark/method.py", "method.txt"])
+def test_reject_unreplayable_strategy_names_before_starting_a_worker(tmp_path, name):
+    workspace = tmp_path / "workspace"
+    cache = workspace / ".quiblet-benchmark"
+    cache.mkdir(parents=True)
+    for path in (workspace / "method.py", workspace / "method.txt", cache / "method.py"):
+        path.write_text("pass")
+    output = tmp_path / "test-000"
+    with pytest.raises(ValueError):
+        flow.test_strategy(workspace, name, tmp_path / "bundle", tmp_path / "private", output)
+    assert not output.exists()
+
+
 def test_test_interruption_retains_durable_executor_costs(tmp_path, monkeypatch):
     workspace = tmp_path / 'workspace'
     workspace.mkdir()

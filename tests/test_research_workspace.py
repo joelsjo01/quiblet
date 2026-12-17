@@ -49,6 +49,31 @@ def test_sandbox_unavailable_fails_closed_and_retains_receipts(tmp_path, monkeyp
 
 
 @requires_seatbelt
+@pytest.mark.parametrize("terminal", [False, True])
+def test_worker_environment_matches_public_path_constants(tmp_path, monkeypatch, terminal):
+    case = tmp_path / "public inputs"
+    scores = tmp_path / "public scores"
+    case.mkdir()
+    scores.mkdir()
+    for key in ("CASE_DIR", "WORKSPACE_DIR", "SCORES_DIR"):
+        monkeypatch.setenv(key, "untrusted-host-value")
+    (case / "fit.json").write_text("[]")
+    source = """
+import os
+from pathlib import Path
+assert Path(os.environ["CASE_DIR"]) == CASE_DIR
+assert Path(os.environ["WORKSPACE_DIR"]) == WORKSPACE_DIR == Path.cwd()
+assert Path(os.environ["SCORES_DIR"]) == SCORES_DIR
+print((Path(os.environ["CASE_DIR"]) / "fit.json").read_text())
+"""
+    command = f"python -c '{source}'" if terminal else source
+    result = execute(tmp_path, command, readonly=[case, scores], case_directory=case,
+                     scores_directory=scores, terminal=terminal)
+    assert result["status"] == "ok", output(result, "stderr")
+    assert output(result).strip() == "[]"
+
+
+@requires_seatbelt
 def test_operand_shapes_and_counts_arrive_with_original_exception(tmp_path):
     result = execute(tmp_path, """
 import torch
@@ -106,6 +131,9 @@ def test_hidden_files_readonly_assets_network_forks_and_credentials_are_blocked(
     asset = tmp_path / "asset"; asset.mkdir()
     weights = asset / "weights.bin"; weights.write_bytes(b"immutable fixture")
     monkeypatch.setenv("QUIBLET_TEST_SECRET", "must-not-pass-to-worker")
+    monkeypatch.setenv("CASE_DIR", str(hidden))
+    monkeypatch.setenv("WORKSPACE_DIR", str(hidden))
+    monkeypatch.setenv("SCORES_DIR", str(hidden))
     source = f"""
 import errno,json,os,socket
 from pathlib import Path
@@ -132,6 +160,7 @@ def fork():
     os.waitpid(child,0)
 attempt('fork',fork)
 result['secret']=os.environ.get('QUIBLET_TEST_SECRET')
+assert not set(('CASE_DIR','WORKSPACE_DIR','SCORES_DIR')).intersection(os.environ)
 Path('permitted.txt').write_text('works')
 print(json.dumps(result))
 """

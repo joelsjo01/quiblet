@@ -254,6 +254,13 @@ def tree_identity(directory, *, skip_benchmark_cache=False, immutable=False):
 
 
 def snapshot(directory, output):
+    from .research_workspace import copy_asset
+
+    def preserve(source, destination):
+        copy_asset(source, destination)
+        shutil.copystat(source, destination)
+        return destination
+
     def ignore_cache(root, entries):
         if Path(root) == Path(directory) and ".quiblet-benchmark" in entries:
             if (Path(root) / ".quiblet-benchmark").is_dir():
@@ -261,7 +268,7 @@ def snapshot(directory, output):
         return []
 
     identity = tree_identity(directory, skip_benchmark_cache=True)
-    shutil.copytree(directory, output, ignore=ignore_cache)
+    shutil.copytree(directory, output, ignore=ignore_cache, copy_function=preserve)
     if tree_identity(output) != identity or tree_identity(directory, skip_benchmark_cache=True) != identity:
         raise ValueError("Workspace changed during snapshot")
     return identity
@@ -459,7 +466,13 @@ def test_strategy(workspace, strategy, bundle, private_manifest, output, *, inte
                   limit=None, episode_cache=False):
     from .public_patch import evaluate_public_test
     from .research_case import validate_patch
-    relative_file(workspace, strategy)
+    path = relative_file(workspace, strategy)
+    # A case-insensitive lookup can succeed with a spelling missing from the
+    # snapshot. Reject it as an ordinary tool mistake before allocating a test.
+    parts = Path(strategy).parts
+    if (path.suffix != ".py" or parts[0] == ".quiblet-benchmark"
+            or any(part not in os.listdir(parent) for part, parent in zip(reversed(parts), path.parents))):
+        raise ValueError("Use the exact workspace .py filename, including capitalization, outside the benchmark cache")
     started = time.monotonic()
     output = Path(output).resolve()
     output.mkdir(parents=True, exist_ok=False)

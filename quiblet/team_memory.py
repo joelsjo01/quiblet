@@ -321,7 +321,8 @@ def _display(exchange, form):
             if not exchange.get("keep_reasoning") or form == "excerpt":
                 message.pop("reasoning_content", None)
         if update and message["role"] == "tool":
-            compact_result(message, repeated=tool_index in exchange["repeated_reads"])
+            compact_result(message, repeated=tool_index in exchange["repeated_reads"],
+                           workspace=exchange.get("workspace", False))
             tool_index += 1
     if update:
         messages.append({"role": "user", "content": "Host update " + json.dumps(

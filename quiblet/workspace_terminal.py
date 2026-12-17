@@ -18,6 +18,11 @@ COMMANDS = ("awk", "basename", "cat", "cp", "cut", "diff", "dirname", "echo",
             "tr", "uniq", "wc")
 _WORD = re.compile(r"""(?:'[^']*'|"(?:\\.|[^"\\])*"|\\.|[^\s;&|<>`'"\\])+""", re.DOTALL)
 _OPERATORS = {"|", "<", ">", ">>"}
+_PIPELINE_HELP = (
+    'Use one foreground pipeline per terminal call, e.g. ls "$CASE_DIR". '
+    'Split commands into separate calls. "cd", "&&", "||" and ";" are unavailable. '
+    'For Python use python(code="print(CASE_DIR)") with the Path constant.'
+)
 
 
 def executable_paths():
@@ -39,12 +44,12 @@ def pipeline(command, executables):
         char = command[pos]
         if char.isspace():
             if char == "\n" and command[pos:].strip():
-                raise ValueError("Use one pipeline per terminal call. Use python for multiline code.")
+                raise ValueError(_PIPELINE_HELP)
             pos += 1
             continue
         if char == "#" and redirect is None:
             if "\n" in command[pos:].rstrip():
-                raise ValueError("Use one pipeline per terminal call.")
+                raise ValueError(_PIPELINE_HELP)
             break
         match = _WORD.match(command, pos)
         if match:
@@ -58,8 +63,8 @@ def pipeline(command, executables):
                 stages[-1]["argv"].append(word)
             continue
         op = ">>" if command.startswith(">>", pos) else char
-        if op not in _OPERATORS or redirect:
-            raise ValueError("Unsupported terminal syntax. Use a foreground pipeline, quoting, <, > or >>; use Python for control flow.")
+        if op not in _OPERATORS or redirect or command.startswith("||", pos):
+            raise ValueError("Unsupported terminal syntax. " + _PIPELINE_HELP)
         pos += len(op)
         if op == "|":
             if not stages[-1]["argv"] or len(stages) >= MAX_STAGES:
@@ -73,12 +78,14 @@ def pipeline(command, executables):
         raise ValueError("Incomplete pipeline or redirection")
     for stage in stages:
         name = stage["argv"][0]
+        if name == "cd":
+            raise ValueError(_PIPELINE_HELP)
         if name not in {*executables, "python", "python3", "help"}:
-            raise ValueError("Unknown program " + repr(name) + ". Use terminal('help') for available commands or python for custom tools.")
+            raise ValueError("Unknown program " + repr(name) + ". Use terminal(command='help') for available commands or python for custom tools.")
     return stages
 
 
-def run_stage(stages, programs, paths, workspace, case_dir):
+def run_stage(stages, programs, paths):
     """Copied verbatim into the isolated interpreter; all input-controlled I/O occurs here."""
     import glob
     import os
@@ -123,9 +130,6 @@ def run_stage(stages, programs, paths, workspace, case_dir):
 
     stage = stages[int(sys.argv[1])]
     signal.signal(signal.SIGPIPE, signal.SIG_DFL)
-    if case_dir is not None:
-        os.environ["CASE_DIR"] = case_dir
-    os.environ["WORKSPACE_DIR"] = workspace
     for operator, raw in stage["redirect"].items():
         matches = expand(raw)
         if len(matches) != 1:
@@ -137,7 +141,7 @@ def run_stage(stages, programs, paths, workspace, case_dir):
     if name == "help":
         print("Programs:", " ".join(sorted([*programs, "python", "python3"])))
         print("One foreground command or pipeline. Quoting, globs, $CASE_DIR, $WORKSPACE_DIR, <, > and >> are supported. "
-              "Use python for control flow, multiline code, and custom tools. Use research for web access and packages.")
+              "Use separate calls for multiple commands or python for control flow and multiline code.")
         return
     if name in programs:
         os.execv(programs[name], [name, *args])
@@ -149,8 +153,8 @@ def run_stage(stages, programs, paths, workspace, case_dir):
     while args and args[0] in ("-u", "-B"):
         args = args[1:]
     main = types.ModuleType("__main__")
-    main.CASE_DIR = Path(case_dir) if case_dir is not None else None
-    main.WORKSPACE_DIR = Path(workspace)
+    main.CASE_DIR = Path(os.environ["CASE_DIR"]) if "CASE_DIR" in os.environ else None
+    main.WORKSPACE_DIR = Path(os.environ["WORKSPACE_DIR"])
     if "SCORES_DIR" in os.environ:
         main.SCORES_DIR = Path(os.environ["SCORES_DIR"])
     sys.modules["__main__"] = main

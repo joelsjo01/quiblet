@@ -20,7 +20,7 @@ def opening_pilot(directory):
     directory = Path(directory).resolve()
     private = gen.read(directory / "private.json")
     if private.get("models") != TACTLM_ENDPOINTS or "screen" not in private:
-        raise ValueError("The opening pilot requires the registered TactLM screen in the original order")
+        raise ValueError("Use the registered TactLM screen in the original order")
     return {
         "version": 1, "assignment": "guided", "seeds": [121, 232, 343],
         "max_turns": 8, "wall_seconds": 4500,
@@ -32,12 +32,23 @@ def opening_pilot(directory):
     }
 
 
+def day_run(directory):
+    """One public development start, bounded by elapsed time and normal stop rules."""
+    return {**opening_pilot(directory), "seeds": [121], "wall_seconds": 24 * 60 * 60,
+            "max_turns": None, "arms": {"workspace": {"opening": "workspace", "memory": "compact"}}}
+
+
 def _config(base, plan, options):
     config = deepcopy(base)
     actions = plan.get("prefix", [])
     config.update(learning_offline=True, repair_assignment=plan["assignment"] == "guided",
-                  learning_max_turns=plan["max_turns"] + len(actions),
                   reasoning_effort=options["reasoning"])
+    if options["max_turns"] is None:
+        config.pop("learning_max_turns", None)
+        # All arms see the same page size. Explicit read lengths still take precedence.
+        config["read_page_characters"] = 4096
+    else:
+        config["learning_max_turns"] = options["max_turns"] + len(actions)
     config["supervision"].update(wall_seconds=plan["wall_seconds"],
                                  rationale="Identical elapsed allowance per frozen investigation.")
     team = config["team"]
@@ -58,16 +69,23 @@ def _config(base, plan, options):
 def _arms(plan, base):
     arms = plan["arms"]
     diagnostic = "prefix" in plan
-    if not isinstance(arms, dict) or not (1 if diagnostic else 2) <= len(arms) <= 4:
-        raise ValueError("Expected 2 to 4 arms, or a single assisted diagnostic")
+    timed = plan["max_turns"] is None
+    if timed and diagnostic:
+        raise ValueError("Assisted diagnostics require a decision ceiling")
+    if not isinstance(arms, dict) or not (1 if diagnostic or timed else 2) <= len(arms) <= 4:
+        raise ValueError("Use 2 to 4 arms for a pilot. Diagnostics and time-only runs allow a single arm")
     if diagnostic and (not isinstance(plan["prefix"], list) or not plan["prefix"]):
         raise ValueError("A diagnostic requires a nonempty prefix")
     settings, configs = {}, {}
+    defaults = {**DEFAULT_ARM, "max_turns": plan["max_turns"]}
     for name, changes in arms.items():
         if (not isinstance(name, str) or not _NAME.fullmatch(name) or not isinstance(changes, dict)
-                or set(changes) - DEFAULT_ARM.keys() or name.casefold() in settings):
+                or set(changes) - defaults.keys() or name.casefold() in settings):
             raise ValueError("Expected distinct simple arm names and declared changes")
-        options = {**DEFAULT_ARM, **changes}
+        options = {**defaults, **changes}
+        if "max_turns" in changes and (timed or diagnostic or type(options["max_turns"]) is not int
+                                      or not 1 <= options["max_turns"] <= plan["max_turns"]):
+            raise ValueError("Only autonomous arms may reduce the decision ceiling")
         if (options["memory"] not in ("current", "compact", "detailed")
                 or options["reasoning"] not in ("xhigh", "medium")
                 or options in settings.values()):
@@ -122,15 +140,18 @@ def resolve(plan):
             or plan["assignment"] not in ("guided", "neutral")
             or type(plan.get("rebuild_after_test", False)) is not bool):
         raise ValueError("Expected a version 1 frozen harness plan")
-    seeds = plan["seeds"]
+    seeds, turns, seconds = plan["seeds"], plan["max_turns"], plan["wall_seconds"]
     if (not isinstance(seeds, list) or not seeds
             or any(type(s) is not int or not 0 <= s < 2**32 for s in seeds)
             or len(set(seeds)) != len(seeds)
-            or any(type(plan[k]) is not int or not 0 < plan[k] < 2**32 for k in ("max_turns", "wall_seconds"))):
+            or type(seconds) is not int or not 0 < seconds < 2**32
+            or turns is not None and (type(turns) is not int or not 0 < turns < 2**32)):
         raise ValueError("Expected distinct sampling seeds and positive integer budgets")
     base = gen.read(CONFIG)
     configs = _arms(plan, base)
     scopes = _cases(plan)
+    if turns is None and set(scopes.values()) != {"public"}:
+        raise ValueError("Time-only harness runs require public development cases")
     expected = base["models"]["qwen"]
     validate_sampling(expected["sampling"])
     gen.verify_model(MODEL, expected)

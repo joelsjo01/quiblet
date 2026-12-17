@@ -113,6 +113,8 @@ save_file({'lm_head.weight': weight}, 'repair.safetensors')"""),
         call("terminal", command="cat $SCORES_DIR/result-9.json"),
         call("write", path="broken.py", content="raise ValueError('inspect this failed strategy')"),
         call("test", strategy="broken.py"),
+        call("scores", test=0, split="verify", view="fixes"),
+        call("scores", test=1),
         call("inspect", test=1, stream="stderr"),
         call("finish", test=0, reason="Select the measured change"),
     ])
@@ -135,12 +137,24 @@ save_file({'lm_head.weight': weight}, 'repair.safetensors')"""),
     assert run["turns"][3]["context"]["omitted_exchange_ids"] == [row["exchange"]["id"] for row in run["turns"][:2]]
     assert len(run["recoveries"]) == 1
     assert run["tests"][1]["valid"] is False
+    fixes = run["turns"][-4]["observations"][0]
+    assert fixes["test"] == 0 and fixes["matching"] == 24 and fixes["coverage"] == "full"
+    assert fixes["patch_sha256"] == run["selection"]["patch_sha256"]
+    assert fixes["strategy_sha256"] == run["selection"]["files"]["strategy.py"]
+    assert all(r["candidate_correct"] and not r["updated_correct"] for r in fixes["examples"])
+    assert run["turns"][-3]["observations"][0]["type"] == "action_error"
     assert "ValueError: inspect this failed strategy" in run["turns"][-2]["observations"][0]["text"]
     next_prompt = run["briefings"][run["turns"][6]["briefing"]]["messages"][-1]["content"]
     assert run["recoveries"][0]["evidence"]["id"] in next_prompt
     later = run["briefings"][run["turns"][7]["briefing"]]["messages"][-1]["content"]
     assert "loop_notice" not in json.loads(later.split("\n", 1)[1])
     assert team_audit.verify_session(session) == run
+    development = session / "test-000/development.json"
+    saved_test = development.read_bytes()
+    gen.write(development, dict(run["tests"][0]["development"], private_sha256="changed"))
+    with pytest.raises(ValueError, match="public test measurement"):
+        team_audit.verify_session(session)
+    development.write_bytes(saved_test)
     saved_rows = published.read_bytes()
     published.write_text("[]")
     with pytest.raises(ValueError, match="score rows changed"):

@@ -162,6 +162,8 @@ def _example(row, number, *, detail):
             fields.extend((role + "_answer", role + ("_score" if "metric" in row else "_correct")))
             if detail and role + "_grade" in row:
                 fields.append(role + "_grade")
+        elif role + "_correct" in row:
+            fields.append(role + "_correct")
     if "metric" in row:
         fields.append("metric")
     for key in fields:
@@ -193,14 +195,15 @@ def score_view(rows, *, split, view="summary", behavior=None, id=None, row=None,
         if not numbered:
             raise ValueError("No questions with that behavior in this result. Use summary to see its behaviors.")
     response = {"split": split, "baseline_available": "updated_answer" in rows[0]}
-    if "candidate_answer" in rows[0]:
+    measured = "candidate_answer" in rows[0] or "candidate_correct" in rows[0]
+    if measured:
         response["failures_for"] = "candidate"
     elif response["baseline_available"]:
         response["failures_for"] = "updated"
     if view not in ("summary", "all"):
-        if view in ("fixes", "newly_wrong") and not (response["baseline_available"] and "candidate_answer" in rows[0]):
+        if view in ("fixes", "newly_wrong") and not (response["baseline_available"] and measured):
             raise ValueError(f"{view} needs saved baseline answers and a measured candidate on this split")
-        if not response["baseline_available"] and (view != "failures" or "candidate_answer" not in rows[0]):
+        if not response["baseline_available"] and (view != "failures" or not measured):
             raise ValueError(f"No saved baseline answers for {view} on this split")
         if any("metric" in item for _, item in numbered):
             response["filter_scope"] = "Correct/incorrect transitions apply to binary grades. Use all or summary for continuous metrics."

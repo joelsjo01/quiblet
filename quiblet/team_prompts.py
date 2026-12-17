@@ -12,18 +12,19 @@ _GUIDES = {
         "description": "Measure behavior on the public questions or your own examples.",
         "text": """scores() reads saved public grades instantly. scores(view="losses") lists answers the update broke.
 Use view="gains" for newly correct answers, "failures" for wrong answers, or id for one question.
-Each example includes the question, grading rule, answers and grades. If present, tools are part of the question.
-Python can read every unabridged row with json.loads((SCORES_DIR / "fit.json").read_text()) after import json.
+Rows include public questions, grading rules and any available answers and grades.
+In Python, read baseline rows with json.loads((SCORES_DIR / "fit.json").read_text()) after import json.
+For a valid test, use scores(test=N) for fit and scores(test=N, split="verify") for verification.
+Use view="newly_wrong" to inspect damage or view="fixes" for corrections. Check coverage before comparing.
+Test numbers identify frozen programs. inspect_test(test=N, path="method.py") reads that version.
 Call benchmark(patch="fix.safetensors") alone to grade the saved patch on all fit questions.
 With saved baselines, the result shows how many losses were recovered, gains kept and stable answers
 broken. Stable means both checkpoints got the answer right. Counts are [observed, eligible].
-For individual examples, scores(result=N, view="newly_wrong") shows answers the patch broke.
-Use view="fixes" for corrected answers. Use split="verify" for public verification.
-Catalog filters can still run the entire split. Use scores(result=N) to inspect a measured patch without generating again.
+Only benchmark returns result numbers for scores(result=N). Catalog filters can still run the entire split.
 For your own questions in Python, case.predict([{"prompt": "Your question"}]) returns a list of replies.
 To grade them, include a check in each question and call case.score(rows, replies).
 case.baseline(...) returns a report with saved replies under "examples". case.predict expects a list of prompts as row dictionaries.
-For catalog questions, call the benchmark tool with saved weights to get the official grades.
+For catalog questions, use test for a reusable program or benchmark for a saved patch.
 For cases with local grading rules, case.benchmark("fit") in Python measures live edits.""",
     },
     "interventions": {
@@ -31,7 +32,8 @@ For cases with local grading rules, case.benchmark("fit") in Python measures liv
         "text": """case.model is an ordinary PyTorch module after case.load(). You can inspect it, use hooks
 or gradients, or edit its parameters. case.weight(name, role) reads one original tensor from disk.
 Use with case.patch(path): to apply replacements during that block. Exiting restores the entry values.
-case.load(role) reloads a clean checkpoint. Remove hooks when done and check shapes, dtype and device.
+case.load(role) reloads a clean checkpoint. Iterate case.indices["updated"] for tensor names.
+Values of this mapping are shard filenames. Remove hooks when done and check shapes, dtype and device.
 case.save_patch(path, names) writes changed values of the named tensors relative to the updated model.
 Omit names to scan every parameter. The submitted file contains replacement weights. Python hooks
 used during an experiment do not run during the independent grading of the patched model.""",
@@ -78,7 +80,7 @@ def system_prompt(config=None):
         memory = "\nHost updates give seconds left at each turn. Repeated pages may be abridged. Use recall(id) to read the full observation."
         if policy["track_patches"]:
             memory += """
-Public experiments are practice measurements. Counts are [observed, eligible]. Check the file status at the latest update before reusing a result. Use scores(result=N) to inspect rows and inspect_source(command=N) for exact executed code. A benchmark alone cannot be submitted."""
+Public results are practice measurements. Counts are [observed, eligible]. Use scores(test=N) for a tested program and scores(result=N) only for a patch benchmark. Only a valid test number can be submitted. Check the latest file status before reusing a result."""
     guides = ("measurement, interventions and workspace use" if (config or {}).get("learning_offline")
               else "measurement, interventions, workspace use and research methods")
     return f"""{opening}{memory}
@@ -117,7 +119,7 @@ def task_message(bundle, workspace, role="lead", config=None):
     patch_result = "It returns the patch score."
     live_measurement = 'In Python, case.benchmark("fit") measures live weights.'
     if info.get("screen_benchmark"):
-        live_measurement = "Use case.predict to inspect live answers. Only the benchmark tool grades saved catalog edits."
+        live_measurement = "Use case.predict to inspect live answers. Use test or benchmark for catalog grades."
     if "fit_summary" in info:
         patch_result = ("It reports [count, eligible] for losses recovered, gains kept and previously stable "
                         "answers broken. Stable means both checkpoints answered correctly. "
@@ -142,8 +144,12 @@ def task_message(bundle, workspace, role="lead", config=None):
         benchmark_guide = ("Both models already answered the same public practice questions "
                            "(case:development-benchmark.json).\n" + "\n".join(lines)
                            + '\nscores(view="losses") shows individual questions the update broke.')
+    opening = (config or {}).get("team", {}).get("opening")
     if config and config.get("repair_assignment"):
-        assignment = """Find what the fine-tuned model got worse at and try to fix it by changing its weights. Use the original model and the saved answers to find a regression. Once you find one, test a repair idea. Use what it fixes and what it breaks to improve it. Submit a tested repair that recovers lost answers while keeping what the fine-tuned model learned.
+        evidence = "the original model and the saved answers"
+        if opening == "workspace" and "fit_summary" not in info:
+            evidence = "the original model and the public questions"
+        assignment = f"""Find what the fine-tuned model got worse at and try to fix it by changing its weights. Use {evidence} to find a regression. Once you find one, test a repair idea. Use what it fixes and what it breaks to improve it. Submit a tested repair that recovers lost answers while keeping what the fine-tuned model learned.
 
 Use test to try your reusable program. Submit your chosen repair by calling finish with its test number."""
         empty_patch_note = ""
@@ -161,14 +167,62 @@ Keep exact-case repair answers and reserved evaluations out of your research."""
     if (config or {}).get("learning_offline"):
         replay = " Independent replay copies only .py files from the tested workspace."
         resources = "You can write your own tools and use terminal pipelines. External research is disabled for this offline run."
-        if "learning_max_turns" in config:
+        if "learning_max_turns" in config and opening != "workspace":
             resources += (f" You have at most {config['learning_max_turns']} assistant turns in total,"
                           " including prior turns. Leave time to test and finish.")
+    if opening == "workspace":
+        budget = "Test early enough to revise. Leave time for a separate submission."
+        if "learning_max_turns" in config:
+            budget = (f"You have at most {config['learning_max_turns']} assistant turns including prior turns. "
+                      "The latest turns_left includes this turn. With 3 left and no program, write it now. "
+                      "Test earlier to leave room for revision.")
+        grading = 'case.benchmark("fit") measures live edits.'
+        if info.get("screen_benchmark"):
+            grading = ("Use host tools for catalog grades. Prefer a full test. "
+                       "A limit trims feedback and can still require full generation.")
+        start = ("Use the public losses and gains below. Choose a first weight intervention whose "
+                 "effect you can measure before doing a broad survey."
+                 if config.get("repair_assignment") and "fit_summary" in info else
+                 "Use public evidence to decide which experiment would change your conclusion.")
+        compare = ("Compare losses recovered, gains kept and previously stable answers broken. A zero denominator "
+                   'gives no evidence. Inspect damage with scores(test=N, split="verify", view="newly_wrong").'
+                   if "fit_summary" in info else 'Read public test grades with scores(test=N, split="verify").')
+        return {"role": "user", "content": f"""{assignment}
+
+{start}
+{budget}
+{benchmark_guide}
+
+Your experiment is a reusable Python program. Use write(path="method.py", content=...) to define investigate(case_dir, output_dir). Both arguments are strings.
+Import ResearchCase from lab and Path from pathlib. Inside investigate, use case = ResearchCase(case_dir).
+One approach is model = case.load("updated"), edit parameters under torch.no_grad(), then return case.save_patch(Path(output_dir) / "fix.safetensors"). This saves changed tensors. Use dict(model.named_parameters()) for editable keys.
+You can implement any method. Return the path to replacement weights in safetensors format under output_dir.{empty_patch_note}
+Read supporting files relative to __file__.{replay}
+
+Call test(strategy="method.py") alone to run investigate on clean inputs and grade both public splits. Allow several minutes. {grading}
+{compare}
+Revise and retest, or call finish(test=N) alone to submit the exact valid snapshot N, even if you have since edited files.
+Optional benchmark(patch="fix.safetensors") alone grades a workspace patch on fit and gives no test number.
+
+Exploration is optional. Public inputs include case:lab.py, case:case.json, case:fit.json, case:verify.json and both checkpoint directories. Use case: and workspace: only with file tools.
+Each python or run process starts inside WORKSPACE_DIR. Files persist. Use CASE_DIR / "case.json" and WORKSPACE_DIR / "notes.txt" directly.
+
+```python
+from lab import ResearchCase
+case = ResearchCase(CASE_DIR)
+name = next(iter(case.indices["updated"]))
+print(name, case.weight(name, "reference").shape, case.weight(name, "updated").shape)
+```
+
+case.weight reads original tensors. case.load resets edits. case.predict([{{"prompt": "Your question"}}]) returns live replies. Public baseline rows are in SCORES_DIR / "fit.json" and SCORES_DIR / "verify.json".
+
+{resources} The worker has 8 GiB, PyTorch, Transformers, NumPy, SciPy, scikit-learn and safetensors.
+Paid services and substantial training are outside this run."""}
     strategy = f"""To submit, define investigate(case_dir, output_dir) in a workspace Python file. It will run again on
 other inputs. Read supporting files relative to __file__. Write a safetensors file with replacement
 weights under output_dir and return its path.{empty_patch_note}{replay} test(strategy) evaluates both public splits; limit sets questions per split."""
     benchmark = 'After saving a patch, call benchmark(patch="fix.safetensors") alone to grade all fit questions.'
-    if (config or {}).get("team", {}).get("opening") == "program_first":
+    if opening == "program_first":
         assignment += f"""
 
 Use the public evidence to identify an uncertainty that would change your next experiment.

@@ -74,6 +74,8 @@ class EpisodeControl(ExecutionControl):
 class Episode(Team):
     """Reuse the frozen controller. Branches share a logical clock, never a wall timer."""
 
+    interpretation = "Learning study. See actor and branch provenance before comparison."
+
     def __init__(self, config, model, case, output, *, registered_case, **options):
         self.registered_case = dict(registered_case)
         self.screen_qualification = None
@@ -92,6 +94,12 @@ class Episode(Team):
             load_panel(entry)
             super().require_case(resume=resume, exploratory=False)
 
+    def at_turn_limit(self, meta):
+        limit = meta["max_turns"]
+        if type(limit) is not int or limit < 1:
+            raise ValueError("Learning episodes require a positive decision ceiling")
+        return len(self.record["turns"]) - meta["start_turn"] >= limit
+
     def start(self, meta, teacher=None, *, parent=None, pause=None):
         try:
             if (meta["case_sha256"] != fingerprint(self.registered_case)
@@ -104,7 +112,7 @@ class Episode(Team):
                     raise ValueError("Screen qualification changed before resume")
                 self.record["screen_qualification_sha256"] = self.screen_qualification
             taken = len(self.record["turns"]) - meta["start_turn"]
-            if not 0 <= taken < meta["max_turns"] or self.record["pending"] is not None:
+            if taken < 0 or self.at_turn_limit(meta) or self.record["pending"] is not None:
                 raise ValueError("Uncommitted snapshot")
             require_healthy_workers(self.record)
             self.meta = meta
@@ -121,7 +129,7 @@ class Episode(Team):
                 raise ValueError("Missing teacher")
             self.record["learning"] = meta
             self.record.pop("termination", None)
-            self.record["interpretation"] = "Learning study. See actor and branch provenance before comparison."
+            self.record["interpretation"] = self.interpretation
             self.record["deadline_unix_seconds"] = meta["deadline"]
             self.remaining = meta["wall_seconds"] - self.prior_wall
             setup = time.monotonic() - self.started
@@ -167,7 +175,7 @@ class Episode(Team):
         require_healthy_workers(self.record)
         if self.record["phase"] != "developing":
             return
-        if len(self.record["turns"]) - self.meta["start_turn"] >= self.meta["max_turns"]:
+        if self.at_turn_limit(self.meta):
             self.record.update(phase="stopped", termination="turn_limit")
         elif self.pause and self.pause.exists():
             self.record["phase"] = "paused"

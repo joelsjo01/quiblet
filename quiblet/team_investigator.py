@@ -52,9 +52,9 @@ def team_tools(role="lead", config=None):
             params["oneOf"] = [{"required": ["command"]}, {"required": ["test"]}]
         if function["name"] == "test":
             function["parameters"]["properties"]["limit"] = {"type": "integer", "minimum": 1}
-            function["description"] = ("Run your saved strategy, validate the patch and return public scores and a test number. "
-                                       "Optional limit selects the first N questions of each public split. Omit for all. "
-                                       "An unchanged patch reuses previous test answers. Call alone.")
+            function["description"] = ("Run investigate(case_dir, output_dir) from your saved Python file. "
+                                       "Return public scores and a test number for scores(test=N) and finish(test=N). "
+                                       "Omit limit for both full splits, or select the first N per split. Call alone.")
         if function["name"] in ("write", "edit", "run", "test"):
             function["description"] = function["description"].replace(" Relative paths only.", "")
             function["description"] += " Use a workspace filename, workspace: alias or absolute workspace path."
@@ -75,8 +75,8 @@ def team_tools(role="lead", config=None):
         ("inspect_source", "Read the exact source executed by a python/run command, even if its workspace file has been edited or deleted.",
          {"command": ordinal, "offset": ordinal, "length": page}),
         ("publish", "Preserve a workspace text file as immutable evidence.", {"path": text, "description": text}),
-        ("terminal", "Run a local foreground command or pipeline. Use help for commands and syntax, $CASE_DIR for inputs"
-         + ("." if offline else ", research for web access."), {"command": text}),
+        ("terminal", "One foreground command or pipeline in the workspace. Use $CASE_DIR for inputs. "
+         "No cd, && or semicolons. Use python(code=...) for scripts or help for supported commands.", {"command": text}),
         ("find_output", "Search captured stdout or stderr for literal text.", {"command": ordinal,
          "stream": {"type": "string", "enum": ["stdout", "stderr"]}, "query": text, "offset": ordinal}),
     ]
@@ -103,11 +103,12 @@ def team_tools(role="lead", config=None):
             params["required"].remove("offset")
     split = {"type": "string", "enum": ["fit", "verify"]}
     benchmark_tools = [
-        ("scores", "Read saved public grades instantly. Default: fit summary. gains/losses compare original to updated. "
-         "failures shows wrong answers. For a patch result, fixes/newly_wrong compare updated to patched. "
-         "Use id or row for one question, behavior to filter, and offset/limit to page. For a long answer or grading rule, "
-         "give id and field (e.g. updated_answer or check), then page with offset. Full rows are in SCORES_DIR / rows_file.",
-         {"result": ordinal, "split": split, "behavior": text, "id": text, "row": ordinal, "field": text,
+        ("scores", "Read saved public grades. Use test=N for a valid strategy test, result=N for a benchmark, "
+         "or neither for baselines. Defaults to fit summary or the benchmark's split. "
+         "gains/losses compare original to updated, fixes/newly_wrong compare updated to candidate. "
+         "Filter by behavior, page with offset/limit. Use id or row for one question, field for one value. "
+         "When rows_file is present, Python can read SCORES_DIR / rows_file.",
+         {"test": ordinal, "result": ordinal, "split": split, "behavior": text, "id": text, "row": ordinal, "field": text,
           "view": {"type": "string", "enum": list(VIEWS)},
           "offset": ordinal, "limit": {"type": "integer", "minimum": 1, "maximum": MAX_PAGE_ROWS}}, []),
         ("benchmark", "Call alone with the saved patch path to grade all public fit questions. "
@@ -218,7 +219,7 @@ def validate_config(config):
     if (team.get("mode") != "solo" or config.get("research_policy") != "open_workspace"
             or config.get("research_provider") != "public_web"):
         raise ValueError("Expected the solo investigator with the public research workspace")
-    if team.get("opening", "current") not in ("current", "program_first"):
+    if team.get("opening", "current") not in ("current", "program_first", "workspace"):
         raise ValueError("Unknown investigator opening")
     if (set(team) - {"rebuild_prompt_tokens", "continuity", "opening"} != {"mode", "max_prompt_tokens", "context_rationale"}
             or type(team["max_prompt_tokens"]) is not int or team["max_prompt_tokens"] < 1
@@ -530,11 +531,17 @@ class Team:
             turns = self.record["turns"]
             continuity.compact_briefing(briefing, turns, turns[-1].get("patch_versions") if turns else {},
                                         track_patches=policy["track_patches"],
-                                        test_memory=continuity.test_memory_policy(policy, self.record, len(turns)))
+                                        test_memory=continuity.test_memory_policy(policy, self.record, len(turns)),
+                                        workspace_tests=self.record["tests"] if self.workspace_view else None)
         elif "device_context_tokens" in self.config:
             compact_briefing_refs(briefing)
         return [{"role": "system", "content": system_prompt(self.config)}, task,
                 {"role": "user", "content": "CURRENT INVESTIGATION\n" + json.dumps(briefing, ensure_ascii=False)}]
+
+    @property
+    def workspace_view(self):
+        team = self.config["team"]
+        return team.get("opening") == "workspace" and team.get("continuity", {}).get("track_patches", False)
 
     def context(self, role):
         key = role
@@ -548,7 +555,7 @@ class Team:
         if policy := team.get("continuity"):
             exchanges = continuity.history_view(exchanges, self.record["turns"], policy, now,
                                                 self.record["deadline_unix_seconds"],
-                                                max_turns=self.config.get("learning_max_turns"))
+                                                max_turns=self.config.get("learning_max_turns"), workspace=self.workspace_view)
         options = {"encode": self.encoders[key], "max_prompt_tokens": team["max_prompt_tokens"]}
         rebuild_target = team.get("rebuild_prompt_tokens")
         notices = self.notice_indices(role)
@@ -599,7 +606,7 @@ class Team:
             previous = {row["turn"]: row["observations"][0] for row in self.record["turns"]
                         if row["actions"] and row["actions"][0]["action"] == "benchmark"
                         and "result" in row["observations"][0]}
-            return lookup(self.output / "public-scores", action, previous)
+            return lookup(self.output / "public-scores", action, previous, self.record["tests"])
         if name == "benchmark":
             from .public_patch import run_patch_benchmark
             from .score_tools import benchmark_observation, candidate_file, candidate_rows
@@ -850,6 +857,9 @@ class Team:
                         self.save()
                         if self.record["phase"] != "developing":
                             feedback = {"status": "not_executed", "reason": "Session ended before dispatch"}
+                        elif event := self.control.poll():
+                            self.handle_control(event, turn, "dispatch")
+                            feedback = {"status": "not_executed", "reason": event["reason"]}
                         else:
                             try:
                                 feedback = self.execute(action, turn, role)
@@ -881,6 +891,11 @@ class Team:
                                      {"action": action, "observation": feedback, "role": role, "turn": turn})
                         self.record["pending"] = {"operation": "committing_turn", "turn": turn, "role": role}
                         self.save()
+                if self.workspace_view:
+                    # Preserve the version we actually observed, even across a pause or rebuild.
+                    if workspace_after is None:
+                        workspace_after = flow.tree_identity(self.workspace, skip_benchmark_cache=True)
+                    experiments["python_sources"] = {k: v for k, v in workspace_after.items() if k.endswith(".py")}
                 exchange = self.store.publish({"role": role, "turn": turn, "activation": activation,
                                                "messages": messages_out, **experiments},
                                               kind="exchange", producer=role, description=f"{role} turn {turn}, activation {activation}")

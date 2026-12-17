@@ -188,7 +188,35 @@ def _test_memory(observation, *, detailed):
     return memory
 
 
-def compact_briefing(briefing, turns, versions, *, track_patches, test_memory="current"):
+def _workspace(briefing, turns, tests):
+    """Compare entire Python trees, including helpers. Never read a live file during replay."""
+    sources = turns[-1]["python_sources"] if turns else {}
+    briefing["python_files"] = [name[:160] for name in sorted(sources)[:8]]
+    if len(sources) > 8:
+        briefing["more_python_files"] = len(sources) - 8
+    valid = [i for i, t in enumerate(tests) if t["valid"]]
+    briefing["valid_tests"] = len(valid)
+    # Keep two measured versions in view even after a string of failed revisions.
+    recent = set(valid[-2:])
+    for i in reversed(range(len(tests))):
+        if len(recent) >= 12:
+            break
+        recent.add(i)
+    briefing["tested_candidates"] = [
+        {"test": i, "strategy": tests[i]["strategy"][:160], "valid": tests[i]["valid"]} for i in sorted(recent)]
+    for candidate in briefing["tested_candidates"]:
+        if not candidate["valid"]:
+            continue
+        test = tests[candidate["test"]]
+        files = test["files"]
+        tested = {name: digest for name, digest in files.items() if name.endswith(".py")}
+        candidate.update(strategy_sha256_prefix=files[test["strategy"]][:12],
+                         patch_sha256_prefix=test["patch_sha256"][:12],
+                         strategy_matches=sources.get(test["strategy"]) == files[test["strategy"]],
+                         python_files_match=tested == sources)
+
+
+def compact_briefing(briefing, turns, versions, *, track_patches, test_memory="current", workspace_tests=None):
     """Keep immutable IDs in the archive and use command/result numbers in the live window."""
     briefing["activity"] = [[r["turn"], r["action"]] for r in briefing["activity"][-4:]]
     briefing["command_index"] = [{k: r[k] for k in ("command", "status")} for r in briefing["command_index"]]
@@ -199,8 +227,13 @@ def compact_briefing(briefing, turns, versions, *, track_patches, test_memory="c
                               "recall": note["artifact"]["id"]}
     for test in briefing["tested_candidates"]:
         test.pop("evidence")
+    if workspace_tests is not None:
+        _workspace(briefing, turns, workspace_tests)
     if test_memory != "current" and briefing["tested_candidates"]:
-        recent = {test["test"]: test for test in briefing["tested_candidates"][-2:]}
+        candidates = briefing["tested_candidates"]
+        # A failed revision should not evict the last two measurements.
+        measured = [test for test in candidates if test.get("valid")][-2:]
+        recent = {test["test"]: test for test in [*measured, candidates[-1]]}
         for turn in reversed(turns):
             obs = _test_result(turn)
             if obs and obs["test"] in recent:
@@ -213,7 +246,7 @@ def compact_briefing(briefing, turns, versions, *, track_patches, test_memory="c
         briefing["earlier_results"] = [s["result"] for s in samples[:-3][-12:]]
 
 
-def history_view(history, turns, policy, now, deadline, *, max_turns=None):
+def history_view(history, turns, policy, now, deadline, *, max_turns=None, workspace=False):
     """Annotate the rendered copy, never the canonical exchanges or action targets.
 
     Append one immutable time update per exchange. Reusing the *recorded* clocks
@@ -222,12 +255,25 @@ def history_view(history, turns, policy, now, deadline, *, max_turns=None):
     if len(history) != len(turns):
         raise ValueError("Continuity requires one committed exchange per turn")
     rendered, seen, measurements = [], set(), []
+    has_valid_test = reminded = False
     for i, exchange in enumerate(history):
         row = turns[i]
         stamp = now if i + 1 == len(turns) else turns[i+1]["context"]["presented_at"]
         update = {"turn": i + 1, "seconds_left": max(0, int(deadline - stamp))}
         if max_turns is not None:
             update["turns_left"] = max_turns - i - 1
+        if workspace:
+            before = turns[i-1]["python_sources"] if i else {}
+            after = row["python_sources"]
+            if before != after:
+                changed = sorted(k for k in before.keys() | after.keys() if before.get(k) != after.get(k))
+                update["python_files_changed"] = [k[:160] for k in changed[:8]]
+                if len(changed) > 8:
+                    update["more_changes"] = len(changed) - 8
+                if has_valid_test:
+                    update["version_note"] = "Earlier tests still select their frozen files. Test revisions separately."
+            if result := _test_result(row):
+                has_valid_test = has_valid_test or result["valid"]
         if policy["track_patches"]:
             if row.get("patch_changes"):
                 changes = {d["path"]: d["after"] for d in row["patch_changes"]}
@@ -253,12 +299,16 @@ def history_view(history, turns, policy, now, deadline, *, max_turns=None):
                 if key in seen:
                     repeated.append(j)
                 seen.add(key)
-        rendered.append({**exchange, "update": update, "keep_reasoning": policy["keep_reasoning"],
+        if workspace and repeated and not reminded and not has_valid_test and row["python_sources"]:
+            update["reminder"] = ("You revisited an unchanged page. No valid strategy test yet. "
+                                  "Use test on a saved investigate function when ready.")
+            reminded = True
+        rendered.append({**exchange, "update": update, "keep_reasoning": policy["keep_reasoning"], "workspace": workspace,
                          "repeated_reads": repeated})
     return rendered
 
 
-def compact_result(message, *, repeated):
+def compact_result(message, *, repeated, workspace=False):
     """Leave every full receipt in the evidence store, including any omitted text."""
     try:
         page = json.loads(message["content"])
@@ -269,6 +319,13 @@ def compact_result(message, *, repeated):
     reference = page.pop("evidence_artifact")["id"]
     page["recall"] = reference
     page.pop("execution_working_directory", None)
+    if workspace and message.get("name") == "test" and page.get("valid"):
+        # Preserve both splits, support and metric deltas. The saved observation
+        # still contains every behavior, and scores can page through the rows.
+        development = page["development"]
+        development["scores"] = {split: _test_counts(result["totals"])
+                                 for split, result in development["scores"].items()}
+        page["details"] = f'Use scores(test={page["test"]}, split="fit") or split="verify" for details.'
     if message.get("name") == "benchmark" and "split_questions" in page:
         # The full receipt is recallable. Keep one set of paired effects in view.
         page.pop("report_sha256", None)
@@ -282,6 +339,16 @@ def compact_result(message, *, repeated):
                 page[key].pop("sha256", None)
                 if not page[key].get("more") and page[key].get("text") == "":
                     page.pop(key)
+        if workspace and page.get("status") == "execution_error":
+            stream = page.get("stderr_tail") or page.get("stderr") or {}
+            error = stream.get("text", stream.get("excerpt_end", "")).rstrip().splitlines()
+            last = error[-1] if error else ""
+            if last.startswith("FileNotFoundError:"):
+                page["path_help"] = ('In Python use CASE_DIR / "case.json" for inputs. The working directory '
+                                     'is already WORKSPACE_DIR. Use "file.py" for a workspace file.')
+            elif any(key in last for key in ("builtins.safe_open", "builtins.PySafeSlice", "SafetensorError:")):
+                page["weight_help"] = ('For checkpoint tensors use case = ResearchCase(CASE_DIR) from lab. '
+                                       'Iterate names in case.indices["updated"] and call case.weight(name, "updated").')
     if repeated and len(page.get("text", "")) > 1600:
         text = page.pop("text")
         page.update(repeated_page=True, excerpt_start=text[:800], excerpt_end=text[-800:],

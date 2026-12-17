@@ -133,18 +133,20 @@ def _tree_safe(directory):
             raise ValueError("Staged files must be ordinary files/directories")
 
 
+def copy_asset(source_file, target_file):
+    """Prefer independent copy-on-write clones for large files on the local Mac."""
+    if os.stat(source_file).st_size >= 1024 ** 2 and platform.system() == "Darwin":
+        cloned = subprocess.run(["/bin/cp", "-c", os.path.abspath(source_file), os.path.abspath(target_file)],
+                                capture_output=True)
+        if cloned.returncode == 0:
+            return target_file
+    return shutil.copyfile(source_file, target_file)
+
+
 def copy_public_tree(source, destination):
     """Create an independent view without carrying a host directory's name or links."""
     _tree_safe(source)
-
-    def copy(source_file, target_file):
-        if os.stat(source_file).st_size >= 1024 ** 2 and platform.system() == "Darwin":
-            cloned = subprocess.run(["/bin/cp", "-c", source_file, target_file], capture_output=True)
-            if cloned.returncode == 0:
-                return target_file
-        return shutil.copyfile(source_file, target_file)
-
-    shutil.copytree(source, destination, copy_function=copy)
+    shutil.copytree(source, destination, copy_function=copy_asset)
 
 
 def _roots(workspace, readonly, output):
@@ -301,7 +303,7 @@ def _show_operand_types(error, source, workspace):
         print(f"At {Path(filename).name}:{selected.tb_lineno}, " + ", ".join(variables), file=sys.stderr)
 
 
-def _bootstrap(source, workspace, import_paths, case_directory=None):
+def _bootstrap(source, workspace, import_paths):
     # Do not call site.addsitedir: that would execute arbitrary .pth startup code.
     # -I -S excludes cwd, PYTHONPATH, user site, sitecustomize and venv .pth files.
     return "\n".join([
@@ -317,8 +319,8 @@ def _bootstrap(source, workspace, import_paths, case_directory=None):
         "_main = types.ModuleType('__main__')",
         f"_main.__file__ = {str(source)!r}",
         "sys.modules['__main__'] = _main",
-        *([f"_main.CASE_DIR = Path({str(case_directory)!r})",
-           f"_main.WORKSPACE_DIR = Path({str(workspace)!r})"] if case_directory is not None else []),
+        "if 'CASE_DIR' in os.environ: _main.CASE_DIR = Path(os.environ['CASE_DIR'])",
+        "if 'WORKSPACE_DIR' in os.environ: _main.WORKSPACE_DIR = Path(os.environ['WORKSPACE_DIR'])",
         "if 'SCORES_DIR' in os.environ: _main.SCORES_DIR = Path(os.environ['SCORES_DIR'])",
         "try:",
         f"    exec(compile(_source, {str(source)!r}, 'exec'), _main.__dict__)",
@@ -361,7 +363,7 @@ def execute(source, workspace, *, readonly, output, interpreter=".venv/bin/pytho
     ``control`` supplies host cancellation and an optional whole-session deadline.
     A consumed operation interrupt returns normally, allowing a revised command.
     An optional caller-supplied case_directory must be one of the readonly roots;
-    it exposes CASE_DIR and WORKSPACE_DIR Path constants, without loading a model.
+    it exposes CASE_DIR and WORKSPACE_DIR as Path constants and environment variables.
 
     CPU seconds cover this call's child processes, including its interpreter
     probe. Executions are serialized here so these counters do not overlap other
@@ -446,6 +448,11 @@ def _execute(source, workspace, readonly, output, interpreter, seconds, rss_limi
                        "TRANSFORMERS_OFFLINE": "1", "MPLCONFIGDIR": str(workspace / ".cache/matplotlib"),
                        "OMP_NUM_THREADS": "4", "OPENBLAS_NUM_THREADS": "4", "MKL_NUM_THREADS": "4",
                        "VECLIB_MAXIMUM_THREADS": "4", "TOKENIZERS_PARALLELISM": "false", "JOBLIB_MULTIPROCESSING": "0"}
+        # All entry points see the same validated paths, including imported helpers.
+        if case_directory is not None:
+            environment["CASE_DIR"] = str(case_directory)
+        if terminal or case_directory is not None:
+            environment["WORKSPACE_DIR"] = str(workspace)
         if scores_directory is not None:
             environment["SCORES_DIR"] = str(scores_directory)
         with tempfile.TemporaryDirectory(prefix="quiblet-research-bootstrap-") as temporary:
@@ -460,10 +467,9 @@ def _execute(source, workspace, readonly, output, interpreter, seconds, rss_limi
                         "resource.setrlimit(resource.RLIMIT_NOFILE, (1024, 1024))\n"
                         + inspect.getsource(workspace_terminal.run_stage)
                         + f"\nrun_stage({stages!r}, {all_programs!r}, "
-                          f"{[str(p) for p in [workspace, *paths]]!r}, {str(workspace)!r}, "
-                          f"{str(case_directory) if case_directory else None!r})\n")
+                          f"{[str(p) for p in [workspace, *paths]]!r})\n")
             else:
-                code = _bootstrap(worker_source, workspace, paths, case_directory)
+                code = _bootstrap(worker_source, workspace, paths)
             bootstrap.write_text(code)
             (output / "bootstrap.py").write_bytes(bootstrap.read_bytes())
             result["bootstrap_sha256"] = digest(output / "bootstrap.py")

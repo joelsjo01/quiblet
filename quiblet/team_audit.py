@@ -525,9 +525,11 @@ def _briefing_contents(directory, record, row, briefing, replay, config, recover
             "message": "The supervisor detected repetition on the last turn. Use recall on the evidence ID for details."}
     if policy := config["team"].get("continuity"):
         previous = record["turns"][:turn]
+        workspace = config["team"].get("opening") == "workspace" and policy["track_patches"]
         continuity.compact_briefing(expected, previous, previous[-1].get("patch_versions") if previous else {},
                                     track_patches=policy["track_patches"],
-                                    test_memory=continuity.test_memory_policy(policy, record, turn))
+                                    test_memory=continuity.test_memory_policy(policy, record, turn),
+                                    workspace_tests=record["tests"][:len(replay.tests)] if workspace else None)
         _require(actual["snapshot_unix_seconds"] == row["context"]["presented_at"],
                  "Investigation briefing clock differs")
     elif "device_context_tokens" in config:
@@ -644,7 +646,8 @@ class _Replay:
                 action = {**action, field: _workspace_path(historical_workspace, action[field])}
             if name == "scores":
                 from .score_tools import lookup
-                _require(public == lookup(self.directory / "public-scores", action, self.benchmarks),
+                prior_tests = self.record["tests"][:len(self.tests)]
+                _require(public == lookup(self.directory / "public-scores", action, self.benchmarks, prior_tests),
                          "Score lookup differs from the saved public evidence")
             elif name == "benchmark":
                 from .score_tools import benchmark_observation, candidate_file, candidate_rows
@@ -859,6 +862,10 @@ def verify_session(directory, *, control=None):
             if test.get("valid"):
                 _file(directory, test["patch"])
                 flow.select_test(tests, index)
+                report = gen.read(_file(directory, receipt.with_name("development.json")))
+                _require(report == test["development"] and report["patch"]["sha256"] == test["patch_sha256"]
+                         and report["private_sha256"] == record["private_sha256"],
+                         "Investigation public test measurement differs from the original case or patch")
         histories = {role: [] for role in ROLES}
         encoders, seen_exchanges = {}, set()
         replay = _Replay(directory, record, store, config)
@@ -889,12 +896,13 @@ def verify_session(directory, *, control=None):
                 encoders[key] = load_encoder(request["model_directory"], config, tools)
             previous = histories[role]
             policy = config["team"].get("continuity")
+            workspace = config["team"].get("opening") == "workspace" and policy and policy["track_patches"]
             if policy:
                 now = row["context"]["presented_at"]
                 _require(type(now) in (float, int) and math.isfinite(now), "Invalid presentation timestamp")
                 previous = continuity.history_view(previous, record["turns"][:index], policy, now,
                                                     record["deadline_unix_seconds"],
-                                                    max_turns=config.get("learning_max_turns"))
+                                                    max_turns=config.get("learning_max_turns"), workspace=workspace)
             _require(row["context"]["max_prompt_tokens"] == config["team"]["max_prompt_tokens"],
                      "Investigation working-context budget differs")
             recovery = seen_recoveries[-1] if seen_recoveries else None
@@ -923,6 +931,19 @@ def verify_session(directory, *, control=None):
                 replay.call(action, observation, index)
             if policy and policy["track_patches"]:
                 _audit_experiments(directory, record["turns"][:index], row, exchange)
+            if workspace:
+                sources = row["python_sources"]
+                _require(exchange.pop("python_sources", None) == sources
+                         and all(name.endswith(".py") and ".." not in Path(name).parts and not Path(name).is_absolute()
+                                 and len(digest) == 64 and all(c in "0123456789abcdef" for c in digest)
+                                 for name, digest in sources.items()), "Python source inventory differs")
+                if not any(a["action"] in continuity.WRITERS for a in row["actions"]):
+                    _require(sources == (record["turns"][index - 1]["python_sources"] if index else {}),
+                             "Python files changed without a writer")
+                if row["actions"] and row["actions"][0]["action"] == "test" and row["observations"][0].get("valid"):
+                    files = record["tests"][row["observations"][0]["test"]]["files"]
+                    _require(sources == {k: v for k, v in files.items() if k.endswith(".py")},
+                             "Tested Python files differ from recorded workspace")
             _require(set(exchange) == {"role", "turn", "activation", "messages"},
                      "Unexpected investigation exchange metadata")
             histories[role].append({"id": metadata["id"], "messages": messages,
