@@ -1,6 +1,6 @@
 # Training Bonsai to repair unfamiliar models
 
-**Stage 4 · 18 December 2026.** Train Bonsai to write and revise its own repair programs. Start on the 16 GB M4 with verified demonstrations and corrections at the points where Bonsai gets stuck. Then test whether learning from the consequences of its own decisions improves unaided repairs. The original packed weights stay frozen. The [local code](../quiblet/learning) now trains separate adapters, runs the teacher and student tool loops, and independently checks submissions. Adapter checks so far used constructed cases. The [first natural candidate](#smollm2-decision-on-18-december) was inconclusive. [Qwen3 discovery](#arithmetic-discovery-on-qwen3) identified a possible arithmetic trade-off for [independent confirmation](#does-multiplication-specialization-damage-addition). No hosted teacher call or paid compute was used.
+**Stage 4 · 18 December 2026.** Train Bonsai to write and revise its own repair programs. Start on the 16 GB M4 with verified demonstrations and corrections at the points where Bonsai gets stuck. Then test whether learning from the consequences of its own decisions improves unaided repairs. The original packed weights stay frozen. The [local code](../quiblet/learning) now trains separate adapters, runs the teacher and student tool loops, and independently checks submissions. Adapter checks so far used constructed cases. The [first natural candidate](#smollm2-decision-on-18-december) was inconclusive. [Qwen3 arithmetic](#first-qualified-training-case) qualified for training. A [file path specialist](#choosing-a-repair-for-file-paths) offers a possible contrast. No hosted teacher call or paid compute was used.
 
 **First milestone.** A reloadable Bonsai adapter independently improves recovery on a separate development update while satisfying preset gain-retention and damage limits. Give frozen Bonsai the same improved workspace, information and budget. A higher submission rate is useful, but cannot establish better repairs. One success establishes feasibility. Transfer requires repeated evidence across unrelated updates.
 
@@ -720,6 +720,58 @@ Local registration SHA-256 is `bd23c7b464d4eeac4a0d38714aef492c4dea61bc234997132
 out=artifacts/carry-qualification
 receipt=$(.venv/bin/python -m tools.carry_case register "$out")
 .venv/bin/python -u -m tools.carry_case run "$out" --registration-sha256 "$receipt"
+```
+
+### First qualified training case
+
+The [Qwen3 run](../artifacts/carry-qualification-20261218/result.json) completed in 6,022 seconds. Both panels passed. On the [public panel](../artifacts/carry-qualification-20261218/controls/selection.json), blends with 25%, 50% and 75% original weights recovered 21, 41 and 121 of 139 lost additions. Only the last cleared the full contract. The public choice was frozen before comparing patches on the [independent training panel](../artifacts/carry-qualification-20261218/controls/controls.json).
+
+| Independent measure | Specialist unchanged | Full rollback | Selected blend |
+| --- | ---: | ---: | ---: |
+| Lost additions recovered | 0/135 | 135/135 | 123/135 |
+| Multiplication gains retained | 114/114 | 0/114 | 103/114 |
+| Previously stable answers damaged | 0/826 | 0/826 | 17/826 |
+
+The blend gave 205/224 correct products and 209/224 correct additions with a hundreds carry. All 1,090 numerical successes across the four tasks also used a single box. It made 34 previously correct specialist answers wrong, including the 17 stable answers. The stable-damage denominator excludes newly gained answers. Recovery is specific to this prompt distribution.
+
+The [teacher](../artifacts/carry-qualification-20261218/demonstration/study.json) reproduced the selected weights and result. The audit admitted five actions with 297 labeled tokens, ending each at EOS. The teacher was given the winning fraction. This verifies program execution and submission. It supplies no evidence yet of learned diagnosis, unaided search or RL improvement. The original code for the registered run is at `628feed`. After extracting the [shared runner](../tools/catalog_study.py), regrading reproduced both qualification records exactly and the existing teacher still passed admission.
+
+## Choosing a repair for file paths
+
+**Question.** Can we find a second real update where copying the Qwen3 blend would discard the useful change? The [path normalizer](https://huggingface.co/ishaanranjan/slm-agent-path-normalizer-smollm2-360m) shares a parent with the excluded JSON repair model. It is a different full fine-tune. Both belong only in training. The [upstream project](https://github.com/IshaanAyaan/slm-agents) uses noisy paths and a shortlist. We ask for a dotted import to be resolved to a listed file, or for a literal JSON record to be copied. A deterministic program can solve these deliberately narrow tasks by converting separators only when asked. This case tests selective weight repair. It cannot establish the value of an LLM for path handling.
+
+### Pilot evidence
+
+An exploratory [joblib probe](../artifacts/path-discovery-20261218/tmpisc3hnkf/results.json) compared eight instructions on 12 modules. A [second probe](../artifacts/path-discovery-20261218/tmpc54x9kcr/results.json) used Dask, Sphinx and plotnine. Copying after seeing the candidate list left 22 of 24 copies correct, while a standalone JSON copy request left only 10 correct. Of 14 failed standalone copies, 13 failed the expected schema. Treat this as a contract failure. We cannot infer loss of knowledge of a path. Mixed-integer table lookups were weak at 8 and 10 correct out of 24, often repeating 1. Four-digit years gave a more usable reading check. The [year pilot](../artifacts/path-discovery-20261218/tmpkohat533/results.json) compared three presentations of the same 32 lookups. Keep the table. These choices used discovery results, so exclude all pilot packages and pages.
+
+| [Discovery method](../artifacts/path-discovery-20261218/tmp7d24kde5/blended.json) | Resolve /24 | Copy /24 | Year /32 |
+| --- | ---: | ---: | ---: |
+| Original | 0 | 23 | 24 |
+| Specialist | 19 | 10 | 23 |
+| 25% original weights | 19 | 22 | 23 |
+| 50% original weights | 7 | 24 | 24 |
+| 75% original weights | 0 | 24 | 24 |
+
+The pilot endpoints used width 24 and blends used width six. The [registered study](../artifacts/path-qualification-20261218/registration.json) matches width six and queue order for all arms, requires token-level calibration and selects solely on fresh public examples. The [small preflight](../artifacts/path-discovery-20261218/preflight.log) reproduced both endpoints on both panels in 24 comparisons using pilot questions only. Even if different blend fractions win, a simple grid search may still solve both cases. Keep that search as a baseline.
+
+### Registered study
+
+- Freeze [checkpoint and wheel identities](../configs/smollm2_paths.json) and the [parent receipt](../configs/smollm2_json.json). The [generator](../tools/path_questions.py) reads filenames only from [PyPI](https://docs.pypi.org/api/json/) wheels. Assign whole packages to one panel and partition before sampling. Use each module once, including distractors. Balance the six target positions and two tasks per package. Use distinct opaque question IDs preassigned to catalog partitions.
+- Measure 216 resolutions, 216 copies and 300 four-row year questions per panel. Use five packages in each measured panel. Reserve 48, 48 and 96 additional questions per panel from separate packages and pages. Never run these reserves during training. Interpret family bounds as screening criteria under shared templates and packages. They do not measure uncertainty across repositories.
+- The [guard](../tools/table_guard.py) uses the [WikiSQL training tables](https://github.com/salesforce/WikiSQL) with year-related headers and four distinct labels and years. Exclude prior WikiSQL pilots, all SQuAD training titles and both new table pilots. Use one lookup per distinct page ID, title and four-pair relation. Balance target positions. This measures a narrow reading skill. Check the standard 349 public questions across 16 tasks separately for broader effects. Keep that report outside training, selection and qualification.
+- Use native matched prompts, greedy FP16, 64 generated tokens and a required stop. The [grader](../tools/grade_paths.py) requires exactly one JSON field named `path` with the exact string value, or the exact four-digit year. Reject duplicate keys. Record truncation, invalid outputs and wrong values separately. Apply the same 10-point paired change bounds, 70% gain-task accuracy floor, 60% guard accuracy floor and 15% guard loss ceiling as the arithmetic study. Stop on failure or uncertainty on either panel.
+- Compare unchanged weights, rollback and the public choice from the three blends. Require at least 30% copy recovery and 70% gain retention, continued gain and accuracy, at most 25% new resolution losses, 15% new losses on either other task and 5% observed damage to stable answers. Replay the public choice through the offline teacher. Only successful verified demonstrations supply labels. No optimizer runs.
+
+Registration SHA-256 is `e6958d49d1cebf62a324eaea87e05f1835a0e903573b10df1b034d31540cfdc7`. To reproduce locally in a fresh directory, use the standard environments and public catalog.
+
+```sh
+.venv/bin/python -m tools.path_case fetch
+out=artifacts/path-qualification
+receipt=$(.venv/bin/python -m tools.path_case register "$out")
+.venv/bin/python -u -m tools.path_case run "$out" --registration-sha256 "$receipt"
+.venv-mlx/bin/python -m quiblet screen artifacts/qwen05b-baseline artifacts/path-screen \
+  --original data/cache/targets/SmolLM2-360M-Instruct \
+  --updated data/cache/targets/slm-agent-path-normalizer-smollm2-360m
 ```
 
 ## Reinforcement learning from executed repairs

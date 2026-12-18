@@ -6,16 +6,15 @@ import json
 from pathlib import Path
 import random
 import shutil
-import subprocess
 import tempfile
 import time
 
 from quiblet import checkpoint_screen as io, investigator, screen_selection
 from quiblet.cases import digest, publish_json, read_json, write_json
-from quiblet.learning import batches, cases, comparison, plan, study
 from quiblet.learning.assessment import endpoint_checks, score_outcomes
 from quiblet.supervision import fingerprint
-from tools import arithmetic, arithmetic_screen as discovery, blend_demo, fetch_specialization as fetch, grade_boxes
+from tools import arithmetic, arithmetic_screen as discovery, blend_demo, catalog_study
+from tools import fetch_specialization as fetch, grade_boxes
 
 ROOT = io.ROOT
 SEED = 2026121801
@@ -131,7 +130,7 @@ def _models(stage, rows):
 
 
 def _sources():
-    paths = [Path(__file__), Path(blend_demo.__file__), Path(grade_boxes.__file__),
+    paths = [Path(__file__), Path(catalog_study.__file__), Path(blend_demo.__file__), Path(grade_boxes.__file__),
              blend_demo.CONFIG, ROOT / "requirements.lock"]
     return {**discovery._sources(), **{str(p.relative_to(ROOT)): digest(p) for p in paths}}
 
@@ -175,22 +174,12 @@ def register(output):
         stage.rename(output)
 
 
-def measure(output, name):
-    store = output / f"measure-{name}"
-    store.mkdir()
-    subprocess.run([str(ROOT / ".venv-mlx/bin/python"), "-u", "-m", "quiblet", "screen",
-                    str(output / f"catalog-{name}"), str(store)], cwd=ROOT, check=True)
-    session, = store.glob("*/screen")
-    return session
+measure = catalog_study.measure
 
 
 def registry(output, public, independent):
-    fields = cases.prepare_panel(public.parent / "cases/update", output / "panel.json", split="train",
-                                 max_stable_damage=STABLE_LIMIT, screen=independent, contract=CONTRACT)
-    record = {"version": 1, "cases": [{**LABELS, **fields}]}
-    entry = cases.get_case(record, LABELS["id"])
-    publish_json(output / "registry.json", record)
-    return entry
+    return catalog_study.registry(output, public, independent, {
+        "labels": {**LABELS, "split": "train"}, "contract": CONTRACT, "max_stable_damage": STABLE_LIMIT})
 
 
 def qualify(pairs):
@@ -258,58 +247,9 @@ def _pairs(session, prompt_hash):
         yield row, *records
 
 
-def _run(output, registration):
-    result, sessions = {}, {}
-    for name in ("public", "independent"):
-        sessions[name] = measure(output, name)
-        outcome = qualify(_pairs(sessions[name], registration["prompts"][name]))
-        publish_json(output / f"{name}-qualification.json", outcome)
-        result[name] = outcome["status"]
-        print(name, "qualification", result[name], flush=True)
-        if result[name] != "pass":
-            return result
-
-    entry = registry(output, **sessions)
-    print("Both panels qualified. Comparing unchanged, rollback and blends.", flush=True)
-    report = comparison.compare_controls(entry, output / "controls", FRACTIONS)
-    path = output / "controls/selection.json"
-    if digest(path) != report["selection_sha256"]:
-        raise ValueError("Public selection changed")
-    selection = read_json(path)
-    chosen = selection["public"][selection["choices"]["blend"]]
-    fraction = chosen["reference_fraction"]
-    result["controls"] = {k: {field: row[field] for field in ("reference_fraction", "status", "success", "objective")}
-                          for k, row in report["results"].items()}
-    print("Replaying the public-selected blend with a scripted teacher", flush=True)
-    publish_json(output / "teach.json", registration["demonstrations"][str(fraction)])
-    demo = study.run(plan.resolve(output / "teach.json"), output / "demonstration")["blend"]
-    if demo["grade"]["replayed"]:
-        control = report["results"]["blend"]
-        if any(demo["grade"][k] != control[k] for k in ("status", "success", "objective", "checks")):
-            raise ValueError("Replayed demonstration disagrees with the frozen baseline")
-    examples, _ = batches.supervised([demo], investigator.BONSAI_DIRECTORY)
-    result["demonstration"] = {"reference_fraction": fraction, "status": demo["grade"]["status"],
-                               "success": demo["grade"]["success"], "replayed": demo["grade"]["replayed"],
-                               "examples": len(examples), "labels": sum(sum(e["mask"]) for e in examples)}
-    return result
-
-
 def execute(output, expected):
-    path = output / "registration.json"
-    registration = read_json(path)
-
-    def verify():
-        if (digest(path) != expected or read_json(path) != registration or _sources() != registration["sources"]
-                or _inputs(output) != registration["inputs"]):
-            raise ValueError("Registration, code or inputs changed")
-
-    verify()
-    start = time.monotonic()
-    publish_json(output / "started.json", {"registration_sha256": expected, "started_unix": time.time()})
-    result = _run(output, registration)
-    verify()
-    publish_json(output / "result.json", {**result, "wall_seconds": time.monotonic() - start})
-    return result
+    return catalog_study.execute(output, expected, sources=_sources, inputs=_inputs,
+                                 qualify=lambda session, prompt_hash: qualify(_pairs(session, prompt_hash)))
 
 
 if __name__ == "__main__":

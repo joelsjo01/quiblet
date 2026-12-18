@@ -2,11 +2,13 @@
 
 **18 December 2026.** The [24-hour public run](04-training-research.md#decision-after-the-full-day) finished at the deadline with 441 completed decisions, no formal test and no submission. The completion audit passed. The integrated workspace is the standard for matched investigator comparisons. Keep TactLM as exposed development evidence.
 
-**Completed.** The [SmolLM2 candidate](04-training-research.md#smollm2-decision-on-18-december) did not qualify. Its reading-loss upper bound reached 16.20% against the 15% limit. Keep the case out of training and leave its reserved data sealed.
+**One training case qualified.** The [Qwen3 arithmetic case](04-training-research.md#first-qualified-training-case) passed both panels. A 75% reference blend passed independent checking and scripted replay. Keep the [SmolLM2 JSON repair update](04-training-research.md#smollm2-decision-on-18-december) excluded. Its original study remains inconclusive.
 
-**Current experiment.** [Qwen3 discovery](04-training-research.md#arithmetic-discovery-on-qwen3) found 19 numerical losses and one gain in 30 additions with only a hundreds carry. [Test the pattern](04-training-research.md#does-multiplication-specialization-damage-addition) on fresh operands. Read `artifacts/carry-qualification-20261218/run.log`, `public-qualification.json` and `result.json`. A failed or inconclusive public result stops the queue. Only a second pass on an independent training panel allows conventional controls and one scripted replay. Keep the original format scores. No API call or optimizer step.
+**Current experiment.** [SmolLM2 file paths](04-training-research.md#choosing-a-repair-for-file-paths) tests a separate update on fresh packages. Read `artifacts/path-qualification-20261218/run.log`, `result.json` and the qualification records. Check the public blend comparison and, if available, the independent outcome. Use the separate 16-task screen for diagnostics only. If this case qualifies, seek an unrelated development update. Avoid counting a scripted choice of fraction as evidence of autonomous investigation.
 
 **Before learning.** Qualify two contrasting training cases and an unrelated development case with fresh panels. Freeze a joint registry. Compare unchanged weights, rollback and a public-selected blend. Collect verified corrections where the student stalls. Compare frozen, supervised, paired RL and same-draw supervised refitting. Skip RL when fewer than two training cases yield distinct eligible rewards. Keep the 1.5B benchmark on hold and final cases sealed. Hosted teaching and substantial training still need explicit authorization.
+
+**Notify the user before each training phase.** When two contrasting training cases and an unrelated development case qualify, tell the user in chat that supervised training review can begin. Review the examples, data separation, baseline and proposed settings before training. Before RL, notify the user again and review the supervised results, reward reliability, alternative methods and matched comparisons. Explain what passed, what remains uncertain and what the proposed run would teach us.
 
 ## Historical development evidence
 
