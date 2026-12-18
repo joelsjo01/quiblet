@@ -22,6 +22,11 @@ MODELS = ROOT / "data/cache/targets"
 WIKI = BENCH / "wiki.tar.bz2"
 SQUAD = BENCH / "squad-train-v1.1.json"
 SEED = 2026121802
+PACK = "paths"
+GAIN = "resolve"
+COPY_LOSS = .15
+YEAR_FLOOR = .60
+MAX_TOKENS = 64
 SIZES = {"resolve": 216, "copy": 216, "year": 300}
 RESERVE = {"resolve": 48, "copy": 48, "year": 96}
 YEAR_FIELDS = {"Year", "Season", "Founded", "First elected", "Date", "Established", "Built",
@@ -35,8 +40,8 @@ def wheel_path(pin):
     return BENCH / "path-sources" / Path(pin["url"]).name
 
 
-def models(*, download=False):
-    pins = {"original": read_json(fetch.MANIFEST)["original"], "updated": read_json(PINS)["updated"]}
+def models(*, download=False, manifest=PINS):
+    pins = {"original": read_json(fetch.MANIFEST)["original"], "updated": read_json(manifest)["updated"]}
     result = {}
     for role, pin in pins.items():
         path = MODELS / pin["source"].split("/")[-1]
@@ -47,11 +52,12 @@ def models(*, download=False):
     return result
 
 
-def retrieve():
-    models(download=True)
+def retrieve(*, models_manifest=PINS, wheels_manifest=PINS, extra=()):
+    models(download=True, manifest=models_manifest)
     assets = [(SQUAD, reading_guard.SQUAD_URL, fetch.SQUAD),
-              (WIKI, table_guard.WIKISQL_URL, {"bytes": 26164664, "sha256": table_guard.WIKISQL_SHA256})]
-    assets.extend((wheel_path(pin), pin["url"], pin) for pin in read_json(PINS)["wheels"].values())
+              (WIKI, table_guard.WIKISQL_URL, {"bytes": 26164664, "sha256": table_guard.WIKISQL_SHA256}),
+              *extra]
+    assets.extend((wheel_path(pin), pin["url"], pin) for pin in read_json(wheels_manifest)["wheels"].values())
     for path, url, pin in assets:
         if not path.exists() and not path.is_symlink():
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -112,11 +118,11 @@ def _years():
     return by_position
 
 
-def _slots(panel, split):
+def _slots(panel, split, *, pack=PACK, seed=SEED):
     """Allocate opaque catalog IDs for preassigned partitions, independent of questions."""
     for i in count():
-        key = fingerprint(["path-slot", SEED, panel, split, i])[:24]
-        draw = hashlib.sha256(("quiblet-dev-v1/paths/" + key).encode()).digest()
+        key = fingerprint(["path-slot", seed, panel, split, i])[:24]
+        draw = hashlib.sha256(f"quiblet-dev-v1/{pack}/{key}".encode()).digest()
         if (int.from_bytes(draw[:4], "big") % 3 == 0) == (split == "development"):
             yield key
 

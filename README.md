@@ -203,6 +203,6 @@ The [integrated workspace](docs/04-training-research.md#decision-after-the-full-
 
 [Qwen3 arithmetic](docs/04-training-research.md#first-qualified-training-case) is the first qualified natural training case. A conventional blend recovered 123 of 135 lost additions, preserved 103 of 114 multiplication gains and damaged 17 of 826 previously stable answers. The scripted teacher reproduced it. Bonsai has yet to find this repair independently.
 
-The [SmolLM2 JSON repair update](docs/04-training-research.md#smollm2-decision-on-18-december) remains excluded after an inconclusive reading check. A [different update](docs/04-training-research.md#choosing-a-repair-for-file-paths) tests whether the best blend changes when a file lookup specialist starts rewriting records it should copy.
+The [file lookup specialist](docs/04-training-research.md#file-path-result) resolved only 76 of 216 paths. The original [SmolLM2 JSON study](docs/04-training-research.md#smollm2-decision-on-18-december) was inconclusive. A [new study](docs/04-training-research.md#can-the-json-specialist-preserve-reading) tests that JSON update on fresh software packages and 300 reading questions per panel. Both updates remain outside training.
 
 [Research plan](docs/PROJECT.md) · [Next experiment](docs/next_task.md) · [Earlier findings](docs/lessons.md) · [Training study](docs/04-training-research.md)

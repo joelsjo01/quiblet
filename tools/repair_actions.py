@@ -23,6 +23,30 @@ _LOCK = Path(__file__).resolve().parents[1] / "requirements.lock"
 _REQUEST = "Repair the malformed tool call and return only the corrected JSON.\nBroken reply:\n"
 
 
+def read_payload(name, data):
+    """Request the first public definition, leaving space for both quotes and EOS."""
+    definitions = (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)
+    symbol = next((node for node in ast.parse(data).body if isinstance(node, definitions)
+                   and not node.name.startswith("_")), None)
+    if symbol is None:
+        return None
+    answer = {"action": "READ", "path": name, "offset": symbol.lineno - 1, "limit": 40}
+    if len(json.dumps(answer).encode()) + 4 < 96:
+        return answer
+
+
+def repair_prompt(answer):
+    damaged = json.dumps(answer).replace('"path"', 'path').replace(', "limit"', ' "limit"')
+    return _REQUEST + damaged
+
+
+def copy_task(answer):
+    obj = dict(answer, offset=str(answer["offset"]), limit=str(answer["limit"]))
+    prompt = ("Copy the following JSON exactly. Preserve all types, including quoted numbers. "
+              "Output only JSON.\n" + json.dumps(obj))
+    return prompt, obj
+
+
 def _actions(package, version):
     wheel = distribution(package)
     if wheel.version != version:
@@ -43,20 +67,12 @@ def _actions(package, version):
         if (not file.hash or file.hash.mode != "sha256"
                 or urlsafe_b64encode(digest.digest()).decode().rstrip("=") != file.hash.value):
             raise ValueError(f"Module differs from its wheel record: {name}")
-        definitions = (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)
-        symbol = next((node for node in ast.parse(data).body if isinstance(node, definitions)
-                       and not node.name.startswith("_")), None)
-        if symbol is None:
+        answer = read_payload(name, data)
+        if answer is None:
             continue
-        answer = {"action": "READ", "path": name, "offset": symbol.lineno - 1, "limit": 40}
-        rendered = json.dumps(answer)
-        # ASCII bytes upper-bound SmolLM2 byte-level BPE. Leave one token for EOS.
-        if len(rendered.encode()) + 4 >= 96:  # Both integers can also be quoted.
-            continue
-        damaged = rendered.replace('"path"', 'path').replace(', "limit"', ' "limit"')
         key = sha256(name.encode()).hexdigest()[:20]
         yield {"id": "q-" + key, "family": "module-" + key, "behavior": "tool_json",
-               "prompt": _REQUEST + damaged, "check": {"kind": "json", "answer": answer},
+               "prompt": repair_prompt(answer), "check": {"kind": "json", "answer": answer},
                "source": {"dataset": package, "version": version, "row": name, "sha256": digest.hexdigest()}}
 
 
@@ -89,10 +105,7 @@ def paired_tasks(sizes):
         # to opposite tasks. Each package contributes equally, up to one row.
         rows.sort(key=lambda r: (r["source"]["dataset"], r["id"]))
         for row in rows[1::2]:
-            obj = row["check"]["answer"]
-            obj.update(offset=str(obj["offset"]), limit=str(obj["limit"]))
-            row.update(behavior="record_copy", prompt=(
-                "Copy the following JSON exactly. Preserve all types, including quoted numbers. "
-                "Output only JSON.\n" + json.dumps(obj)))
+            prompt, row["check"]["answer"] = copy_task(row["check"]["answer"])
+            row.update(behavior="record_copy", prompt=prompt)
         rows.sort(key=lambda r: sha256(("presentation/" + r["id"]).encode()).digest())
     return partitions

@@ -1,0 +1,175 @@
+{
+  "wheels": {
+    "boto3": {
+      "bytes": 140979,
+      "panel": "independent",
+      "per_task": 14,
+      "sha256": "814c585630223140830d721bfcf989db9fa508392c72bf13238f9bf370131d26",
+      "split": "development",
+      "url": "https://files.pythonhosted.org/packages/0c/5d/f67126dbd8d4792f6d99c1bb4cb74c0796b8a07dcb34da966aa10c595d8f/boto3-1.45.3-py3-none-any.whl",
+      "version": "1.45.3"
+    },
+    "datasets": {
+      "bytes": 608276,
+      "panel": "public",
+      "per_task": 24,
+      "sha256": "4be9e2882caaf5db13eadc39e93f3da2a995187b99acebac1595bf6c58dfa927",
+      "split": "development",
+      "url": "https://files.pythonhosted.org/packages/ae/22/c92c96de701dd7441f553adaaa480801ff3d37575486ef82df651a45f0ec/datasets-5.2.0-py3-none-any.whl",
+      "version": "5.2.0"
+    },
+    "docutils": {
+      "bytes": 635073,
+      "panel": "public",
+      "per_task": 10,
+      "sha256": "6a1fd7a2f948c0f79c004e7667a1e33a7bd201c3eacdcdede797bf5d5ac23d57",
+      "split": "development",
+      "url": "https://files.pythonhosted.org/packages/47/c2/147f3302953496a8cd6e4ae53f51b8d1633e684f3bf2f298507a7e9cf5eb/docutils-0.23.2-py3-none-any.whl",
+      "version": "0.23.2"
+    },
+    "fastapi": {
+      "bytes": 165471,
+      "panel": "public",
+      "per_task": 10,
+      "sha256": "8e53f25ff06f116f30b2478938bce798b8456b2c0ae0d3ef91939ae423226fcb",
+      "split": "heldout",
+      "url": "https://files.pythonhosted.org/packages/5e/96/f77bb3a0a3fdaa6877bbe4cebf2b9792e495a267c3ded1483fe73f296b58/fastapi-0.168.3-py3-none-any.whl",
+      "version": "0.168.3"
+    },
+    "nbconvert": {
+      "bytes": 266361,
+      "panel": "public",
+      "per_task": 12,
+      "sha256": "c4162cfa558ac93d9db35accbb5cf0519ec535e68815330a0953223fea8ed46d",
+      "split": "heldout",
+      "url": "https://files.pythonhosted.org/packages/5c/3d/cb2692e9c8a7ea4207586c71ab62077365ca0a4db4d7da989b2db899a7fc/nbconvert-7.18.0-py3-none-any.whl",
+      "version": "7.18.0"
+    },
+    "openai": {
+      "bytes": 2788097,
+      "panel": "independent",
+      "per_task": 28,
+      "sha256": "00a2ac64c0446979fde0b9700d79979c16321fb5686a83f30de0890f771de10f",
+      "split": "development",
+      "url": "https://files.pythonhosted.org/packages/43/2f/99d573e7d523eda79af64ddd03655b241b47729c0c778a49a8da7df89726/openai-3.74.0-py3-none-any.whl",
+      "version": "3.74.0"
+    },
+    "paramiko": {
+      "bytes": 211623,
+      "panel": "public",
+      "per_task": 16,
+      "sha256": "d9fe6d67a9d0bbf3eb85b051d26ab850b678c02d060f32915b944e5ca6d0d9e1",
+      "split": "development",
+      "url": "https://files.pythonhosted.org/packages/13/45/fa0e8d70cb25d2dae06bc238e580a84834f6ca53a4e2408cccc19a78db7b/paramiko-5.1.0-py3-none-any.whl",
+      "version": "5.1.0"
+    },
+    "parso": {
+      "bytes": 107240,
+      "panel": "independent",
+      "per_task": 6,
+      "sha256": "240c5454e1bd2bcde472260640c1bd2ca64ca208f9e774296275fe9ee231b98c",
+      "split": "heldout",
+      "url": "https://files.pythonhosted.org/packages/3f/fc/0a927d03596f10033d4c46170e06428475e2c805dcd374c1ddb605c561cf/parso-0.8.8-py2.py3-none-any.whl",
+      "version": "0.8.8"
+    },
+    "plotly": {
+      "bytes": 9702562,
+      "panel": "independent",
+      "per_task": 6,
+      "sha256": "51ed86a5e71b0abfe4df9679a1da0564f9e7e93d5dc7cb35d433256b2cfce854",
+      "split": "heldout",
+      "url": "https://files.pythonhosted.org/packages/f8/43/86c04582164c54476d4dae5c053af82ba70b975f5babbf183ae6e51159b9/plotly-7.2.0-py3-none-any.whl",
+      "version": "7.2.0"
+    },
+    "pyasn1": {
+      "bytes": 84807,
+      "panel": "independent",
+      "per_task": 10,
+      "sha256": "4017b0fce125096b8573b39c989fdb1a4b19cf761e683398184550fea0e66587",
+      "split": "heldout",
+      "url": "https://files.pythonhosted.org/packages/19/1f/3eefd5c84c35cae44549ce1c7f7e58f7945b34f5a6bce07a135438522073/pyasn1-0.6.5-py3-none-any.whl",
+      "version": "0.6.5"
+    },
+    "rdflib": {
+      "bytes": 615416,
+      "panel": "public",
+      "per_task": 22,
+      "sha256": "30c0a3ebf4c0e09215f066be7246794b6492e054e782d7ac2a34c9f70a15e0dd",
+      "split": "development",
+      "url": "https://files.pythonhosted.org/packages/10/c2/6604a71269e0c1bd75656d5a001432d16f2cc5b8c057140ec797155c295e/rdflib-7.6.0-py3-none-any.whl",
+      "version": "7.6.0"
+    },
+    "sanic": {
+      "bytes": 258466,
+      "panel": "independent",
+      "per_task": 26,
+      "sha256": "3874f1fe0442e3b12ce4a3f6524f676d5d3c43839c6a4967d1b82fd8db53c0f3",
+      "split": "development",
+      "url": "https://files.pythonhosted.org/packages/9e/91/5ecd9a91374a7b2831cf183357ceeb609fdfc8b390adb5cac90a261fe1f8/sanic-25.12.1-py3-none-any.whl",
+      "version": "25.12.1"
+    },
+    "scrapy": {
+      "bytes": 451845,
+      "panel": "public",
+      "per_task": 28,
+      "sha256": "e425ff161422de4916206cef4381ac31a5df50c47fab39ad16d9c7551597dd47",
+      "split": "development",
+      "url": "https://files.pythonhosted.org/packages/29/36/aaa956ac44a4920ed0410d7300bab48c6e04f17690c3c3f9e0f1edd425e2/scrapy-2.20.0-py3-none-any.whl",
+      "version": "2.20.0"
+    },
+    "sqlalchemy_utils": {
+      "bytes": 90619,
+      "panel": "independent",
+      "per_task": 14,
+      "sha256": "b1a4739bea23a02a4cb7da9437d3e79645bac66cddec07051597149357191c09",
+      "split": "development",
+      "url": "https://files.pythonhosted.org/packages/a4/a0/6e882f87d7edee7ca3d56532110034a2e4f6fecdafa35a357be10f68c0fd/sqlalchemy_utils-0.43.0-py3-none-any.whl",
+      "version": "0.43.0"
+    },
+    "starlette": {
+      "bytes": 81078,
+      "panel": "public",
+      "per_task": 10,
+      "sha256": "8cb07cbf96149c297a2fd9221b9c1e37e4d1e5a2878945ce86f8bf97ef5b1c5b",
+      "split": "heldout",
+      "url": "https://files.pythonhosted.org/packages/f5/7c/92b0be7eacda6dc3203ae60091364d0ef3413cf7741c9ce039e3c413f142/starlette-1.11.0-py3-none-any.whl",
+      "version": "1.11.0"
+    },
+    "textual": {
+      "bytes": 731418,
+      "panel": "independent",
+      "per_task": 28,
+      "sha256": "267375fd402dc8d981457212efa71f0e3365fd17bba144ba9bb3ed7563cb374a",
+      "split": "development",
+      "url": "https://files.pythonhosted.org/packages/fb/be/35261223d9416a0751cdff1c7b4a6f881387218a12d439fe22fefebc8c04/textual-8.2.8-py3-none-any.whl",
+      "version": "8.2.8"
+    },
+    "twisted": {
+      "bytes": 3251703,
+      "panel": "public",
+      "per_task": 28,
+      "sha256": "3732f42af218925a0fe78d6668db55853f7fb532245a89a2669babe7d3000fa8",
+      "split": "development",
+      "url": "https://files.pythonhosted.org/packages/10/93/fdfa79229fdc19a6542086d46b5c5d424ee62a6408d25657e8690e0a745f/twisted-26.10.0-py3-none-any.whl",
+      "version": "26.10.0"
+    },
+    "urllib3": {
+      "bytes": 137362,
+      "panel": "independent",
+      "per_task": 10,
+      "sha256": "12e17a1ecf5a4b92c85b50e43c624b039033bf0ffadb98f77cd8e53fa57b0435",
+      "split": "heldout",
+      "url": "https://files.pythonhosted.org/packages/2a/6c/4df62db7d535c9b55abf7dfc92f86f15234eb82f7f45ce9ffc2be9f70743/urllib3-2.8.1-py3-none-any.whl",
+      "version": "2.8.1"
+    },
+    "websockets": {
+      "bytes": 212900,
+      "panel": "independent",
+      "per_task": 18,
+      "sha256": "c6bd2c9781915592b209160d0f017d4c7c82ad53075e6b0c24d2a89299e7f9e9",
+      "split": "development",
+      "url": "https://files.pythonhosted.org/packages/eb/27/9db924cb0dbf22eade78d98fbae77790f9bf6bc729e6ab29aef9d68e4156/websockets-17.4-py3-none-any.whl",
+      "version": "17.4"
+    }
+  }
+}

@@ -1,6 +1,6 @@
 # Training Bonsai to repair unfamiliar models
 
-**Stage 4 · 18 December 2026.** Train Bonsai to write and revise its own repair programs. Start on the 16 GB M4 with verified demonstrations and corrections at the points where Bonsai gets stuck. Then test whether learning from the consequences of its own decisions improves unaided repairs. The original packed weights stay frozen. The [local code](../quiblet/learning) now trains separate adapters, runs the teacher and student tool loops, and independently checks submissions. Adapter checks so far used constructed cases. The [first natural candidate](#smollm2-decision-on-18-december) was inconclusive. [Qwen3 arithmetic](#first-qualified-training-case) qualified for training. A [file path specialist](#choosing-a-repair-for-file-paths) offers a possible contrast. No hosted teacher call or paid compute was used.
+**Stage 4 · 18 December 2026.** Train Bonsai to write and revise its own repair programs. Start on the 16 GB M4 with verified demonstrations and corrections at the points where Bonsai gets stuck. Then test whether learning from the consequences of its own decisions improves unaided repairs. The original packed weights stay frozen. The [local code](../quiblet/learning) now trains separate adapters, runs the teacher and student tool loops, and independently checks submissions. Adapter checks so far used constructed cases. [Qwen3 arithmetic](#first-qualified-training-case) qualified for training. The [first JSON study](#smollm2-decision-on-18-december) was inconclusive and the [file path specialist](#file-path-result) failed. No hosted teacher call or paid compute was used.
 
 **First milestone.** A reloadable Bonsai adapter independently improves recovery on a separate development update while satisfying preset gain-retention and damage limits. Give frozen Bonsai the same improved workspace, information and budget. A higher submission rate is useful, but cannot establish better repairs. One success establishes feasibility. Transfer requires repeated evidence across unrelated updates.
 
@@ -759,19 +759,61 @@ The pilot endpoints used width 24 and blends used width six. The [registered stu
 - Freeze [checkpoint and wheel identities](../configs/smollm2_paths.json) and the [parent receipt](../configs/smollm2_json.json). The [generator](../tools/path_questions.py) reads filenames only from [PyPI](https://docs.pypi.org/api/json/) wheels. Assign whole packages to one panel and partition before sampling. Use each module once, including distractors. Balance the six target positions and two tasks per package. Use distinct opaque question IDs preassigned to catalog partitions.
 - Measure 216 resolutions, 216 copies and 300 four-row year questions per panel. Use five packages in each measured panel. Reserve 48, 48 and 96 additional questions per panel from separate packages and pages. Never run these reserves during training. Interpret family bounds as screening criteria under shared templates and packages. They do not measure uncertainty across repositories.
 - The [guard](../tools/table_guard.py) uses the [WikiSQL training tables](https://github.com/salesforce/WikiSQL) with year-related headers and four distinct labels and years. Exclude prior WikiSQL pilots, all SQuAD training titles and both new table pilots. Use one lookup per distinct page ID, title and four-pair relation. Balance target positions. This measures a narrow reading skill. Check the standard 349 public questions across 16 tasks separately for broader effects. Keep that report outside training, selection and qualification.
-- Use native matched prompts, greedy FP16, 64 generated tokens and a required stop. The [grader](../tools/grade_paths.py) requires exactly one JSON field named `path` with the exact string value, or the exact four-digit year. Reject duplicate keys. Record truncation, invalid outputs and wrong values separately. Apply the same 10-point paired change bounds, 70% gain-task accuracy floor, 60% guard accuracy floor and 15% guard loss ceiling as the arithmetic study. Stop on failure or uncertainty on either panel.
+- Use native matched prompts, greedy FP16, 64 generated tokens and a required stop. The [grader](../tools/grade_records.py) requires exactly one JSON field named `path` with the exact string value, or the exact four-digit year. Reject duplicate keys. Record truncation, invalid outputs and wrong values separately. Apply the same 10-point paired change bounds, 70% gain-task accuracy floor, 60% guard accuracy floor and 15% guard loss ceiling as the arithmetic study. Stop on failure or uncertainty on either panel.
 - Compare unchanged weights, rollback and the public choice from the three blends. Require at least 30% copy recovery and 70% gain retention, continued gain and accuracy, at most 25% new resolution losses, 15% new losses on either other task and 5% observed damage to stable answers. Replay the public choice through the offline teacher. Only successful verified demonstrations supply labels. No optimizer runs.
 
 Registration SHA-256 is `e6958d49d1cebf62a324eaea87e05f1835a0e903573b10df1b034d31540cfdc7`. To reproduce locally in a fresh directory, use the standard environments and public catalog.
 
 ```sh
-.venv/bin/python -m tools.path_case fetch
+.venv/bin/python -m tools.record_case paths fetch
 out=artifacts/path-qualification
-receipt=$(.venv/bin/python -m tools.path_case register "$out")
-.venv/bin/python -u -m tools.path_case run "$out" --registration-sha256 "$receipt"
+receipt=$(.venv/bin/python -m tools.record_case paths register "$out")
+.venv/bin/python -u -m tools.record_case paths run "$out" --registration-sha256 "$receipt"
 .venv-mlx/bin/python -m quiblet screen artifacts/qwen05b-baseline artifacts/path-screen \
   --original data/cache/targets/SmolLM2-360M-Instruct \
   --updated data/cache/targets/slm-agent-path-normalizer-smollm2-360m
+```
+
+### File path result
+
+**Exclude this update.** The [public panel](../artifacts/path-qualification-20261218/public-qualification.json) failed after 155 seconds. The specialist improved path resolution from 0 to 76 of 216, but even its 95% upper accuracy bound was only 42% against a 70% floor. Copying fell from 215 to 50 of 216. Year reading rose from 185 to 197 of 300, with 35 gains and 23 losses. Its lower accuracy bound was 59.992% and the upper bound on losses among previously correct answers was 18.07%. Both reading criteria were inconclusive. The runner stopped before the second panel, controls and teaching.
+
+The pilot missed a substantial difference between packages. The specialist resolved 71 of 90 paths across three packages and 5 of 126 across Django and Airflow. Of 127 well-formed wrong records, 120 named a file outside the six options. Paths with at most two separators made up 22 of 24 pilot questions and 94 of 216 public questions. Even among those shorter paths, success was 1/28 on Django and Airflow and 53/66 elsewhere. Package and depth both varied, so this comparison cannot isolate the cause. Sample a range of sources and depths before investing in full qualification.
+
+The [separate general screen](../artifacts/path-screen-20261218/b6727c25e1a64930ee9297cf007205af17b412741c40c7f6012a8e64627595a9/screen/report.json) covered all 349 questions per model. The 318 binary questions went from 82 to 78 correct, with 33 losses and 29 gains. This average conceals the task-specific failure. Keep the two continuous tasks separate.
+
+## Can the JSON specialist preserve reading?
+
+**Decision.** Give the [JSON specialist](#smollm2-decision-on-18-december) one fresh study. Its repair gain and copy loss were large, and the 50% blend looked more promising than the 75% blend used for arithmetic. Reading preservation was uncertain with only 60 initially correct answers. Use new packages and articles. The original judgment stands. This follow-up tests a narrower reading problem. If either panel is inconclusive or fails, move to a different update.
+
+**Why this candidate?** The [traceback specialist](https://huggingface.co/ishaanranjan/slm-agent-trace-localizer-smollm2-360m) at revision `496bac61b2dbf3feecfcfc43eeb4c9f0e323f0e9` got [46/64 locations](../artifacts/qualification-review-20261218/trace-grh50f5p/results.json) right versus 0/64 for its parent. Copies fell from 32 to 25 of 32. Neither model could reliably report the first project frame when asked (0/32 each). Using the [author's system instruction](https://github.com/IshaanAyaan/slm-agents/blob/d0fd7bff420c2f2f0446599ca2b169cc4f03b06a/slm_harness/subroutines/trace_localizer.py) on a subset gave 20/30 correct locations. The specialist lost 17 of 76 correct reading answers. Keep this as discovery evidence only.
+
+### Reading pilot
+
+The [generator](../tools/nq_guard.py) uses [Natural Questions](https://github.com/google-research-datasets/natural-questions) training passages from [DPR](https://github.com/facebookresearch/DPR), verified against the [ParlAI checksum](https://github.com/facebookresearch/ParlAI/blob/main/parlai/tasks/natural_questions/build_open.py#L16-L21). Require a single annotated year, one occurrence of the answer and at least one distractor. Limit passages to 1,280 characters. Match Wikipedia titles to the article URLs, excluding SQuAD training titles and every named WikiSQL training title. This yields 1,939 distinct articles. Set aside the same first 128 for all pilot comparisons.
+
+| Pilot prompt on 128 passages | Original | JSON specialist | Original answers lost |
+| --- | ---: | ---: | ---: |
+| [Passage, question and short output instruction](../artifacts/qualification-review-20261218/year-m19vd5k3/results.json) | 76 | 67 | 12 |
+| [Labeled passage and question](../artifacts/qualification-review-20261218/year-fk4dyp35/results.json) | 62 | 43 | 24 |
+| [List the possible years](../artifacts/qualification-review-20261218/year-yjw6_eri/results.json) | 58 | 19 | 40 |
+
+These are exact four-digit answers. Counting a trailing period as correct in the last condition would increase the specialist score from 19 to 59. Keep the exact rule. The pilot also exposed dense passages with many possible years. On the 56 short-instruction questions with exactly two four-digit years in the passage and none in the question, scores were 48 and 43 with six losses. Use this specific task on fresh articles. Selecting a subset during discovery limits the claim. Even a pass cannot establish broad reading preservation. Keep the earlier [16-task screen](#smollm2-decision-on-18-december) as a separate warning about other losses.
+
+### Frozen follow-up
+
+1. The [registration](../artifacts/records-qualification-20261218/registration.json) fixes both panels. Each measures 128 malformed READ calls and 128 exact copies of records containing quoted digits. Keep the [original prompts](../tools/repair_actions.py). Parse the first public definition of each module from [pinned wheels](../configs/smollm2_records.json) in memory. Use six new packages per measured panel with equal task counts within each package. Assign each package to only one partition. The [generator](../tools/record_questions.py) also reserves 32 repairs, 32 copies and eight articles per panel. The reserves stay unused.
+2. Measure 300 reading questions per panel, each from a distinct article outside the pilots. The correct year comes first in 190, second in 110. Always picking the first year scores 63.3%. Require a 95% lower bound of at least 65%, which needs 212 correct. The earlier year is correct on 150 public and 138 independent questions. Require the 95% upper loss bound among originally correct answers to stay at or below 15%. If 240 start correct, at most 25 losses pass. Assuming independent losses at rates of 7.5%, 10% or 12.5%, the probability of clearing this particular limit twice is about 92%, 40% or 4%. The pilot is too small to distinguish those rates. These are screening rules, with shared prompts and package clusters.
+3. Use greedy FP16, queue width six, 96 tokens and a required stop. The [grader](../tools/grade_records.py) checks JSON values, keys and types, rejecting duplicates. Keep both 10-point paired change bounds and the 70% repair accuracy floor. Stop before any controls unless both panels qualify. Compare unchanged weights, rollback and the public choice from 25%, 50% and 75% reference. Require 30% copy recovery, 70% gain retention, continued repair gain and accuracy, at most 25% new repair losses, zero observed losses on updated correct copies, both reading limits and at most 5% observed damage to stable answers. Replay the public choice through the offline teacher. Count only independently verified successes as demonstrations.
+4. The [audit](../artifacts/qualification-review-20261218/audit.log) reproduced the earlier JSON inputs and file path verdict, checked the new labels against module definitions and confirmed source separation. Both tokenizers and the inference runtime matched on [all 1,256 inputs](../artifacts/records-qualification-20261218/registration.json). The [pilot replay](../artifacts/qualification-review-20261218/preflight.log) reproduced both endpoints on both panels in 24 checks using discovery examples only. No optimizer or hosted teacher runs.
+
+Registration SHA-256 is `2f43f41e7bc6d49cb80891b96c4adf384afea086bba6aaff77c5409b3a2d5393`. Preparation took 10.4 seconds. Reproduce in a fresh directory using the local setup.
+
+```sh
+.venv/bin/python -m tools.record_case json fetch
+out=artifacts/records-qualification
+receipt=$(.venv/bin/python -m tools.record_case json register "$out")
+.venv/bin/python -u -m tools.record_case json run "$out" --registration-sha256 "$receipt"
 ```
 
 ## Reinforcement learning from executed repairs

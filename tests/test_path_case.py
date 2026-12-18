@@ -12,7 +12,7 @@ import zipfile
 import pytest
 
 from quiblet.cases import digest, write_json
-from tools import grade_paths, path_case as case, path_questions as questions
+from tools import grade_records, record_case as case, path_questions as questions
 
 
 @pytest.mark.parametrize("text,valid,correct", [
@@ -25,11 +25,11 @@ from tools import grade_paths, path_case as case, path_questions as questions
     ('{"path":"A/b.py"}', True, False), ('{"path":42}', False, False),
 ])
 def test_exact_path(text, valid, correct):
-    assert grade_paths.grade({"path": "a/b.py"}, text) == dict(valid=valid, correct=correct)
+    assert grade_records.grade({"path": "a/b.py"}, text) == dict(valid=valid, correct=correct)
 
 
 def test_packed_grader_is_standalone_and_ordered(tmp_path):
-    grader = shutil.copyfile(grade_paths.__file__, tmp_path / "grading.py")
+    grader = shutil.copyfile(grade_records.__file__, tmp_path / "grading.py")
     rows = [dict(id="p", task="copy", expected={"path": "a.b"}), dict(id="y", task="year", expected=1982)]
     (tmp_path / "inputs.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
     items = [("y", " 1982\n"), ("p", '{"path":"a.b"}'), ("y", "1982."), ("p", '{"path":"a/b.py"}'),
@@ -116,12 +116,12 @@ def test_endpoint_gate_includes_preservation_and_necessary_denominators(monkeypa
                 yield row, record(task != "resolve"), record(task != "copy" and not (task == "year" and broken))
 
     monkeypatch.setattr(case, "_records", lambda *args: pairs(False))
-    assert case.qualify(None, None)["status"] == "pass"
+    assert case.qualify(None, None, questions)["status"] == "pass"
     monkeypatch.setattr(case, "_records", lambda *args: pairs(True))
-    assert case.qualify(None, None)["status"] == "fail"
+    assert case.qualify(None, None, questions)["status"] == "fail"
     monkeypatch.setattr(case, "_records", lambda *args: list(pairs(False))[:-1])
     with pytest.raises(ValueError, match="family counts"):
-        case.qualify(None, None)
+        case.qualify(None, None, questions)
 
 
 def test_saved_correct_answer_at_token_limit_must_lose_credit(tmp_path, monkeypatch):
