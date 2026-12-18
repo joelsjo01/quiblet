@@ -77,3 +77,54 @@ def test_existing_checkpoints_are_never_modified(offline):
     with pytest.raises(ValueError, match="Refusing"):
         fetcher.fetch(*paths)
     assert extra.read_bytes() == b"preserve"
+
+
+@pytest.fixture
+def arithmetic(offline, tmp_path, monkeypatch):
+    (models, _), responses = offline
+    responses.pop(fetcher.SQUAD_URL)
+    pin = read_json(fetcher.ARITHMETIC)["operands"]
+    for name in pin["files"]:
+        data = name.encode()
+        pin["files"][name] = _spec(data)
+        responses[f"https://huggingface.co/datasets/{pin['source']}/resolve/{pin['revision']}/{name}"] = data
+    manifest = tmp_path / "arithmetic.json"
+    write_json(manifest, {"models": read_json(fetcher.MANIFEST), "operands": pin})
+    monkeypatch.setattr(fetcher, "ARITHMETIC", manifest)
+    return models, tmp_path / "inputs" / "operands", responses
+
+
+def test_arithmetic_download_and_offline_verification(arithmetic):
+    models, operands, responses = arithmetic
+    fetcher.main(["--arithmetic", "--models", str(models), "--operands", str(operands)])
+    assert not responses
+    fetcher.fetch_arithmetic(models, operands)
+    pin = read_json(fetcher.ARITHMETIC)["operands"]
+    fetcher.verify_receipt(operands, pin)
+    assert set(pin["files"]) == {"train.jsonl", "test.jsonl", "validation.jsonl"}
+    train = operands / "train.jsonl"
+    train.write_bytes(b"other.jsonl")
+    with pytest.raises(ValueError, match="pinned content"):
+        fetcher.fetch_arithmetic(models, operands)
+    assert train.read_bytes() == b"other.jsonl"
+
+
+def test_arithmetic_corrupt_download_does_not_publish_partial_data(arithmetic):
+    models, operands, responses = arithmetic
+    url = next(k for k in responses if k.endswith("/validation.jsonl"))
+    responses[url] = b""
+    with pytest.raises(ValueError, match="Download"):
+        fetcher.fetch_arithmetic(models, operands)
+    assert not operands.exists()
+    assert {p.name for p in models.iterdir()} == {"original", "updated"}
+
+
+def test_arithmetic_path_and_cli_validation(arithmetic):
+    models, operands, _ = arithmetic
+    with pytest.raises(ValueError, match="separate"):
+        fetcher.fetch_arithmetic(models, models / "updated" / "corpus")
+    with pytest.raises(SystemExit):
+        fetcher.main(["--arithmetic", "--squad", str(operands)])
+    with pytest.raises(SystemExit):
+        fetcher.main(["--operands", str(operands)])
+    assert not models.exists()

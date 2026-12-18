@@ -201,6 +201,6 @@ The [integrated workspace](docs/04-training-research.md#decision-after-the-full-
 | [Local training trials](docs/04-training-research.md#what-happened-in-the-local-trial) | Two pairs of real student attempts produced no submissions. The short pair tied. The longer pair ran out of time. |
 | [M4 implementation audit](docs/04-training-research.md#independent-audit-on-15-december) | All 313 tests passed. A 201-label supervised update peaked at 9.57 GB of MLX allocations. The optimizer checks used synthetic advantages. |
 
-**The next experiment** checks a [released SmolLM2 update](docs/04-training-research.md#first-natural-training-candidate) for a trade-off between repairing malformed JSON and preserving quoted numbers. The local run measures conventional repairs and tests whether a scripted demonstration qualifies for training. A separate comparison will measure what Bonsai learns.
+The [SmolLM2 specialist](docs/04-training-research.md#smollm2-decision-on-18-december) repaired 126/128 malformed calls and failed all 128 quoted-number copies. Its reading preservation check was inconclusive, so it supplied no training examples. The [next screen](docs/04-training-research.md#arithmetic-discovery-on-qwen3) checks a Qwen3 multiplication update for changes in arithmetic, output format and general behavior.
 
 [Research plan](docs/PROJECT.md) · [Next experiment](docs/next_task.md) · [Earlier findings](docs/lessons.md) · [Training study](docs/04-training-research.md)

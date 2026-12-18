@@ -1,6 +1,6 @@
 # Training Bonsai to repair unfamiliar models
 
-**Stage 4 · 18 December 2026.** Train Bonsai to write and revise its own repair programs. Start on the 16 GB M4 with verified demonstrations and corrections at the points where Bonsai gets stuck. Then test whether learning from the consequences of its own decisions improves unaided repairs. The original packed weights stay frozen. The [local code](../quiblet/learning) now trains separate adapters, runs the teacher and student tool loops, and independently checks submissions. Adapter checks so far used constructed cases. The [first natural training candidate](#first-natural-training-candidate) tests whether a real update supplies usable supervision. No hosted teacher call or paid compute was used.
+**Stage 4 · 18 December 2026.** Train Bonsai to write and revise its own repair programs. Start on the 16 GB M4 with verified demonstrations and corrections at the points where Bonsai gets stuck. Then test whether learning from the consequences of its own decisions improves unaided repairs. The original packed weights stay frozen. The [local code](../quiblet/learning) now trains separate adapters, runs the teacher and student tool loops, and independently checks submissions. Adapter checks so far used constructed cases. The [first natural candidate](#smollm2-decision-on-18-december) was inconclusive. [Arithmetic discovery](#arithmetic-discovery-on-qwen3) is next. No hosted teacher call or paid compute was used.
 
 **First milestone.** A reloadable Bonsai adapter independently improves recovery on a separate development update while satisfying preset gain-retention and damage limits. Give frozen Bonsai the same improved workspace, information and budget. A higher submission rate is useful, but cannot establish better repairs. One success establishes feasibility. Transfer requires repeated evidence across unrelated updates.
 
@@ -631,8 +631,6 @@ For scale, if all 128 copies regress and all 128 repairs improve, the exact boun
 
 After a pass, seek a second training update where uniform blending faces a different trade-off and a development update with unrelated ancestry and mechanism. Register the whole set together before collection. Replay the teacher in that study. Collect student failures and verified corrections, compare clean frozen and supervised starts, then test [paired RL](#reinforcement-learning-from-executed-repairs) against supervised refitting on the same student draws. If the fixed blend solves everything, the study cannot show the value of investigation.
 
-A contrasting candidate to screen is the [Qwen3 0.6B multiplication update](https://huggingface.co/puravmanot/qwen3-0.6b-three-digit-multiplication-grpo). Its author reports 616 to 948 correct out of 999 sampled test answers. There is no established regression. Exclude all [published operand pairs](https://huggingface.co/datasets/puravmanot/three-digit-multiplication) and reversals. Check fresh multiplication alongside subtraction and addition for interference. First pin the same [non-thinking template](https://huggingface.co/Qwen/Qwen3-0.6B#switching-between-thinking-and-non-thinking-mode), generation allowance and final-answer extraction for both endpoints. Our greedy measurement would be a different protocol. Resolve shared ancestry with development candidates before assigning any split.
-
 The [18 December registration](../artifacts/json-specialization-20261218/registration.json) has SHA-256 `fc46095e47d1be01eb1ee40e2a8d760b4a60928defe7d5a9b0199c2c9625b801`. The digest includes local paths and preparation time. A new registration will have its own digest.
 
 Use a fresh output directory with the [local installation](../README.md#train-bonsai-locally). Keep the printed digest separate. The runner checks registered sources, data and checkpoint files at launch and before publishing the result. The host writes `started.json` once. Inspect `result.json`, `diagnostics.json` and the run log. A missing result after a start requires investigating the interruption.
@@ -650,6 +648,41 @@ When the [general catalog](target-runs.md#the-general-benchmark) is available, r
 .venv-mlx/bin/python -m quiblet screen artifacts/qwen05b-baseline artifacts/smollm2-screen \
   --original data/cache/targets/SmolLM2-360M-Instruct \
   --updated data/cache/targets/slm-agent-json-repair-smollm2-360m
+```
+
+### SmolLM2 decision on 18 December
+
+**Keep this update out of training.** The [registered run](../artifacts/json-specialization-20261218/result.json) finished normally. The identical healthy control passed. The training candidate was inconclusive. The runner correctly stopped before control selection, the independent training panel, demonstration or optimization. Preparation took 7.8 seconds and the qualification run took 1,132 seconds. The original source and inputs remain bound to revision `fb999fa`.
+
+| Qualification behavior | Original | Updated | Gains | Losses |
+| --- | ---: | ---: | ---: | ---: |
+| Repair malformed calls | 0/128 | 126/128 | 126 | 0 |
+| Preserve quoted values | 128/128 | 0/128 | 0 | 128 |
+| Read a year | 60/80 | 57/80 | 1 | 4 |
+
+[Every copy loss](../artifacts/json-specialization-20261218/diagnostics.json) matched conversion of both strings to numbers. The [reading check](../artifacts/json-specialization-20261218/cases/update/qualification-result.json) counts losses among previously correct answers, so the estimate was 4/60 = 6.67%. Its exact 95% interval was 1.85–16.20%, straddling 15%. Independent public FIT and VERIFY together also declined, from 52 to 46 out of 64. Two of eight losses contained the right year in prose. Six gave a wrong year. Preserve the scoring rule and the original outcome. All 304 eligible articles are already assigned.
+
+The [separate public screen](../artifacts/smollm2-screen-20261218/54ed3a3728a84de2aa1e25ba226acb0608ccc050b66d93fa17ee3fcca4299ab5/screen/report.json) ran 349 questions per checkpoint across 16 tasks in 421 seconds including staging. Binary tasks went from 82 to 72 correct out of 318, with 33 losses and 23 gains. The general multiple-choice pack accounted for the net drop, 36 to 26 out of 128. Other binary tasks totaled 46/190 at both endpoints. Keep translation and summarization separate because their scores are continuous. One French loss involved a straight versus curly apostrophe in the option parser. Small counts, invalid answer formats and correlated translations limit interpretation. These results remain exploratory.
+
+**Design implication.** Before spending time on the next independent panel, size each preservation check for its eligible denominator. For illustration, assume independent articles, 75% original accuracy and 6.67% conditional loss. For each possible number originally correct, weight its exact probability of passing the 15% upper-bound check by its binomial probability. At 80 articles the probability is about 42%, or 17% for two independent gates. At 208 it is about 90%, or 81% for both. These assumptions come from the observed sample. They illustrate sensitivity without establishing the underlying rates. A future study of this update needs a fresh supply of independent articles and a new registration.
+
+## Arithmetic discovery on Qwen3
+
+Use a different training candidate, the [Qwen3 0.6B multiplication specialist](https://huggingface.co/puravmanot/qwen3-0.6b-three-digit-multiplication-grpo). Its author reports 616 to 948 correct out of 999 sampled answers. We need to check the gain locally and identify any competing loss before attempting repairs. The author used sampled BF16 responses. Our [registered screen](../artifacts/qwen3-arithmetic-20261218/registration.json) uses matched greedy FP16 generation on MLX with six concurrent sequences. No change to Bonsai, the held 1.5B benchmark, or the training registry.
+
+- Verify [both releases](../configs/qwen3_arithmetic.json), both end tokens and identical tokenization. Set [thinking off](https://huggingface.co/Qwen/Qwen3-0.6B#switching-between-thinking-and-non-thinking-mode) explicitly. Exclude all 9,996 [published examples](https://huggingface.co/datasets/puravmanot/three-digit-multiplication), their reversals and the worker smoke examples. Reserve every discovery operand pair and its reversal from later independent checks.
+- With seed 20261218 draw 128 distinct unordered operand pairs per task for three-digit multiplication, subtraction, addition and two-digit multiplication. Balance positive and negative differences. Each of the 512 families gets two prompts with the same 512-token cap. The boxed condition uses the publisher's format and allows working. The direct condition requests only the integer. Treat them as paired views. Neither isolates a pure change in numerical skill.
+- The [primary grader](../tools/arithmetic.py) requires a completed answer with exactly one integer box or a bare integer, as requested. Separate wrong integers, invalid formats and truncation in both directions. Report last non-empty box agreement and acceptance of either format as sensitivity checks. A toy response repeated the correct box twice, demonstrating why these metrics differ.
+- The [runner](../tools/arithmetic_screen.py) also checks the same 349 public questions, order and task budgets under the explicit non-thinking template. Only public rows go to the generation worker. All endpoints are new, and the original catalog remains untouched. The full queue covers 2,746 generations. The [toy queue](../artifacts/arithmetic-discovery-20261218/toy-final.log) checked both endpoints, both grading paths and final publication.
+- Inspect the boxed multiplication gain first, then signed subtraction and addition for interference and small products for preservation. Count a reversal explained by formatting or truncation separately. Treat any broad lead as exploratory. No discovery score supplies a training reward. Before qualification, require genuinely new operand families, a credible loss, adequately sized guards and a disjoint development lineage. If the gain or loss is absent, record it and move on.
+
+The local registration digest is `ed6d82697e348b7c4ce08e588e73563e83c86569dc838225ef8e89edf0ec81c0`. The [retriever](../tools/fetch_specialization.py) and the existing [catalog](target-runs.md#the-general-benchmark) are required. Reproduction uses a new directory and its own digest.
+
+```sh
+.venv/bin/python -m tools.fetch_specialization --arithmetic
+out=artifacts/qwen3-arithmetic
+receipt=$(.venv-mlx/bin/python -m tools.arithmetic_screen register "$out")
+.venv-mlx/bin/python -u -m tools.arithmetic_screen run "$out" --registration-sha256 "$receipt"
 ```
 
 ## Reinforcement learning from executed repairs

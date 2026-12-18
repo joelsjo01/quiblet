@@ -2,9 +2,11 @@
 
 **18 December 2026.** The [24-hour public run](04-training-research.md#decision-after-the-full-day) finished at the deadline with 441 completed decisions, no formal test and no submission. The completion audit passed. The integrated workspace is the standard for matched investigator comparisons. Keep TactLM as exposed development evidence.
 
-**Current experiment.** [Qualify the SmolLM2 specialist](04-training-research.md#first-natural-training-candidate) and run the independent 16-task discovery screen. Inspect `artifacts/json-specialization-20261218/result.json`, `run.log` and `artifacts/smollm2-screen-20261218`. Preserve a failed qualification. Count the fixed teacher as assisted. No investigator optimization or API call is part of this run.
+**Completed.** The [SmolLM2 candidate](04-training-research.md#smollm2-decision-on-18-december) did not qualify. Its reading-loss upper bound reached 16.20% against the 15% limit. Keep the case out of training and leave its reserved data sealed.
 
-**Before learning.** Find a contrasting second training update and an unrelated development case with fresh panels. Freeze a joint registry. Compare unchanged weights, rollback and a public-selected blend. Collect verified corrections where the student stalls. Compare frozen, supervised, paired RL and same-draw supervised refitting. Skip RL when fewer than two training cases yield distinct eligible rewards. Keep the 1.5B benchmark on hold and final cases sealed. Hosted teaching and substantial training still need explicit authorization.
+**Current experiment.** [Qwen3 arithmetic discovery](04-training-research.md#arithmetic-discovery-on-qwen3) uses a separate 0.6B pair. Read `artifacts/qwen3-arithmetic-20261218/run.log`, `arithmetic/summary.json` and `result.json` in that directory. Check arithmetic errors separately from formatting and truncation. No investigator optimization or API call is part of this run.
+
+**Before learning.** Qualify two contrasting training cases and an unrelated development case with fresh panels. Freeze a joint registry. Compare unchanged weights, rollback and a public-selected blend. Collect verified corrections where the student stalls. Compare frozen, supervised, paired RL and same-draw supervised refitting. Skip RL when fewer than two training cases yield distinct eligible rewards. Keep the 1.5B benchmark on hold and final cases sealed. Hosted teaching and substantial training still need explicit authorization.
 
 ## Historical development evidence
 
