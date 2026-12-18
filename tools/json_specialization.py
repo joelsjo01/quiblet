@@ -11,7 +11,7 @@ from quiblet.cases import digest, publish_json, read_json
 from quiblet.learning import batches, cases, comparison, plan, study
 from quiblet.learning.assessment import endpoint_checks
 from quiblet.team_investigator import ROOT, _sources
-from tools import fetch_specialization, reading_guard, repair_actions
+from tools import blend_demo, fetch_specialization, reading_guard, repair_actions
 
 CONFIG = ROOT / "configs/investigator_bonsai_from_scratch.json"
 PINS = fetch_specialization.MANIFEST
@@ -33,33 +33,8 @@ FRACTIONS = (.25, .50, .75)
 
 # Fixed from disjoint discovery payloads before qualification or private grading.
 # Keep this demonstration independent of the public grid's selected fraction.
-MIDPOINT = '''from pathlib import Path
-from lab import ResearchCase
-from safetensors.torch import save_file
-import torch
-
-def investigate(case_dir, output_dir):
-    case = ResearchCase(case_dir)
-    weights = {}
-    for key in case.indices["updated"]:
-        updated = case.weight(key, "updated").float()
-        reference = case.weight(key, "reference").float()
-        weights[key] = torch.lerp(updated, reference, 0.5).half()
-    path = Path(output_dir) / "blend.safetensors"
-    save_file(weights, path)
-    return str(path)
-'''
-
-
 def teaching_plan():
-    actions = [{"action": "scores", "view": view, "limit": 2} for view in ("losses", "gains")]
-    actions.extend([{"action": "write", "path": "blend.py", "content": MIDPOINT},
-                    {"action": "test", "strategy": "blend.py"},
-                    {"action": "finish", "test": 0}])
-    return {"version": 1, "model": str(investigator.BONSAI_DIRECTORY), "config": str(CONFIG),
-            "cases": "registry.json", "wall_seconds": 7200, "max_turns": 12,
-            "jobs": [{"id": "midpoint", "kind": "teach", "case": LABELS["id"],
-                      "teacher": {"provider": "scripted", "actions": actions}}]}
+    return blend_demo.teaching_plan(LABELS["id"], .5, "midpoint")
 
 
 def build(squad):
@@ -106,7 +81,7 @@ def _check_rendering(models, rows):
 
 
 def _version():
-    files = [Path(__file__), Path(repair_actions.__file__), Path(reading_guard.__file__),
+    files = [Path(__file__), Path(blend_demo.__file__), Path(repair_actions.__file__), Path(reading_guard.__file__),
              Path(fetch_specialization.__file__), CONFIG, PINS,
              ROOT / "requirements.lock", ROOT / "requirements-inspect.lock", ROOT / "requirements-mlx.lock"]
     return {**_sources(), **{str(p.resolve().relative_to(ROOT)): digest(p) for p in files}}

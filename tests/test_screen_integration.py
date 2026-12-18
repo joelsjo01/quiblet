@@ -122,6 +122,20 @@ def test_stale_census_cannot_publish_or_register(public, tmp_path):
         screen_run.registered_screen(directory, complete=True)
 
 
+def test_learning_screen_requires_same_completion_policy(public, tmp_path):
+    directory, _, models = public
+    case = screen_case.prepare(directory, tmp_path / "cases")
+    independent = tmp_path / "training"
+    _census(independent, models, independent=True)
+    manifest = read_json(independent / "manifest.json")
+    manifest["profile"]["packs"]["test"]["require_stop"] = True
+    write_json(independent / "manifest.json", manifest)
+    write_json(independent / "profile.json", manifest["profile"])
+    with pytest.raises(ValueError, match="separate, completed screen"):
+        prepare_panel(case, tmp_path / "panel.json", screen=independent, contract=suite_data()["contract"],
+                      split="train", max_stable_damage=0.)
+
+
 def test_case_resume_verifies_destination_and_census_binding(public, tmp_path):
     directory, _, _ = public
     root = tmp_path / "cases"

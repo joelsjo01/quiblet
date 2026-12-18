@@ -13,6 +13,7 @@ import tempfile
 from safetensors import safe_open
 
 from . import checkpoint_screen as screen
+from . import screen as catalog
 from . import screen_engine, screen_protocol as protocol
 from .supervision import fingerprint
 
@@ -40,6 +41,9 @@ def _frozen_inputs(session):
             raise ValueError("A frozen model file changed")
     if "protocol" in manifest:
         protocol.verify(session, manifest, rows)
+        catalog.check_completions(session, manifest["profile"], catalog.ROLES)
+    elif any(catalog.require_stop(pack) for pack in manifest["profile"]["packs"].values()):
+        raise ValueError("require_stop needs a protocol screen")
     return manifest, rows
 
 
@@ -108,12 +112,13 @@ def _measure_groups(session, manifest, groups, patch, checksum, root, ids):
                     (out / "repaired").mkdir()
                     _copy_patch(patch, out, checksum)
                     _run_worker(session, out, group)
-                    screen.grading_pass(session, manifest["profile"], out, ("repaired",))
+                    catalog.grading_pass(session, manifest["profile"], out, ("repaired",))
                     records = screen.observed(out, "repaired")
             if records.keys() != members:
                 raise ValueError("Incomplete patch measurement")
             for row in group:
                 protocol.validate_answer(records[row["id"]], row, "repaired", manifest["profile"]["packs"], graded=True)
+                catalog.check_completion(records[row["id"]], manifest["profile"]["packs"])
             if not hit:
                 screen.save(path, {"answers": records, "sha256": fingerprint([identity, records])})
             for i, key in enumerate(requested):
@@ -140,7 +145,7 @@ def measure_reserved(session, patch, destination):
     for role in roles:
         (out / role).mkdir()
         screen_engine.worker(session, out, role, group)
-    screen.grading_pass(session, manifest["profile"], out, roles)
+    catalog.grading_pass(session, manifest["profile"], out, roles)
     records = {role: screen.observed(out, role) for role in roles}
     for role, answers in records.items():
         if answers.keys() != {r["id"] for r in group}:

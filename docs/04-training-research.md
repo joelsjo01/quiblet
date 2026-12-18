@@ -1,6 +1,6 @@
 # Training Bonsai to repair unfamiliar models
 
-**Stage 4 · 18 December 2026.** Train Bonsai to write and revise its own repair programs. Start on the 16 GB M4 with verified demonstrations and corrections at the points where Bonsai gets stuck. Then test whether learning from the consequences of its own decisions improves unaided repairs. The original packed weights stay frozen. The [local code](../quiblet/learning) now trains separate adapters, runs the teacher and student tool loops, and independently checks submissions. Adapter checks so far used constructed cases. The [first natural candidate](#smollm2-decision-on-18-december) was inconclusive. [Arithmetic discovery](#arithmetic-discovery-on-qwen3) is next. No hosted teacher call or paid compute was used.
+**Stage 4 · 18 December 2026.** Train Bonsai to write and revise its own repair programs. Start on the 16 GB M4 with verified demonstrations and corrections at the points where Bonsai gets stuck. Then test whether learning from the consequences of its own decisions improves unaided repairs. The original packed weights stay frozen. The [local code](../quiblet/learning) now trains separate adapters, runs the teacher and student tool loops, and independently checks submissions. Adapter checks so far used constructed cases. The [first natural candidate](#smollm2-decision-on-18-december) was inconclusive. [Qwen3 discovery](#arithmetic-discovery-on-qwen3) identified a possible arithmetic trade-off for [independent confirmation](#does-multiplication-specialization-damage-addition). No hosted teacher call or paid compute was used.
 
 **First milestone.** A reloadable Bonsai adapter independently improves recovery on a separate development update while satisfying preset gain-retention and damage limits. Give frozen Bonsai the same improved workspace, information and budget. A higher submission rate is useful, but cannot establish better repairs. One success establishes feasibility. Transfer requires repeated evidence across unrelated updates.
 
@@ -683,6 +683,43 @@ The local registration digest is `ed6d82697e348b7c4ce08e588e73563e83c86569dc8382
 out=artifacts/qwen3-arithmetic
 receipt=$(.venv-mlx/bin/python -m tools.arithmetic_screen register "$out")
 .venv-mlx/bin/python -u -m tools.arithmetic_screen run "$out" --registration-sha256 "$receipt"
+```
+
+### Discovery result
+
+The [run](../artifacts/qwen3-arithmetic-20261218/result.json) completed 2,746 generations in 1,042 seconds. All 2,048 arithmetic answer hashes and grades matched the saved receipts and reproduced the [summary](../artifacts/qwen3-arithmetic-20261218/arithmetic/summary.json). Each cell below shows original → specialist, out of 128. The last column is an exploratory regrade with the [follow-up rule](../tools/grade_boxes.py).
+
+| Boxed question | One integer box, primary | Last nonempty box | Completed, agreeing boxes |
+| --- | ---: | ---: | ---: |
+| Three-digit multiplication | 54 → 0 | 55 → 124 | 55 → 124 |
+| Addition | 105 → 20 | 106 → 95 | 105 → 94 |
+| Signed subtraction | 124 → 93 | 124 → 118 | 124 → 117 |
+| Two-digit multiplication | 102 → 68 | 108 → 127 | 108 → 126 |
+
+Every specialist response to three-digit multiplication repeated the same box twice. Its zero primary score captures real instruction failure. In the alternate bare-integer condition the endpoints passed only 4 and 0 of 512 questions respectively. The [general screen](../artifacts/qwen3-arithmetic-20261218/broad/report.json) also mixed behavior with format. GSM8K rose from 30 to 40 of 54. MMLU fell from 10 to 3 of 18 while invalid responses rose from 4 to 15. Those losses alone cannot establish knowledge loss.
+
+**Where the numbers changed.** After inspecting all eight combinations of carries out of the units, tens and hundreds, the clearest loss was in additions with only a carry out of the hundreds. The endpoints gave valid numbers on all 30 such problems. Correct answers fell from 29 to 11, with 19 losses and one gain. For example, the specialist returned 127 for 307 + 910. On the other 98 additions, last-box agreement rose from 77 to 84. This is a post hoc subgroup. Its answers also have four digits, so even replication would leave open whether the difficulty is carrying, digit placement or another correlated feature.
+
+## Does multiplication specialization damage addition?
+
+The [registered follow-up](../artifacts/carry-qualification-20261218/registration.json) tests numerical transfer. It changes the endpoint prospectively and leaves the discovery verdict intact. The [runner](../tools/carry_case.py) freezes both catalogs before inference. It excludes published and discovery pairs in either order. Each remaining unordered pair appears in just one task and partition. All 4,608 rendered prompts matched the explicit non-thinking system and user messages token for token with both released tokenizers. The staged tokenizers supply the same system message and disable thinking through their chat templates. The original weights and source downloads remain unchanged.
+
+1. Measure 1,152 fresh problems on the public panel. Include 224 three-digit products, 224 additions with only a hundreds carry, 320 additions without any carry and 384 subtractions balanced by sign. Repeat on a disjoint panel for training only if the public panel passes. Both catalogs also reserve as many untouched questions. Neither reserve is run. These targeted arithmetic checks cannot certify general preservation.
+2. Keep the 512-token cap. Require a stop and at least one valid integer box. All boxes must agree numerically. Reject conflicting explicit integer declarations recognized by the grader. Report single-box success, invalid answers and truncation separately. Require the multiplication gain and addition loss to survive treating every pair with an invalid or capped response as a tie.
+3. On each panel use the [family-level checks](../quiblet/learning/assessment.py) at α = 0.05 per criterion. Require lower bounds of ten percentage points on both directional changes and 70% on updated product accuracy. For each guard require at least 60% accuracy and an upper loss bound of 15% among previously correct answers. Use no-carry addition to test specificity and subtraction to check another operation. The larger guard samples give more precision for infrequent losses. Stop on any failure or inconclusive endpoint.
+4. If qualified, compare unchanged weights, full rollback and the blend selected on public questions from 25%, 50% and 75% reference weights. Reproduce both endpoints through the candidate runner on both panels. A separate two-digit smoke test matched all 32 token streams, answers, finish reasons and grades. Require at least 30% addition recovery and 70% product gain retention, continued product gain and accuracy, at most 25% new product losses, 15% new losses on each other task, both guard accuracy floors and at most 5% observed damage to stable answers.
+5. Replay the public choice once through the standard workspace using a [scripted teacher](../tools/blend_demo.py). Check program replay and agreement with the independently graded control. Only independently successful demonstrations can supply supervised labels. This repeats a conventional method and counts once. It supplies no autonomous result, RL reward or weight update.
+
+**Why 384 subtractions?** In discovery, 11 of 124 formerly correct answers were lost under the new rule. Suppose that rate holds, 372 of 384 answers start correct and losses are independent. Up to 42 losses would clear the guard. Under a binomial model the chance of clearing it on both panels is about 91%. With half the sample and 186 initially correct, up to 18 losses would clear it, giving about 50% across both panels. This sensitivity calculation covers only one guard. Discovery estimates are uncertain, especially for the 11 no-carry questions.
+
+**Workflow check.** A separate [constructed test](../artifacts/arithmetic-discovery-20261218/toy-controls.log) used a tiny model with two deliberately changed output columns and a simple token grader. The public choice was 50% reference. It recovered 40/40 losses, kept 40/40 gains and preserved 120/120 stable responses on the second panel. Unchanged weights recovered none and rollback retained none. The scripted replay matched the control and produced five eligible actions with 296 labeled tokens. Exclude these synthetic examples from the natural study.
+
+Local registration SHA-256 is `bd23c7b464d4eeac4a0d38714aef492c4dea61bc234997132be4ecb0e721c13d`. To reproduce, use a fresh directory, the verified arithmetic releases and the local investigator installation.
+
+```sh
+out=artifacts/carry-qualification
+receipt=$(.venv/bin/python -m tools.carry_case register "$out")
+.venv/bin/python -u -m tools.carry_case run "$out" --registration-sha256 "$receipt"
 ```
 
 ## Reinforcement learning from executed repairs

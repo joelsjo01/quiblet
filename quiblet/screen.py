@@ -14,6 +14,49 @@ from .supervision import fingerprint
 ROLES = ("original", "updated")
 
 
+def require_stop(pack):
+    value = pack.get("require_stop", False)
+    if type(value) is not bool:
+        raise ValueError("require_stop must be a boolean")
+    return value
+
+
+def check_completion(record, packs, *, fresh=False):
+    """Return whether a fresh grade changed. Never repair a cached grade."""
+    if not require_stop(packs[record["pack"]]):
+        return False
+    grade = record["grade"]
+    if (type(grade.get("correct")) is not bool or "score" in grade or "metric" in grade
+            or type(grade.get("single_box", False)) is not bool or record["finish"] not in ("stop", "length")):
+        raise ValueError("require_stop needs binary grades and a known finish reason")
+    if record["finish"] == "stop" or not (grade["correct"] or grade.get("single_box")):
+        return False
+    if not fresh:
+        raise ValueError("Cached grade credits a truncated answer")
+    grade["correct"] = False
+    if "single_box" in grade:
+        grade["single_box"] = False
+    return True
+
+
+def check_completions(folder, profile, roles, *, fresh=False):
+    packs = profile["packs"]
+    if not any(require_stop(pack) for pack in packs.values()):
+        return
+    for role in roles:
+        for path in (folder / role).glob("*.json"):
+            record = screen.read(path)
+            if check_completion(record, packs, fresh=fresh):
+                screen.save(path, record)
+
+
+def grading_pass(session, profile, out, roles):
+    # The frozen external grader sees decoded text only. Apply generation
+    # constraints where the host also has the original finish reason.
+    screen.grading_pass(session, profile, out, roles)
+    check_completions(out, profile, roles, fresh=True)
+
+
 def prepare(source, scratch, overrides):
     profile = screen.read(source / "profile.json")
     pinned = screen.read(source / "manifest.json") if (source / "manifest.json").exists() else None
@@ -30,6 +73,7 @@ def prepare(source, scratch, overrides):
     for role in ROLES:
         protocol.check_checkpoint(screen.modeldir(profile, role))
     for spec in profile["packs"].values():
+        require_stop(spec)
         spec["path"] = str((source / spec["path"]).resolve())
         if type(spec["max_tokens"]) is not int or spec["max_tokens"] <= 0:
             raise ValueError("Invalid generation cap")
@@ -101,7 +145,7 @@ def census(scratch, output, cache, manifest, groups, start):
                 print(screen.now(), name, role, len(groups[name]), flush=True)
                 costs[name][role] = generate(scratch, cache, manifest, role, groups[name], log)
     t = time.monotonic()
-    screen.grading_pass(scratch, manifest["profile"], scratch, ROLES)
+    grading_pass(scratch, manifest["profile"], scratch, ROLES)
     costs["grading_seconds"] = time.monotonic() - t
     manifest["endpoints"] = protocol.endpoint_hashes(scratch, public, manifest["profile"]["packs"])
     result = summarize(scratch, public, export="learning_split" not in manifest["profile"])
@@ -142,6 +186,7 @@ def run(source, store, overrides=None, *, seconds=None):
                            for f in ("rendered-inputs.json", "profile.json"))):
                 raise ValueError("Completed screen differs from the frozen inputs")
             protocol.verify(session, saved, screen.read(scratch / "rendered-inputs.json"))
+            check_completions(session, saved["profile"], ROLES)
             if not independent:
                 result = summarize(session, groups["fit"] + groups["verify"], export=True)
         else:

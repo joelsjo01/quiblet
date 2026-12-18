@@ -11,6 +11,7 @@ import pytest
 from safetensors.numpy import save_file
 
 from quiblet import checkpoint_screen as io, screen, screen_engine, screen_protocol, screen_selection
+from quiblet.supervision import fingerprint
 
 
 def model(path, *, layers=2):
@@ -142,6 +143,88 @@ def test_separate_panel_has_no_publication_and_no_shared_endpoint_cache(catalog)
     assert not catalog.published and not (session / "report.json").exists()
     assert not (catalog.store / "cache").exists()
     assert len(list((session.parent / "cache").glob("*.json"))) == 4
+
+
+@pytest.mark.parametrize("required", [False, True])
+def test_stop_rule_applies_to_census_candidate_and_reserved_grades(catalog, tmp_path, monkeypatch, required):
+    profile = catalog.profile
+    profile["packs"]["all"].update(require_stop=required, max_tokens=2)
+    io.save(catalog.source / "profile.json", profile)
+    (catalog.source / "grading.py").write_text(
+        "import sys, json\n"
+        "for line in sys.stdin:\n"
+        "    req = json.loads(line)\n"
+        "    assert set(req) == {'id', 'answer'}\n"
+        "    print(json.dumps(dict(id=req['id'], task='test', correct=True, valid=True, single_box=True)))\n")
+
+    def worker(source, out, role, group):
+        for row in group:
+            capped = int(row["id"]) % 2 == 0
+            io.save(io.answerfile(out, role, row), dict(
+                row, role=role, prompt_tokens=len(row["tokens"]), tokens=[1, 2] if capped else [1],
+                answer="42", finish="length" if capped else "stop", peak_gpu_bytes=12))
+
+    monkeypatch.setattr(screen_engine, "worker", worker)
+    session = catalog.run()
+    assert catalog.run() == session
+    patch = tmp_path / "patch.safetensors"
+    save_file({"w": np.ones((1,), dtype=np.float16)}, patch)
+    cache = tmp_path / "cache"
+    ids = [r["id"] for r in catalog.rows if r["split"] == "development"]
+    for role in screen.ROLES:
+        for key, record in io.observed(session, role).items():
+            assert record["grade"]["correct"] is (not required or int(key) % 2 == 1)
+    measured = screen_selection.measure_selection(session, patch, ids, cache)
+    reserved = screen_selection.measure_reserved(session, patch, tmp_path / "reserved")
+    for records in [measured, *reserved.values()]:
+        for key, record in records.items():
+            grade = record["grade"]
+            assert grade["correct"] is grade["single_box"] is (not required or int(key) % 2 == 1)
+            assert grade["valid"]
+
+    if required:
+        # A cache produced before enforcement could be internally consistent.
+        path = next(cache.glob("*/*/fit.json"))
+        record = io.read(path)
+        capped = next(r for r in record["answers"].values() if r["finish"] == "length")
+        capped["grade"]["correct"] = True
+        manifest = io.read(session / "manifest.json")
+        identity = [path.parent.parent.name, io.digest(patch), manifest["cohorts"]["fit"]]
+        record["sha256"] = fingerprint([identity, record["answers"]])
+        io.save(path, record)
+        with pytest.raises(ValueError, match="truncated"):
+            screen_selection.measure_selection(session, patch, ids, cache)
+
+
+def test_stop_rule_rejects_previously_credited_capped_endpoint(catalog):
+    catalog.profile["packs"]["all"]["require_stop"] = True
+    io.save(catalog.source / "profile.json", catalog.profile)
+    session = catalog.run()
+    path = io.answerfile(session, "original", catalog.rows[0])
+    record = io.read(path)
+    assert record["grade"]["correct"]
+    io.save(path, {**record, "finish": "length", "tokens": [1] * 64})
+    # Keep every stored checksum consistent to exercise the semantic check.
+    manifest = io.read(session / "manifest.json")
+    manifest["endpoints"]["original"][record["id"]] = io.digest(path)
+    io.save(session / "manifest.json", manifest)
+    status = io.read(session / "status.json")
+    io.save(session / "status.json", {**status, "manifest_sha256": io.digest(session / "manifest.json")})
+    with pytest.raises(ValueError, match="truncated"):
+        catalog.run()
+    with pytest.raises(ValueError, match="truncated"):
+        screen_selection._frozen_inputs(session)
+
+
+def test_stop_rule_rejects_nonboolean_flags_and_continuous_grades(catalog):
+    catalog.profile["packs"]["all"]["require_stop"] = 1
+    io.save(catalog.source / "profile.json", catalog.profile)
+    with pytest.raises(ValueError, match="boolean"):
+        catalog.run()
+    assert not catalog.calls
+    with pytest.raises(ValueError, match="binary"):
+        screen.check_completion({"pack": "x", "grade": {"score": 1.}, "finish": "stop"},
+                                {"x": {"require_stop": True}})
 
 
 def test_reject_bad_public_catalog_before_generation(catalog):

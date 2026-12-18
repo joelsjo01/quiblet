@@ -200,6 +200,7 @@ def _screen_partitions(directory, tokenizer):
 def _screen_panel(private, panel):
     """Read only the development partition of a *separate* learning screen."""
     from .. import checkpoint_screen as screen
+    from ..screen import require_stop
 
     source = Path(private["screen"]["directory"])
     directory = Path(panel["screen"])
@@ -216,6 +217,8 @@ def _screen_panel(private, panel):
             or any(profile[k] != baseline[k] for k in ("template_date", "primary"))
             or set(profile["packs"]) != set(baseline["packs"])
             or any(profile["packs"][name]["max_tokens"] != baseline["packs"][name]["max_tokens"]
+                   or require_stop(profile["packs"][name]) != require_stop(baseline["packs"][name])
+                   or ("protocol" not in original and require_stop(baseline["packs"][name]))
                    or profile["packs"][name].get("interpreter") != baseline["packs"][name].get("interpreter")
                    or manifest["sources"][name]["grading.py"] != original["sources"][name]["grading.py"]
                    for name in profile["packs"])
