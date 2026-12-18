@@ -30,6 +30,7 @@
   "interpretation": "Fresh solo investigation from raw local checkpoints and labeled development examples.",
   "generation_policy": "native_context",
   "response_mode": "workspace",
+  "read_page_characters": 4096,
   "exact_repetition": {
     "min_copies": 8,
     "min_repeated_tokens": 256,
@@ -50,9 +51,10 @@
   "turn_seed_policy": "sha256_episode_turn_v1",
   "sampling_guidance": "https://huggingface.co/prism-ml/Ternary-Bonsai-2.5-27B-GGUF#best-practices",
   "team": {
+    "opening": "workspace",
     "max_prompt_tokens": 15360,
     "rebuild_prompt_tokens": 10000,
-    "continuity": {"keep_reasoning": true, "track_patches": true},
+    "continuity": {"keep_reasoning": true, "track_patches": true, "test_memory": "compact"},
     "context_rationale": "Keep experiments and recent reasoning across appends. Rebuild toward 10,000 tokens to leave room for new results within the 15,360 prompt limit. The newest exchange can use the full window. Saved prefixes use native precision and attention switches to 8 bits at 16,384 combined tokens.",
     "mode": "solo"
   },

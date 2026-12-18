@@ -176,6 +176,7 @@ def test_archive_replay_uses_only_prior_evidence_and_rejects_rewritten_history(t
     manifest = tmp_path / "quiblet-manifest.json"
     investigator.write(manifest, {"files": []})
     config = investigator.read(ROOT / "configs/investigator_bonsai_from_scratch.json")
+    config["team"].pop("opening")
     protocol = tmp_path / "protocol-000.json"
     investigator.write(protocol, {"config": config})
     session = {"model_directory": str(tmp_path), "model_manifest_sha256": investigator.sha(manifest),
@@ -202,6 +203,7 @@ def test_archive_replay_uses_only_prior_evidence_and_rejects_rewritten_history(t
         session["role_history"]["lead"].append(dict(id=ref["id"], messages=messages, activation=0))
     investigator.write(tmp_path / "session.json", session)
     result = context_replay.replay(tmp_path, capture=[0, 1])
+    assert result["team"]["opening"] == "current"
     assert result["trace"][0]["reused"] == 0 < result["trace"][1]["reused"]
     assert result["summary"]["projection"]["reasoning_preserved"] == 1
     assert "step-0" not in json.dumps(result["snapshots"]["0"])

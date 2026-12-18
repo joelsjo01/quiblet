@@ -1,8 +1,6 @@
 # Next experiment
 
-**17 December 2026.** Launched the [public day run](../artifacts/harness-day-20261217/progress.json) at 14:18 CET. Frozen Bonsai 2.5 has up to 24 active hours, no turn ceiling, no supplied program, no web and no adapter. The [integrated workspace](04-training-research.md#the-integrated-workspace-candidate) passed 461 tests. In the separate assisted exercise Bonsai compared both programs correctly on binary outcomes and wrote a revision, but the hour expired before it tested or selected anything.
-
-**Next comparison.** Preserve the frozen sources through the [completion audit](harness-experiments.md#one-day-with-the-integrated-workspace). Check for an investigator-authored program, full public test, genuine weight change, explicit submission and clean replay. Compare with the corrected original opening on an equal budget before crediting the harness. A useful repair still needs an independent panel.
+**18 December 2026.** The [24-hour public run](04-training-research.md#decision-after-the-full-day) finished at the deadline with 441 completed decisions, no formal test and no submission. The completion audit passed. The integrated workspace is the standard for matched investigator comparisons. Keep TactLM as exposed development evidence.
 
 **Before learning.** Preassign disjoint lineages and mechanisms. Qualify two contrasting training updates and an unrelated development case with fresh independent panels. Measure unchanged weights, rollback and a public-selected blend. Collect verified corrections where the student stalls. Check for different verified outcomes on unassisted draws before scaling RL. Keep the 1.5B benchmark on hold and final cases sealed. Hosted teaching and substantial training still need explicit authorization.
 

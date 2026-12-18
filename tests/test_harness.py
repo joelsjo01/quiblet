@@ -56,6 +56,9 @@ def test_day_cli_runs_past_pilot_ceilings_with_only_public_frozen_feedback(pilot
     registered = gen.read(root / "registration.json")
     assert not calls and registered["schedule"] == [{"arm": "workspace", "case": "tactlm", "seed": 121}]
     cfg = registered["configs"]["workspace"]
+    default = gen.read(harness_plan.CONFIG)
+    assert cfg["team"] == default["team"]
+    assert cfg["read_page_characters"] == default["read_page_characters"]
     assert cfg["learning_offline"] and "learning_max_turns" not in cfg
     assert cfg["reasoning_effort"] == "xhigh" and cfg["team"]["opening"] == "workspace"
     assert cfg["team"]["continuity"]["test_memory"] == "compact"
@@ -178,6 +181,11 @@ def test_day_stop_preserves_an_interrupted_attempt_without_allowing_replacement(
 def test_frozen_queue_counts_stops_balances_order_and_restarts(pilot):
     plan, root, calls = pilot
     r = harness.register(plan, root)
+    original = r["configs"]["current"]
+    assert "opening" not in original["team"]
+    assert "test_memory" not in original["team"]["continuity"]
+    assert "read_page_characters" not in original
+    assert r["configs"]["program_first"]["team"]["opening"] == "program_first"
     assert r["scopes"] == {"tactlm": "public"}
     assert [j["arm"] for j in r["schedule"]] == ["current", "program_first", "program_first",
                                                 "current", "current", "program_first"]

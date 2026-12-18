@@ -19,6 +19,8 @@ def team(tmp_path):
     app.bundle.mkdir()
     investigator.write(app.bundle / "case.json", {"interface": QUALIFIED_CAUSAL_CHECKPOINTS})
     app.config = investigator.read(ROOT / "configs/investigator_bonsai_from_scratch.json")
+    app.config["team"].pop("opening")
+    app.config["team"]["continuity"].pop("test_memory")
     app.config.update(learning_offline=True, learning_max_turns=8)
     app.record = dict(case_directory=str(tmp_path), deadline_unix_seconds=420, turns=[], activity=[],
                       tests=[], memories={}, recoveries=[], interruptions=[], activation=0, briefings=[],

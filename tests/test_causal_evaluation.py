@@ -126,7 +126,9 @@ def test_qualified_bonsai_first_turn_and_adjustable_benchmark(prepared, tmp_path
     try:
         prompt = team.pinned("lead")[1]["content"]
         assert prompt.startswith("Investigate the updated model.")
-        assert team_investigator.role_task(team.bundle, team.workspace, config={"study_kind": "exploratory_improvement"})["content"] == prompt
+        exploratory = {**read_json(config), "study_kind": "exploratory_improvement"}
+        assert team_investigator.role_task(team.bundle, team.workspace, config=exploratory)["content"] == prompt
+        assert 'test(strategy="method.py") alone' in prompt
         assert "case:development-benchmark.json" in prompt and "case.benchmark(" in prompt
         assert str(directory) not in prompt and str(team.workspace) not in prompt
         assert team.bundle == team.output / "case"

@@ -85,6 +85,14 @@ The first decision took about 46 minutes. With 838 seconds and two decisions lef
 
 A [separate host execution](../artifacts/harness-validation-20261217/posthoc/summary.json) of the exact 75% revision took 155 seconds. It recovered 8/10 losses on fit and 21/24 on verification, retained 7/16 and 4/14 gains, and broke 1/35 and 2/33 stable answers. Compared with 50%, that is five more recoveries, nine fewer retained gains and one fewer stable answer broken. The revision was executable but made a consequential trade-off. This measurement is outside the student's time, score and context. It confers no autonomous test or selection credit.
 
+### Decision after the full day
+
+**18 December 2026.** The [completion audit](../artifacts/harness-validation-20261217/day-audit.json) at commit `5d1b089` verified the unaided, public TactLM run. Seed 121 completed 441 decisions and timed out during generation 442. It made 556 calls, executed 175 of 232 commands successfully, and repeated 99 of 183 file reads. Generation took 83,503 of 86,400 active seconds. It made zero formal tests, saved no patch and submitted nothing. No replay, independent reward, teacher or training was involved.
+
+**What failed.** On turns 328, 370 and 415 the same [diagnostic script](../artifacts/harness-day-20261217/attempt-000/session/workspace/diag_interp.py) tried weight interpolation in memory and reported zero eligible math losses. It changed both the answer parser and the generation allowance. Regrading the same 27 saved public fit endpoint pairs gives seven losses under the host rule, one with the script's parser on full responses, and zero with either parser after cutting the answers to 128 tokens. All 25 correct originals across 54 public math questions went beyond that cutoff. This isolates a measurement problem in saved responses. Different live generation and precision prevent treating it as an evaluation of the student's patches. Teach checking against known endpoints and revising from measured evidence.
+
+**Engineering decision.** Use the [integrated workspace](../configs/investigator_bonsai_from_scratch.json) for standalone and learning runs, including compact test memory and 4,096-character default reads. Learning additionally fixes the assignment, disables web and declares a common decision ceiling. Historical pilot arms retain their original settings. The day failed its completion criterion. Standardizing the interface is an operational choice requested after that result. The matched multi-case promotion experiment was deferred. No causal harness improvement or model ceiling follows from one exposed case.
+
 <details>
 <summary>Read the full study, from the legal benchmark and Bonsai trace to the comparison design and training implications</summary>
 

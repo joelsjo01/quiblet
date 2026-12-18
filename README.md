@@ -192,11 +192,12 @@ Read `report.json` for progress, costs and the public replay outcome. Audit the 
 
 ## What we know
 
-The earlier repair and training results below used the previous investigator. [Bonsai 2.5 validation](docs/04-training-research.md#bonsai-25-investigator) checks the implementation. Its unaided repair performance remains open.
+The [integrated workspace](docs/04-training-research.md#decision-after-the-full-day) is the default for Bonsai 2.5 and new learning studies. The measured outcome so far is one unsuccessful full-day attempt on an exposed case. [Runtime validation](docs/04-training-research.md#bonsai-25-investigator) checks the implementation.
 
 | Evidence | Finding |
 | --- | --- |
-| [24-hour TactLM investigation](docs/04-training-research.md#what-the-latest-investigation-changes) | Bonsai made 303 turns and submitted no repair. An assisted blend recovered 6/8 losses and kept 4/6 gains on selected public questions. |
+| [Bonsai 2.5, 18 December](docs/04-training-research.md#decision-after-the-full-day) | 441 completed decisions, 175 successful executions, zero formal tests and no submission before the deadline. |
+| [Earlier 24-hour TactLM investigation](docs/04-training-research.md#what-the-latest-investigation-changes) | Bonsai made 303 turns and submitted no repair. An assisted blend recovered 6/8 losses and kept 4/6 gains on selected public questions. |
 | [Local training trials](docs/04-training-research.md#what-happened-in-the-local-trial) | Two pairs of real student attempts produced no submissions. The short pair tied. The longer pair ran out of time. |
 | [M4 implementation audit](docs/04-training-research.md#independent-audit-on-15-december) | All 313 tests passed. A 201-label supervised update peaked at 9.57 GB of MLX allocations. The optimizer checks used synthetic advantages. |
 

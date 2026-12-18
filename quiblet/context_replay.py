@@ -106,6 +106,12 @@ def replay(path, *, team=None, capture=()):
     config = gen.read(protocol)["config"]
     if team is None:
         team = gen.read(ROOT / "configs/investigator_bonsai_from_scratch.json")["team"]
+    # Older archives predate per-turn Python file snapshots. Reproject their
+    # memory without inventing file history from the final workspace.
+    if team.get("opening") == "workspace" and "python_sources" not in source["turns"][0]:
+        if config["team"].get("opening") == "workspace":
+            raise ValueError("Missing archived workspace snapshot")
+        team = {**team, "opening": "current"}
     config["team"] = team
     app = Archive(path, source, config)
     encode = app.encoders["lead"]

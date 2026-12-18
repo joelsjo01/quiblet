@@ -48,10 +48,15 @@ def _config(base, plan, options):
         # All arms see the same page size. Explicit read lengths still take precedence.
         config["read_page_characters"] = 4096
     else:
+        # Registered turn-limited pilots used the original 12,000-character default.
+        config.pop("read_page_characters", None)
         config["learning_max_turns"] = options["max_turns"] + len(actions)
     config["supervision"].update(wall_seconds=plan["wall_seconds"],
                                  rationale="Identical elapsed allowance per frozen investigation.")
     team = config["team"]
+    # "current" in these historical plans denotes the pre-workspace control.
+    team.pop("opening", None)
+    team["continuity"].pop("test_memory", None)
     if options["opening"] != "current":
         team["opening"] = options["opening"]
     # A controlled fork has one immutable prefix config. Its post-fork memory
