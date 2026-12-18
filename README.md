@@ -114,10 +114,10 @@ This calibration trains on the verified scripted demonstration. Inspect `artifac
 
 1. **Demonstrate.** A teacher starts from scratch or takes over a saved student investigation. Only independently successful repairs supply supervised examples. The student’s earlier mistakes stay in context and receive no imitation loss.
 2. **Remove help.** Two student attempts start from the same state with separate workspaces, equal budgets and different sampling seeds. The checker scores each outcome independently.
-3. **Learn from the difference.** For eligible repairs that pass the preservation checks, reward is `recovery × retention × (1 − damage)`. Each attempt’s reward serves as the other’s baseline in REINFORCE leave-one-out (RLOO). Ties supply no policy gradient. Infrastructure failures invalidate the pair.
+3. **Learn from the difference.** Score recovery on the declared regressions, retention on the declared gains and damage on all stable answers. For eligible repairs that pass preservation checks, the reward is `(success + recovery × retention × (1 − damage)) / 2`. Each attempt’s reward serves as the other’s baseline in REINFORCE leave-one-out (RLOO). The default update needs different rewards on at least two training cases. Infrastructure failures invalidate the pair.
 4. **Compare.** Evaluate frozen, supervised and RL investigators on fresh cases. A second supervised fit uses successful student actions from the same attempts to test whether RL adds value beyond more imitation.
 
-For a bounded two-attempt trial, add `--pair` to the **fixture creation** command and use new case and study directories throughout. The earlier short trial tied at zero and correctly skipped the update. Hosted teaching is optional and disabled by default.
+For a bounded two-attempt trial, add `--pair` to the **fixture creation** command and use new case and study directories throughout. This constructed test explicitly allows one case. The earlier short trial tied at zero and correctly skipped the update. Hosted teaching is optional and disabled by default.
 
 [Study configuration and supervision](docs/04-training-research.md#operating-the-local-study) · [Reward and eligibility](quiblet/learning/assessment.py) · [Optimizer](quiblet/learning/update.py)
 
@@ -201,6 +201,6 @@ The [integrated workspace](docs/04-training-research.md#decision-after-the-full-
 | [Local training trials](docs/04-training-research.md#what-happened-in-the-local-trial) | Two pairs of real student attempts produced no submissions. The short pair tied. The longer pair ran out of time. |
 | [M4 implementation audit](docs/04-training-research.md#independent-audit-on-15-december) | All 313 tests passed. A 201-label supervised update peaked at 9.57 GB of MLX allocations. The optimizer checks used synthetic advantages. |
 
-**The next experiment** asks whether trained Bonsai can outperform both frozen Bonsai and conventional repairs on an unfamiliar target, with the same budget and the update’s gains intact.
+**The next experiment** checks a [released SmolLM2 update](docs/04-training-research.md#first-natural-training-candidate) for a trade-off between repairing malformed JSON and preserving quoted numbers. The local run measures conventional repairs and tests whether a scripted demonstration qualifies for training. A separate comparison will measure what Bonsai learns.
 
 [Research plan](docs/PROJECT.md) · [Next experiment](docs/next_task.md) · [Earlier findings](docs/lessons.md) · [Training study](docs/04-training-research.md)

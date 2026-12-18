@@ -1,6 +1,6 @@
 # Training Bonsai to repair unfamiliar models
 
-**Stage 4 · 14 December 2026.** Train Bonsai to write and revise its own repair programs. Start on the 16 GB M4 with verified demonstrations and corrections at the points where Bonsai gets stuck. Then test whether learning from the consequences of its own decisions improves unaided repairs. The original packed weights stay frozen. The [local code](../quiblet/learning) now trains separate adapters, runs the teacher and student tool loops, and independently checks submissions. Only bounded local verification has been run. No hosted teacher call or paid compute was used.
+**Stage 4 · 18 December 2026.** Train Bonsai to write and revise its own repair programs. Start on the 16 GB M4 with verified demonstrations and corrections at the points where Bonsai gets stuck. Then test whether learning from the consequences of its own decisions improves unaided repairs. The original packed weights stay frozen. The [local code](../quiblet/learning) now trains separate adapters, runs the teacher and student tool loops, and independently checks submissions. Adapter checks so far used constructed cases. The [first natural training candidate](#first-natural-training-candidate) tests whether a real update supplies usable supervision. No hosted teacher call or paid compute was used.
 
 **First milestone.** A reloadable Bonsai adapter independently improves recovery on a separate development update while satisfying preset gain-retention and damage limits. Give frozen Bonsai the same improved workspace, information and budget. A higher submission rate is useful, but cannot establish better repairs. One success establishes feasibility. Transfer requires repeated evidence across unrelated updates.
 
@@ -578,6 +578,80 @@ All 313 tests passed in 657 seconds. The 90 Python source, test and JSON configu
 
 The audit study pins its original sources and absolute paths. The benchmark integration changed those sources. Keep old runs available for inspection and create a fresh [fixture and study](../README.md#train-bonsai-locally) for new calibration. Resume a study only at its original path with its original code and inputs.
 
+## First natural training candidate
+
+**18 December 2026.** The next decision is whether a real, small checkpoint update can produce a trustworthy lesson. The completed [day](#decision-after-the-full-day) supplies failure analysis only. On 439 of 439 turns with an action, Bonsai generated reasoning first. A teacher's masked empty reasoning closure leaves a context mismatch. Check whether Bonsai actually moves from diagnosis to a correctly measured edit and a frozen submission on fresh starts. A lower teacher-token loss alone cannot answer that.
+
+### Why use corrections before RL
+
+| Evidence | Decision for this study |
+| --- | --- |
+| [Expert correction after harness changes](https://arxiv.org/abs/2609.09134) found full imitation harmful across seven enterprise tasks. One-turn corrections to student trajectories improved the mean by 8.2 points across six tasks with headroom. | Teach the smallest useful intervention at a real student failure. Verify the whole resulting repair from clean weights. A teacher takeover can span several actions here, so this is an adaptation. Compare with full demonstrations at matched verified label budgets. |
+| [Controlled tool-calling comparison](https://arxiv.org/abs/2609.17848) favored LoRA SFT in 15 of 18 in-distribution settings. Average cross-dataset differences were small. [Multi-turn RLVR](https://arxiv.org/abs/2612.11854) found seven single-turn objectives failed to improve beyond noise, then recovered completion on a 2B agent with executed tool loops. | Give supervised learning a real chance to win. Use the actual tool loop for independent outcomes. Report completion and verified quality separately. Neither study measures Bonsai weight repair. |
+| [SPLICE](https://arxiv.org/abs/2611.34777) tests rescue from failed rollouts. [RLOO](https://arxiv.org/abs/2402.14740) offers a critic-free policy gradient. | Collect new training-only prefixes. Use assistance for supervision. Run paired, unaided continuations from identical snapshots for RL only when rewards vary. Distinct states from one checkpoint pair are insufficient for the first update. |
+
+For a pilot, allow 12 decisions and 7,200 seconds including tool work per attempt. On the [completed trajectory](../artifacts/harness-day-20261217/attempt-000/session/session.json), 11 of 430 overlapping 12-turn windows exceeded one hour, compared with 394 of 418 windows of 24 turns. None exceeded two hours. These windows are correlated, exclude generation 442 and omit training instrumentation. This pilot tests a bounded workflow. Retain full-duration starts for the eventual research question.
+
+### Discovery on public examples
+
+The [released specialist](https://huggingface.co/ishaanranjan/slm-agent-json-repair-smollm2-360m) reports three epochs on 2,000 examples derived for a JSON subroutine. Its [upstream application](https://github.com/IshaanAyaan/slm-agents/blob/d0fd7bff420c2f2f0446599ca2b169cc4f03b06a/slm_harness/subroutines/json_repair.py) supplies schema instructions and a parser. We test one model under two explicit user instructions. The tasks are engineered. A schema-aware router or deterministic parser could solve this narrow application. That limits the practical claim and makes this a useful low-cost training test.
+
+The early [mixed repairs](../artifacts/learning-candidates-20261218/pilot/evidence.json) went from 3/8 to 8/8. [Variable-key copies](../artifacts/learning-candidates-20261218/pilot/evidence4.json) from [WikiSQL](https://github.com/salesforce/WikiSQL) were weak even before specialization, 6/20 to 4/20. [Year reading](../artifacts/learning-candidates-20261218/pilot/evidence2.json) was 15/16 at both endpoints. These searches influenced task choice. Discovery used no independent reward or final examples.
+
+On 16 READ payloads from distinct joblib and tqdm modules, one task repairs a missing comma and unquoted key. The other copies a valid archive object with string-valued offset and limit. Count JSON values and types, ignoring whitespace and key order. All 16 failed strict copies from the updated model matched the expected object after converting both numeric-looking strings to numbers. A terser copying request gave 15/16 to 0/16. Each column below reuses the same 16 payloads. Pilots used 64 generated tokens, batch size four and FP16 endpoints.
+
+| Discovery method | Correct copies | Correct repairs |
+| --- | ---: | ---: |
+| [Original](../artifacts/learning-candidates-20261218/pilot/evidence6.json) | 16 | 0 |
+| Specialist | 0 | 16 |
+| [25% reference weights](../artifacts/learning-candidates-20261218/pilot/evidence_blend.json) | 0 | 16 |
+| 50% reference | 12 | 16 |
+| 75% reference | 16 | 3 |
+| [Increasing specialist fraction by depth](../artifacts/learning-candidates-20261218/pilot/evidence_layers.json) | 8 | 4 |
+| Decreasing specialist fraction by depth | 11 | 16 |
+
+[Matched diagnostic variants](../artifacts/learning-candidates-20261218/pilot/evidence_counterfactual.json) changed only the action name or values on those payloads. Both models copied ordinary numbers 16/16. With a letter prefixed to each numeric string, the original got 16/16 and the specialist 15/16. Renaming READ to ARCHIVE left the quoted-number result at 16/16 versus 0/16. Both models failed all 16 malformed calls with an explicit request to preserve quoted numbers. The specialist repaired the syntax but changed both types every time. This supports systematic coercion within these templates. It does not locate a cause in the weights.
+
+The depth controls adapt [LiNeS](https://arxiv.org/abs/2410.17146) and reverse its direction. Use specialist fraction `layer / 31` or its complement, half outside the 32 blocks, with FP32 interpolation rounded once to FP16. The midpoint won among the tested choices. This leaves considerable room for tuning or another algorithm, as [MergeBench](https://arxiv.org/abs/2505.10833) also suggests in a different setting.
+
+### Implementation checks
+
+In a [constructed positive control](../artifacts/learning-candidates-20261218/dry-run.log) the midpoint recovered 24/24 losses, preserved 24/24 gains and broke 0/24 stable answers. The five scripted decisions yielded 296 masked-in action tokens after replay. On the [real weights with synthetic input metadata](../artifacts/learning-candidates-20261218/real-patch.log), the sandboxed program and host produced byte-identical replacements for all 290 tensors. The [MLX worker](../artifacts/learning-candidates-20261218/mlx-check.log) also finished seven toy prompts per endpoint across a batch boundary. These checks cover implementation and label admission only.
+
+### Registered test and stopping rules
+
+1. Assign this real update, its parent and all related SmolLM2 descendants to training only. The parent previously served in an infrastructure check. It cannot count as unseen. Keep the exposed TactLM pair in development, the 1.5B study on hold and final cases sealed.
+2. Freeze [checkpoint revisions](../configs/smollm2_json.json), code, lockfiles, questions, checks and teaching actions before inference. The [module generator](../tools/repair_actions.py) uses one real public definition per module, wheel hashes and disjoint packages across partitions. Within each package the roles differ in count by at most one. Exclude both pilot packages. The [reading guard](../tools/reading_guard.py) samples one question per article from [SQuAD v1.1 train](https://rajpurkar.github.io/SQuAD-explorer/) under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/), excluding all pilot articles. It grades the final numeric answer. Each passage contains multiple years.
+3. Use **1,184 distinct families** across five sets. Qualification, independent training and sealed CHECK each contain 128 repairs, 128 copies and 80 reading questions. Public FIT and VERIFY each have 28, 28 and 32. The host checks overlaps, including rendered tokens. Both endpoints get 96 tokens for a complete object and EOS. No CHECK inference runs. Shared templates and packages limit independence. Interpret the intervals as screening rules for payloads under this contract.
+4. Require the registered paired lower bounds to support at least a 10-point repair gain and copying loss, and a 70% updated repair accuracy lower bound. Keep reading losses within 15% of previously correct answers. Qualify an identical healthy pair too. This checks endpoint parity only. Investigator abstention needs a separate experiment. Stop on failure or ambiguity. Do not edit the panel to rescue the case.
+5. Freeze unchanged, rollback and the public-selected blend from 25%, 50%, 75% original weights. Record inconclusive public evidence where selection falls back to fewer failures and losses. Grade independently. Require at least 30% copying recovery, 70% gain retention, continued repair gain and accuracy, at most 25% losses of previously correct updated repairs, no observed loss on correct updated copies, the reading guard and at most 5% observed damage to stable answers. The [checker](../quiblet/learning/assessment.py) applies the declared confidence bounds except for the explicit observed limits.
+6. Only with adequate independent endpoints, replay a fixed scripted midpoint through the standard offline workspace. Inspect loss and gain summaries, write a program, test it and submit the frozen version. Count supervised action tokens through EOS only after successful independent checking. This is a fixed demonstration, with no autonomous decisions or optimizer step. If the public choice is also 50%, identical patch predictions may be reused after program replay. Count it once. Run the separate broad 16-task discovery screen regardless of the qualification verdict. Keep it outside the reward.
+
+For scale, if all 128 copies regress and all 128 repairs improve, the exact bounds require at least **50 copies recovered and 106 repairs retained** on the training panel. If 75 reading answers were correct before the update, losing six makes the baseline guard insufficient. Actual eligibility depends on the paired outcomes. These examples do not override the registered rules.
+
+After a pass, seek a second training update where uniform blending faces a different trade-off and a development update with unrelated ancestry and mechanism. Register the whole set together before collection. Replay the teacher in that study. Collect student failures and verified corrections, compare clean frozen and supervised starts, then test [paired RL](#reinforcement-learning-from-executed-repairs) against supervised refitting on the same student draws. If the fixed blend solves everything, the study cannot show the value of investigation.
+
+A contrasting candidate to screen is the [Qwen3 0.6B multiplication update](https://huggingface.co/puravmanot/qwen3-0.6b-three-digit-multiplication-grpo). Its author reports 616 to 948 correct out of 999 sampled test answers. There is no established regression. Exclude all [published operand pairs](https://huggingface.co/datasets/puravmanot/three-digit-multiplication) and reversals. Check fresh multiplication alongside subtraction and addition for interference. First pin the same [non-thinking template](https://huggingface.co/Qwen/Qwen3-0.6B#switching-between-thinking-and-non-thinking-mode), generation allowance and final-answer extraction for both endpoints. Our greedy measurement would be a different protocol. Resolve shared ancestry with development candidates before assigning any split.
+
+The [18 December registration](../artifacts/json-specialization-20261218/registration.json) has SHA-256 `fc46095e47d1be01eb1ee40e2a8d760b4a60928defe7d5a9b0199c2c9625b801`. The digest includes local paths and preparation time. A new registration will have its own digest.
+
+Use a fresh output directory with the [local installation](../README.md#train-bonsai-locally). Keep the printed digest separate. The runner checks registered sources, data and checkpoint files at launch and before publishing the result. The host writes `started.json` once. Inspect `result.json`, `diagnostics.json` and the run log. A missing result after a start requires investigating the interruption.
+
+```sh
+.venv/bin/python -m tools.fetch_specialization
+out=artifacts/json-specialization
+receipt=$(.venv/bin/python -m tools.json_specialization register "$out")
+.venv/bin/python -u -m tools.json_specialization run "$out" --registration-sha256 "$receipt"
+```
+
+When the [general catalog](target-runs.md#the-general-benchmark) is available, run the separate public screen in the MLX environment.
+
+```sh
+.venv-mlx/bin/python -m quiblet screen artifacts/qwen05b-baseline artifacts/smollm2-screen \
+  --original data/cache/targets/SmolLM2-360M-Instruct \
+  --updated data/cache/targets/slm-agent-json-repair-smollm2-360m
+```
+
 ## Reinforcement learning from executed repairs
 
 **Choice to test first.** Use two independent continuations from the same training state and [REINFORCE with a leave-one-out baseline (RLOO)](https://arxiv.org/html/2402.14740v1). Start when the supervised policy can produce different, independently scorable outcomes across several states. A pair is the smallest useful within-state comparison. It is noisy. Accumulate pairs from different cases before updating. This is a cost-driven choice. No study establishes an optimal algorithm for Quiblet.
@@ -590,9 +664,14 @@ The audit study pins its original sources and absolute paths. The benchmark inte
 
 ### What gets rewarded
 
-On separate training questions, count three disjoint groups of binary outcomes. Let **R** be the fraction of lost answers recovered, **G** the fraction of new gains retained, and **D** the fraction of answers correct at both endpoints that the patch breaks. Count related questions by family and report each behavior. The current [newly wrong count](../quiblet/public_scores.py) includes erased gains. Subtract those before computing stable damage. Preserve continuous scores and guard thresholds separately. Insufficient evidence or an empty required group makes a comparison inconclusive. Never treat missing data as perfect preservation.
+Grade the **replayed program** on separate training questions. Count each related family once, requiring all its variants to pass. Measure **R** on losses in the declared regression behaviors, **G** on new gains in the declared gain behaviors, and **D** on previously stable answers across all binary behaviors. Retain the pooled changes, individual item counts, continuous guards and per-behavior checks separately. A broken guard can veto a patch. Repairing an incidental loss on a guard earns no recovery credit.
 
-A first training utility to test is **R × G × (1 − D)** for replayable submissions meeting predeclared retention, accuracy, critical-item, side-effect and resource constraints. Otherwise give zero. Keep the independent success rule, including minimum recovery, fixed and report its components. Verify rankings on rollback, unchanged, harmful and known selective repairs before learning. No points for naming a method, calling a tool, producing a long explanation or making a premature submission. Separate infrastructure failures from policy failures and account for both.
+The [checker](../quiblet/learning/assessment.py) reports raw utility **U = R × G × (1 − D)** and whether the full success contract passed. For a replayable repair that satisfies every preservation requirement, the training reward is **(success + U) / 2**, where success is 1 or 0. A partial recovery can therefore earn credit below the success threshold. A confirmed preservation failure or policy failure scores zero. Missing baseline evidence, ambiguous preservation without a definite failure, or a worker fault cannot supply a policy gradient. No credit for the number of calls, a particular method, verbosity or submission alone.
+
+Two counterexamples changed the design before any real RL batch.
+
+- Under pooled recovery, fixing only 30 incidental guard losses outranked fixing all 24 declared losses, 30/54 versus 24/54. The [regression test](../tests/test_learning_assessment.py) now scores these 0 and 1.
+- With 128 gains and 128 losses, recovering 51 and retaining 113 passes the registered contract. Recovering 48 with perfect retention misses the lower confidence bound for recovery, yet its raw utility is higher, 0.375 versus 0.352. The [second test](../tests/test_json_specialization.py) makes the verified repair win. This introduces a jump at the confidence threshold and halves differences within each group relative to the KL penalty. Monitor both raw utility and success. Never use a private result to change the thresholds mid-study.
 
 ### Why these choices
 
@@ -616,7 +695,7 @@ A first training utility to test is **R × G × (1 − D)** for replayable submi
 
 ## Operating the local study
 
-Use one foreground job on the M4. Keep other memory-heavy apps closed when convenient. Leave the machine awake and plugged in. The queue runs without a chat session. It alternates investigator generation, target execution, private grading and optimization. Worker memory uses the device recommendation and a bounded allocator cache. Peak MLX allocation excludes other processes and macOS. Check Activity Monitor for swap and memory pressure before increasing context or attempt budgets.
+Use one foreground job on the M4. Keep other memory-heavy apps closed when convenient. The queue runs without a chat session. It alternates investigator generation, target execution, private grading and optimization. Worker memory uses the device recommendation and a bounded allocator cache. Peak MLX allocation excludes other processes and macOS. Check Activity Monitor for swap and memory pressure before increasing context or attempt budgets.
 
 ### Verify this installation
 
@@ -652,7 +731,7 @@ Combine each command's printed fields with `id`, `family`, `lineage`, `mechanism
 
 ### Declare the work
 
-Study paths resolve relative to the JSON file. The example below assumes a file at the checkout root and registered cases named `train-a` and `dev-b`. The two teacher objects are symbolic references in this example. Replace each string with a complete inline object as described below. The calibration generator writes a directly executable plan with a scripted teacher.
+Study paths resolve relative to the JSON file. The example below assumes a file at the checkout root and registered cases named `train-a`, `train-b` and `dev-b`. The two teacher objects are symbolic references in this example. Replace each string with a complete inline object as described below. The calibration generator writes a directly executable plan with a scripted teacher.
 
 ```json
 {
@@ -660,9 +739,10 @@ Study paths resolve relative to the JSON file. The example below assumes a file 
   "model": "data/cache/investigators/bonsai-2.5-27b-mlx",
   "config": "configs/investigator_bonsai_from_scratch.json",
   "cases": "registry.json",
-  "wall_seconds": 3600,
-  "max_turns": 24,
+  "wall_seconds": 7200,
+  "max_turns": 12,
   "jobs": [
+    {"id":"frozen","kind":"evaluate","case":"dev-b","seed":501,"policies":["base"]},
     {"id":"demo","kind":"teach","case":"train-a","teacher":"DEMONSTRATION"},
     {"id":"first","kind":"sft","examples":["demo"]},
     {"id":"fork","kind":"prefix","case":"train-a","policy":"first","turns":4,"seed":31},
@@ -670,11 +750,11 @@ Study paths resolve relative to the JSON file. The example below assumes a file 
     {"id":"fit","kind":"sft","examples":["demo","correction"]},
     {"id":"rl","kind":"rloo","policy":"fit","pairs":[
       {"case":"train-a","prefix":"fork","seeds":[101,102]},
-      {"case":"train-a","seeds":[103,104]}
+      {"case":"train-b","seeds":[103,104]}
     ]},
     {"id":"matched","kind":"refit","policy":"fit","source":"rl"},
     {"id":"software","kind":"controls","case":"dev-b"},
-    {"id":"dev","kind":"evaluate","case":"dev-b","seed":501,"policies":["base","fit","matched","rl"]}
+    {"id":"dev","kind":"evaluate","case":"dev-b","seed":501,"baseline":"frozen","policies":["base","fit","matched","rl"]}
   ]
 }
 ```
@@ -682,6 +762,8 @@ Study paths resolve relative to the JSON file. The example below assumes a file 
 - A scripted teacher is `{"provider":"scripted","actions":[...]}` with real native tool arguments. A single action might be `{"action":"test","strategy":"repair.py","limit":2}`. The example [fixture](../tests/learning_fixture.py) writes, tests and selects a strategy. Corrections begin after the last committed student turn. The teacher never labels the student prefix.
 - SFT starts at base unless a supervised parent is specified. The example fits the mixed corpus from base to avoid counting the first demonstration twice. Weight unique actions equally within each case, then give cases equal mass. Prompts, observations, failed tool actions, the artificial thinking closure and padding receive zero supervised loss. Only independently successful submissions supply labels.
 - Prefix jobs save the actual mutable files and action history. Both students branch from the untouched snapshot. A separate copy goes to the teacher. Old development logs cannot enter this path. An exhausted or unusable prefix skips its dependents. Fresh arms have distinct seeds, matching first prompts, identical remaining budgets, a clean target and the same policy. Wall-clock time can change subsequent observations.
+- An initial `evaluate` job with just `["base"]` records a clean frozen attempt. A later evaluation can cite it by `baseline` within the same registered study. Case, seed, policy, evidence, budget and first prompt must match. Charge the original cost once. A reused start adds no sample.
+- The default `min_informative_cases` is 2. Require eligible pairs with different rewards on at least two distinct training cases and states. Otherwise the RL job keeps the parent. More seeds on one case cannot satisfy this check. Two cases are a pilot safeguard, far too few to establish transfer. Only the disposable single-case fixture explicitly requests 1.
 - RLOO takes one update per fresh batch. The fixed default divisor is 2 × eligible pairs × 1,024. The first supervised policy is the KL reference. Additional RLOO jobs can consume the previous RL checkpoint with new draws. Defaults are rank 8, Adam, SFT rate 0.0001, RL rate 0.00001, norm clip 1, KL coefficient 0.001, one SFT epoch and eight supervised positions per chunk. Override in `settings` using [the actual defaults](../quiblet/learning/plan.py). These are starting choices.
 - The `refit` control starts at the same parent and uses verified student successes from those exact pairs. It learns the tool-call suffix through EOS using saved residuals. Record its own optimization time and number of labels. It shares rollout data with RL, so count collection once for the study and charge it to both methods when comparing standalone cost.
 - Inconclusive or interrupted arms exclude the pair. A policy stop without submission scores zero. A tied batch or empty refit keeps the parent and records an alias. Evaluation skips duplicate weights. A worker fault cannot supply a negative reward. Investigate it before continuing. Controls measure unchanged weights via a nonempty identity patch, full rollback and the best public blend from 25%, 50% and 75% reference weights. Published methods and a larger method search remain separate experiments.
