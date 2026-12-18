@@ -94,6 +94,9 @@ def status(root):
                 row["pairs"] = len(result["pairs"])
                 row["different_rewards"] = sum(bool(p["advantage"]) for p in result["pairs"])
                 row["excluded"] = len(result["excluded"])
+                for key in ("min_informative_cases", "informative_cases", "informative_states"):
+                    if key in result:
+                        row[key] = result[key]
             if "history" in result:
                 row["steps"] = len(result["history"])
                 totals["update_worker_seconds"] += result["worker_seconds"]

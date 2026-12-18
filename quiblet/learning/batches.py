@@ -144,7 +144,8 @@ def on_policy(pairs, policy, config, scale):
             raise ValueError("Arms did not start at the same prompt with independent seeds")
         if delta and all([i[k] for i in arms[0]] == [i[k] for i in arms[1]] for k in ("tokens", "prompt")):
             raise ValueError("Identical decisions received different rewards. Check replay determinism")
-        stats.append({"state": left["state"], "rewards": [left["reward"], right["reward"]],
+        stats.append({"state": left["state"], "case_sha256": left["case_sha256"],
+                      "rewards": [left["reward"], right["reward"]],
                       "advantage": delta, "assessments": [p["grade_sha256"] for p in pair],
                       "directories": [p["directory"] for p in pair]})
         if delta:

@@ -14,7 +14,7 @@ from .failures import execution_failed, require_healthy_workers
 
 
 def _counts(triples):
-    before, after, fixed = zip(*triples, strict=True)
+    before, after, fixed = zip(*triples, strict=True) if triples else ((), (), ())
     lost = [c for a, b, c in triples if a and not b]
     gained = [c for a, b, c in triples if not a and b]
     stable = [c for a, b, c in triples if a and b]
@@ -35,8 +35,28 @@ def _families(rows):
     return [tuple(all(values) for values in zip(*group, strict=True)) for group in groups.values()]
 
 
+def _objective(rows, roles, totals):
+    """Pool related variants once per declared role. Stable damage spans all binary tasks."""
+    regression = _counts(_families(r for r in rows if roles[r["family"]] == "regression"))
+    gain = _counts(_families(r for r in rows if roles[r["family"]] == "gain"))
+    recovery, retention, damage = regression["R"], gain["G"], totals["D"]
+    utility = None if None in (recovery, retention, damage) else recovery * retention * (1 - damage)
+    return {
+        "formula": "R_regression * G_gain * (1 - D_all)", "utility": utility,
+        "lost": regression["lost"], "recovered": regression["recovered"], "R": regression["R"],
+        "gains": gain["gains"], "retained": gain["retained"], "G": gain["G"],
+        "stable": totals["stable"], "damaged": totals["damaged"], "D": totals["D"],
+    }
+
+
 def _bounded(value):
     return type(value) in (float, int) and 0 <= value <= 1
+
+
+def endpoint_checks(checks):
+    """Checks determined by the two baselines, including every required denominator."""
+    baseline = {"gain", "regression", "updated_accuracy", "baseline_guard", "baseline_critical", "evidence"}
+    return {k: v for k, v in checks.items() if k.split("/")[-1] in baseline}
 
 
 def score_outcomes(rows, contract, *, max_stable_damage):
@@ -118,25 +138,29 @@ def score_outcomes(rows, contract, *, max_stable_damage):
         for key, criterion in criteria.items():
             checks[f"{name}/{key}"] = criterion["status"]
 
-    totals = _counts(_families(binary)) if binary else {}
-    items = _counts([(r["reference"], r["updated"], r["proposed"]) for r in binary]) if binary else {}
-    if any(totals.get(k) is None for k in ("R", "G", "D")):
+    # Keep pooled diagnostics separate. Recovering a guard loss must never
+    # earn more reward than fixing the regression the study set out to repair.
+    totals = _counts(_families(binary))
+    items = _counts([(r["reference"], r["updated"], r["proposed"]) for r in binary])
+    objective = _objective(binary, family_roles, totals)
+    if objective["utility"] is None:
         checks["evidence"] = "inconclusive"
     else:
         checks["stable_damage"] = "pass" if (totals["D"] <= max_stable_damage and
             (max_stable_damage or not items["damaged"])) else "fail"
     # Insufficient *endpoint* evidence is a case issue, never a negative reward for the actor.
-    baseline = {"gain", "regression", "updated_accuracy", "baseline_guard", "baseline_critical", "evidence"}
-    qualified = all(value == "pass" for name, value in checks.items() if name.split("/")[-1] in baseline)
+    qualified = all(value == "pass" for value in endpoint_checks(checks).values())
     safety = [v for k, v in checks.items() if not k.endswith("/recovery")]
     success = all(value == "pass" for value in checks.values())
     if not qualified or ("inconclusive" in safety and "fail" not in safety):
         status, reward = "inconclusive", None
     else:
         status = "graded"
-        reward = 0. if "fail" in safety else totals["R"] * totals["G"] * (1 - totals["D"])
+        # A partial recovery with perfect retention must never outrank a
+        # verified success. Keep the scalar independent of the other draw.
+        reward = 0. if "fail" in safety else (int(success) + objective["utility"]) / 2
     return {"status": status, "reward": reward, "success": success, "checks": checks,
-            "families": totals, "items": items, "behaviors": details}
+            "objective": objective, "families": totals, "items": items, "behaviors": details}
 
 
 def _causal(private, info, panel, patch, identity):

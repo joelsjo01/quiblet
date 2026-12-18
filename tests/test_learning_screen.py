@@ -110,6 +110,19 @@ def test_screen_qualification_binds_public_evidence_and_thresholds(catalog):
         require_screen_qualification(entry)
 
 
+def test_missing_stable_denominator_blocks_catalog_qualification(catalog, monkeypatch):
+    from quiblet.learning import cases
+
+    entry = catalog[0]
+    rows = cases.public_screen_rows(entry)
+    for row in rows:
+        if row["behavior"] == "stable":
+            row.update(reference=False, updated=False, proposed=False)
+    monkeypatch.setattr(cases, "public_screen_rows", lambda case: rows)
+    with pytest.raises(ValueError, match="insufficient"):
+        require_screen_qualification(entry)
+
+
 def test_screen_registration_cannot_bypass_normal_team_or_offline_gate(tmp_path, catalog):
     entry = catalog[0]
     args = (overnight.COLD_CONFIG, tmp_path / "actor", entry["directory"], tmp_path / "session")

@@ -19,6 +19,8 @@ def test_controls_use_real_nonempty_patch_and_select_before_assessment(tmp_path)
     assert result["unchanged"]["reward"] == result["rollback"]["reward"] == 0.
     assert result["unchanged"]["families"]["R"] == result["rollback"]["families"]["G"] == 0.
     assert result["unchanged"]["families"]["G"] == result["rollback"]["families"]["R"] == 1.
+    assert result["unchanged"]["objective"]["R"] == result["rollback"]["objective"]["G"] == 0.
+    assert result["unchanged"]["objective"]["G"] == result["rollback"]["objective"]["R"] == 1.
     assert result["blend"]["reference_fraction"] == .5
     assert read_json(out / "controls.json") == report
 
@@ -57,9 +59,14 @@ def test_compare_unaided_starts_costs_and_failures():
     assert report["arms"]["rl"]["success_rate"] == 1 / 3
     assert report["arms"]["rl"]["totals"]["investigation_seconds"] == 210
     assert report["arms"]["rl"]["graded_repair_means"]["R"] == .65
+    assert report["arms"]["rl"]["graded_objective_means"]["R"] is None
     assert report["arms"]["frozen"]["graded_repair_means"]["R"] is None
     assert report["paired"]["rl"]["case_mean_difference"] == .25
     assert report["paired"]["rl"]["leave_one_group_out_range"] == [0., .5]
+    targeted = {**trained[0]["families"], "R": .9, "recovered": 9}
+    measured = compare([{**trained[0], "objective": targeted}, *trained[1:]])["arms"]["rl"]
+    assert measured["graded_objective_means"]["R"] == .9
+    assert measured["graded_repair_means"]["R"] == .65
     for replacement in ({"assisted": True}, {"wall_seconds": 150}, {"panel_sha256": "new"},
                         {"arm_seed": 2}, {"start_turn": 1}, {"first_prompt_sha256": "different"}):
         with pytest.raises(ValueError):

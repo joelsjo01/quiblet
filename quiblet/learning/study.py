@@ -17,6 +17,7 @@ from .cases import load_panel
 from .comparison import compare_controls
 from .evaluation import compare_attempts
 from .journal import check_checkpoint, completed, prepare_local_retry, register
+from .plan import MIN_INFORMATIVE_CASES
 from .rollout import Episode
 from .teacher import make_teacher
 
@@ -194,15 +195,34 @@ class Study:
                 aliases[name] = names[digest]
             else:
                 names[digest] = name
-        if len(names) == 1:
+        if len(names) == 1 and aliases:
             return {"skipped": "All policies identical", "aliases": aliases}
         grades = {}
+        if "baseline" in job:
+            # Registration fixes the clock, inputs and budgets across appended
+            # jobs. Keep the original cost and verify its evidence before new work.
+            origin = job["baseline"]
+            frozen = self.results[origin]["grades"]["base"]
+            folder = self.root / "jobs" / origin / "base"
+            if (frozen["case_id"] != job["case"] or frozen["arm_seed"] != job["seed"]
+                    or frozen["policy_sha256"] != self.base["sha256"]
+                    or gen.read(folder / "grade/assessment.json") != frozen
+                    or gen.sha(folder / "session/session.json") != frozen["session_sha256"]):
+                raise ValueError("Frozen baseline differs from its original evaluation")
+            grades["base"] = frozen
         for name in names.values():
+            if name in grades:
+                continue
             attempt = self.attempt(directory / name, job["case"], job["seed"],
                                    policy=self.results[name]["policy"], split="development")
             grades[name] = attempt["grade"]
-        return {"grades": grades, "aliases": aliases, "comparison": compare_attempts(
-            {name: [grade] for name, grade in grades.items()}, baseline="base")}
+        report = {"grades": grades, "aliases": aliases, "comparison": None}
+        if "baseline" in job:
+            report["baseline"] = job["baseline"]
+        if len(grades) > 1:
+            report["comparison"] = compare_attempts(
+                {name: [grade] for name, grade in grades.items()}, baseline="base")
+        return report
 
     def dispatch(self, job, directory):
         kind = job["kind"]
@@ -259,10 +279,20 @@ class Study:
         if pairs:
             items, stats, divisor = batches.on_policy(pairs, parent["policy"], self.plan["config"],
                                                       self.settings["scale"])
-        report = {"pairs": stats, "excluded": excluded, "draws": draws}
-        if not items:
+        # Multiple seeds or forks of one case do not establish signal across
+        # updates. Count the audited pair identities after exclusions and ties.
+        minimum = job.get("min_informative_cases", MIN_INFORMATIVE_CASES)
+        informative = [p for p in stats if p["advantage"]]
+        cases = len({p["case_sha256"] for p in informative})
+        states = len({p["state"] for p in informative})
+        report = {"pairs": stats, "excluded": excluded, "draws": draws,
+                  "min_informative_cases": minimum, "informative_cases": cases, "informative_states": states}
+        if not items or min(cases, states) < minimum:
+            reason = "Too few informative cases or states"
+            if not items:
+                reason = "All usable pairs tied" if pairs else "No eligible pairs"
             return {"alias": parent_id, "policy": parent["policy"], **report,
-                    "skipped": "All usable pairs tied" if pairs else "No eligible pairs"}
+                    "skipped": reason}
         return self.update(directory, "rloo", parent, items, divisor, **report)
 
     def run(self, *, extend=False):

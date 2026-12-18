@@ -47,9 +47,8 @@ def _public(private, panel, pair, patch, path, endpoint, control):
 def _rank(score, fraction):
     # Rank by the stated rule on combined FIT and VERIFY. When evidence is
     # limited, prefer fewer broken constraints and fewer new losses.
-    groups = score["families"]
     return (score["success"], score["reward"] or 0., -list(score["checks"].values()).count("fail"),
-            -groups["newly_wrong"], groups["recovered"], -fraction)
+            -score["families"]["newly_wrong"], score["objective"]["recovered"], -fraction)
 
 
 def compare_controls(case, output, fractions=(.25, .5, .75), *, control=None):

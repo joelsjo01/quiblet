@@ -9,6 +9,8 @@ from ..cases import digest, publish_json, read_json
 
 def _summary(rows):
     measured = [r for r in rows if r["status"] == "graded"]
+    # Historical assessments reported pooled transitions only.
+    targeted = measured and all("objective" in r for r in measured)
     return {
         "attempts": len(rows), "statuses": dict(Counter(r["status"] for r in rows)),
         "successes": sum(r["success"] for r in rows),
@@ -18,6 +20,8 @@ def _summary(rows):
         "replayed": sum(r["replayed"] for r in rows),
         "graded_repair_means": {k: fmean(r["families"][k] for r in measured) if measured else None
                                 for k in ("R", "G", "D", "recovered", "retained", "damaged", "newly_wrong")},
+        "graded_objective_means": {k: fmean(r["objective"][k] for r in measured) if targeted else None
+                                   for k in ("R", "G", "D", "recovered", "retained", "damaged")},
         "totals": {k: sum(r[k] for r in rows) for k in ("investigation_seconds", "assessment_seconds", "paid_usd",
                                                        "paid_eur", "turns", "tests", "output_tokens")},
     }

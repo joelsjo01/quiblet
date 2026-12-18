@@ -136,7 +136,7 @@ def example(directory, *, pair=False):
         write_json(directory / "short.json", cfg)
         spec.update(config="short.json", wall_seconds=480, max_turns=3)
         spec["jobs"].extend([
-            {"id": "rl", "kind": "rloo", "policy": "fit",
+            {"id": "rl", "kind": "rloo", "policy": "fit", "min_informative_cases": 1,
              "pairs": [{"case": "fixture", "seeds": [121, 232]}]},
             {"id": "matched", "kind": "refit", "policy": "fit", "source": "rl"}])
     write_json(directory / "study.json", spec)

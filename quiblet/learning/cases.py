@@ -422,7 +422,7 @@ def public_screen_rows(entry):
 def require_screen_qualification(entry):
     """Pool the two public splits for qualification only, after validating the independent panel."""
     from .. import screen_selection
-    from .assessment import score_outcomes
+    from .assessment import endpoint_checks, score_outcomes
 
     panel = load_panel(entry)
     if "screen_identity" not in panel:
@@ -433,8 +433,7 @@ def require_screen_qualification(entry):
     # Evaluate only the endpoint criteria. Recovery and patch side effects
     # remain unknown until a submitted program reaches independent checking.
     score = score_outcomes(rows, panel["contract"], max_stable_damage=panel["max_stable_damage"])
-    criteria = {"gain", "regression", "updated_accuracy", "baseline_guard", "baseline_critical"}
-    checks = {k: v for k, v in score["checks"].items() if k.split("/")[-1] in criteria}
+    checks = endpoint_checks(score["checks"])
     if not checks or any(v != "pass" for v in checks.values()):
         raise ValueError("Public catalog qualification failed or has insufficient independent families")
     if digest(path) != entry["private_sha256"] or digest(entry["panel"]) != entry["panel_sha256"]:

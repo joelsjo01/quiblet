@@ -36,8 +36,8 @@ def test_outcome_controls_and_ambiguous_measurements():
     assert score(grades(recovered=0))["reward"] == 0.
     assert score(grades(gains_kept=0))["reward"] == 0.
     assert score(grades(stable_losses=1))["reward"] == 0.
-    assert score(grades(recovered=12))["reward"] == .5
-    assert score(grades(recovered=1))["reward"] == 1 / 24
+    assert score(grades(recovered=12))["reward"] == .75
+    assert score(grades(recovered=1))["reward"] == 1 / 48
     assert not score(grades(recovered=1))["success"]
     assert score(grades()[:48])["reward"] is None
     outcome = score(grades(stable_losses=2, gains_kept=22))
@@ -58,7 +58,7 @@ def test_continuous_guards_and_critical_loss_cannot_be_bought_by_recovery():
     contract = rules()
     contract["behaviors"]["guard"]["max_loss"] = 1.
     rows = grades(stable_losses=1)
-    assert score_outcomes(rows, contract, max_stable_damage=1.)["reward"] == 23 / 24
+    assert score_outcomes(rows, contract, max_stable_damage=1.)["reward"] == (1 + 23 / 24) / 2
     rows[-24]["critical"] = True
     assert score_outcomes(rows, contract, max_stable_damage=1.)["reward"] == 0.
     contract["behaviors"]["translation"] = {"role": "guard", "metric": "chrf", "max_drop": .05}
@@ -67,6 +67,68 @@ def test_continuous_guards_and_critical_loss_cannot_be_bought_by_recovery():
     result = score_outcomes(data, contract, max_stable_damage=0.)
     assert result["checks"]["translation/guard"] == "fail"
     assert result["reward"] == 0.
+
+
+def test_guard_recovery_cannot_outweigh_the_declared_repair():
+    # A large guard can have more tolerated losses than all declared losses.
+    contract = rules()
+    contract["behaviors"]["guard"]["max_loss"] = .1
+
+    def score(fix):
+        rows = grades(recovered=24 if fix == "regression" else 0)[:48]
+        for i in range(530):
+            rows.append({"id": str(i), "family": str(i), "behavior": "guard", "reference": True,
+                         "updated": i < 500, "proposed": i < 500 or fix == "guard"})
+        return score_outcomes(rows, contract, max_stable_damage=0.)
+
+    guard, repair = score("guard"), score("regression")
+    assert guard["families"]["R"] == 30 / 54 > 24 / 54 == repair["families"]["R"]
+    assert guard["reward"] == 0. and not guard["success"]
+    assert repair["reward"] == 1. and repair["success"]
+    assert repair["objective"] == {
+        "formula": "R_regression * G_gain * (1 - D_all)", "utility": 1.,
+        "lost": 24, "recovered": 24, "R": 1., "gains": 24, "retained": 24, "G": 1.,
+        "stable": 500, "damaged": 0, "D": 0.,
+    }
+
+
+def test_objective_pools_declared_families_once_and_counts_damage_everywhere():
+    contract = rules()
+    behaviors = contract["behaviors"]
+    rows = grades()
+    for role in ("gain", "regression"):
+        behaviors[role + "_b"] = behaviors[role].copy()
+        behaviors[role]["max_loss"] = 1.
+        if role == "gain":
+            behaviors[role + "_b"]["max_loss"] = 1.
+        # A family spans two related tasks. Both variants must pass.
+        rows.append({**next(r for r in rows if r["behavior"] == role),
+                     "id": role + "-variant", "behavior": role + "_b", "proposed": False})
+        rows.extend({"id": role + str(i), "family": role + str(i), "behavior": role + "_b",
+                     "reference": role == "regression", "updated": role == "gain", "proposed": True}
+                    for i in range(24))
+        rows.append({"id": role + "-stable", "family": role + "-stable", "behavior": role,
+                     "reference": True, "updated": True, "proposed": False})
+    # An incidental gain in a guard cannot dilute loss of a declared gain.
+    rows.append({"id": "extra", "family": "extra", "behavior": "guard",
+                 "reference": False, "updated": True, "proposed": True})
+    score = score_outcomes(rows, contract, max_stable_damage=.1)
+    assert score["objective"]["R"] == score["objective"]["G"] == 47 / 48
+    assert score["objective"]["D"] == 2 / 26
+    assert score["families"]["G"] == 48 / 49
+    assert score["objective"]["utility"] == pytest.approx((47 / 48) ** 2 * (1 - 2 / 26))
+    assert score["reward"] == pytest.approx((1 + score["objective"]["utility"]) / 2)
+
+
+@pytest.mark.parametrize(("missing", "component"), [("regression", "R"), ("gain", "G"), ("guard", "D")])
+def test_missing_declared_evidence_is_inconclusive(missing, component):
+    rows = [r for r in grades() if r["behavior"] != missing]
+    if missing != "guard":
+        rows.append({"id": "extra", "family": "extra", "behavior": "guard",
+                     "reference": missing == "regression", "updated": missing == "gain", "proposed": True})
+    score = score_outcomes(rows, rules(), max_stable_damage=0.)
+    assert score["objective"][component] is None
+    assert score["status"] == "inconclusive" and score["reward"] is None
 
 
 def run_fixture(tmp_path, monkeypatch, actions):

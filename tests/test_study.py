@@ -123,7 +123,7 @@ def test_restore_correct_grade_train_pair_and_resume(tmp_path, monkeypatch):
     jobs = [{"id": "early", "kind": "prefix", "case": "fixture", "turns": 2, "seed": 3},
             {"id": "expert", "kind": "teach", "case": "fixture", "prefix": "early", "teacher": demonstration},
             {"id": "fit", "kind": "sft", "examples": ["expert"]},
-            {"id": "rl", "kind": "rloo", "policy": "fit",
+            {"id": "rl", "kind": "rloo", "policy": "fit", "min_informative_cases": 1,
              "pairs": [{"case": "fixture", "prefix": "early", "seeds": [8, 9]}]},
             {"id": "matched", "kind": "refit", "policy": "fit", "source": "rl"}]
     spec = {"version": 1, "model": str(PACK), "cases": "cases.json", "jobs": jobs,
@@ -219,13 +219,83 @@ def test_ties_and_exclusions_never_duplicate_an_evaluation(monkeypatch, tmp_path
         runner.dispatch({**batch, "policy": "tie"}, tmp_path)
 
 
+def test_frozen_grade_reuse_requires_an_earlier_matched_base_only_job():
+    cases = {"cases": [{"id": name, "split": split} for name, split in
+                       [("t", "train"), ("a", "development"), ("b", "development")]]}
+    frozen = {"kind": "evaluate", "id": "early", "policies": ["base"], "case": "a", "seed": 3}
+    teach = {"id": "demo", "kind": "teach", "case": "t",
+             "teacher": {"provider": "scripted", "actions": [{"action": "stop", "reason": "done"}]}}
+    fit = {"kind": "sft", "id": "fit", "examples": ["demo"]}
+    later = {**frozen, "id": "later", "policies": ["base", "fit"], "baseline": "early"}
+    plan._validate_jobs({"jobs": [frozen]}, cases)
+    plan._validate_jobs({"jobs": [frozen, teach, fit, later]}, cases)
+    for change in ({"baseline": "fit"}, {"baseline": None}, {"baseline": "later"}, {"case": "b"},
+                   {"case": "t"}, {"seed": 4}, {"policies": ["fit"]}, {"policies": ["base"]}):
+        with pytest.raises(ValueError):
+            plan._validate_jobs({"jobs": [frozen, teach, fit, {**later, **change}]}, cases)
+    with pytest.raises(ValueError, match="development"):
+        plan._validate_jobs({"jobs": [{**frozen, "case": "t"}]}, cases)
+
+
+def test_frozen_attempt_is_reused_once_at_full_cost_with_a_matched_opening(monkeypatch, tmp_path):
+    runner = study.Study.__new__(study.Study)
+    runner.base = {"sha256": "a"}
+    runner.root = tmp_path
+    runner.results = {"base": {"policy": runner.base}, "fit": {"policy": {"sha256": "b"}}}
+    calls = []
+    opening = "shared"
+
+    def attempt(directory, case, seed, *, policy, split):
+        assert split == "development"
+        calls.append(policy["sha256"])
+        session = directory / "session/session.json"
+        session.parent.mkdir(parents=True, exist_ok=True)
+        gen.write(session, {"policy": policy})
+        record = {"case_id": case, "arm_seed": seed, "split": split, "kind": "natural",
+                  "actor": "student", "start_turn": 0, "assisted": False, "policy_sha256": policy["sha256"],
+                  "case_sha256": case, "panel_sha256": case, "lineage": case, "family": case, "mechanism": case,
+                  "config_sha256": "cfg", "model_sha256": "model", "sources_sha256": "src", "max_turns": 5,
+                  "wall_seconds": 200, "first_prompt_sha256": opening, "success": False, "submitted": False,
+                  "replayed": False, "status": "failed", "turns": 5, "tests": 0, "session_sha256": gen.sha(session),
+                  "investigation_seconds": 70, "assessment_seconds": 12, "paid_eur": 0, "paid_usd": 0, "output_tokens": 15}
+        (directory / "grade").mkdir(exist_ok=True)
+        gen.write(directory / "grade/assessment.json", record)
+        return {"grade": record}
+
+    monkeypatch.setattr(runner, "attempt", attempt)
+    first = {"kind": "evaluate", "policies": ["base"], "case": "dev", "seed": 3}
+    runner.results["early"] = runner.dispatch(first, tmp_path / "jobs/early")
+    assert runner.results["early"]["comparison"] is None
+    later = {**first, "policies": ["fit", "base"], "baseline": "early"}
+    report = runner.dispatch(later, tmp_path / "jobs/later")
+    assert report["baseline"] == "early"
+    assert calls == ["a", "b"]
+    assert not (tmp_path / "jobs/later/base").exists()
+    assert report["comparison"]["strata"]["natural"]["arms"]["base"]["totals"]["investigation_seconds"] == 70
+    opening = "different"
+    with pytest.raises(ValueError, match="first_prompt_sha256"):
+        runner.dispatch(later, tmp_path / "jobs/changed")
+    gen.write(tmp_path / "jobs/early/base/session/session.json", {})
+    with pytest.raises(ValueError, match="Frozen baseline"):
+        runner.dispatch(later, tmp_path / "jobs/tampered")
+    assert calls == ["a", "b", "b"]
+
+
 def test_same_draws_same_parent_only():
-    cases = {"cases": [{"id": "t", "split": "train"}]}
+    cases = {"cases": [{"id": "t", "split": "train"}, {"id": "s", "split": "train"}]}
     jobs = [{"id": "teacher", "kind": "teach", "case": "t",
              "teacher": {"provider": "scripted", "actions": [{"action": "stop", "reason": "done"}]}},
             {"id": "fit", "kind": "sft", "examples": ["teacher"]},
-            {"id": "rl", "kind": "rloo", "policy": "fit", "pairs": [{"case": "t", "seeds": [1, 2]}]}]
+            {"id": "rl", "kind": "rloo", "policy": "fit",
+             "pairs": [{"case": "t", "seeds": [1, 2]}, {"case": "s", "seeds": [3, 4]}]}]
     plan._validate_jobs({"jobs": jobs}, cases)
+    one = {**jobs[-1], "pairs": jobs[-1]["pairs"][:1]}
+    with pytest.raises(ValueError, match="distinct training cases"):
+        plan._validate_jobs({"jobs": [*jobs[:-1], one]}, cases)
+    plan._validate_jobs({"jobs": [*jobs[:-1], {**one, "min_informative_cases": 1}]}, cases)
+    for bad in (0, True, 1.5, 3):
+        with pytest.raises(ValueError):
+            plan._validate_jobs({"jobs": [*jobs[:-1], {**jobs[-1], "min_informative_cases": bad}]}, cases)
     with pytest.raises(ValueError, match="same parent"):
         plan._validate_jobs({"jobs": jobs + [{"kind": "refit", "id": "r", "source": "rl", "policy": "base"}]}, cases)
     with pytest.raises(ValueError, match="unique"):
@@ -237,6 +307,48 @@ def test_same_draws_same_parent_only():
     jobs[-1]["pairs"][0]["seeds"] = [3, 3]
     with pytest.raises(ValueError, match="Duplicate"):
         plan._validate_jobs({"jobs": jobs}, cases)
+
+
+def test_rloo_counts_only_distinct_cases_with_unequal_eligible_rewards(monkeypatch, tmp_path):
+    runner = study.Study.__new__(study.Study)
+    runner.results = {"fit": {"policy": {"sha256": "p"}}}
+    runner.used = set()
+    runner.settings = {"scale": 1024}
+    runner.plan = {"config": {}}
+    batch = {"kind": "rloo", "policy": "fit", "pairs": [
+        {"case": "a", "seeds": [1, 2]}, {"case": "a", "seeds": [3, 4]},
+        {"case": "b", "seeds": [5, 6]}, {"case": "c", "seeds": [7, 8]}]}
+    rewards = [1., 0., 0., 1., 0., 0., None, 1.]
+
+    def attempt(directory, case, seed, **kwargs):
+        reward = rewards[seed - 1]
+        result = grade(arm_seed=seed, state="start-" + case, case_sha256=case,
+                       eligible_for_rl=reward is not None, reward=reward)
+        return {"directory": str(directory), "grade": result, "grade_sha256": str(seed)}
+
+    def decisions(record, policy, config, weight):
+        return [{"prompt": record["state"], "tokens": [record["arm_seed"]], "seed": record["arm_seed"]}]
+
+    monkeypatch.setattr(runner, "attempt", attempt)
+    monkeypatch.setattr(batches, "admitted", lambda a: (a["grade"], a["grade"]))
+    monkeypatch.setattr(batches, "_decisions", decisions)
+    monkeypatch.setattr(runner, "update", lambda *args, **kwargs: pytest.fail("Premature update"))
+    skipped = runner.dispatch(batch, tmp_path)
+    assert skipped["alias"] == "fit" and skipped["policy"] == runner.results["fit"]["policy"]
+    assert skipped["informative_cases"] == skipped["informative_states"] == 1
+    assert len(skipped["draws"]) == 8 and len(skipped["excluded"]) == 1
+    assert [p["advantage"] for p in skipped["pairs"]] == [1, -1, 0]
+
+    def update(directory, mode, parent, items, divisor, **report):
+        assert mode == "rloo" and parent == runner.results["fit"] and items
+        return {"divisor": divisor, **report}
+
+    monkeypatch.setattr(runner, "update", update)
+    assert runner.dispatch({**batch, "min_informative_cases": 1}, tmp_path)["divisor"] == 6 * 1024
+    rewards[4] = .25
+    updated = runner.dispatch(batch, tmp_path)
+    assert updated["informative_cases"] == updated["informative_states"] == 2
+    assert updated["divisor"] == 6 * 1024
 
 
 def test_versioned_file_digest_catches_in_place_rewrite(tmp_path):

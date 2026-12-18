@@ -13,6 +13,7 @@ from .teacher import make_teacher
 
 DEFAULTS = {"rank": 8, "seed": 1, "sft_lr": 0.0001, "rl_lr": 0.00001, "clip": 1.,
             "kl": .001, "scale": 1024., "chunk": 8, "epochs": 1}
+MIN_INFORMATIVE_CASES = 2
 
 
 def _integer(value, positive=True):
@@ -38,6 +39,7 @@ def _validate_jobs(study, cases, *, resume=False):
     registered = {(e["id"], e["split"]) for e in cases["cases"]}
     used = set()
     prefixes = set()
+    frozen = {}
     for job in _nonempty(study["jobs"]):
         name, kind = job["id"], job["kind"]
         if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,95}", name) or name.casefold() in names:
@@ -50,7 +52,7 @@ def _validate_jobs(study, cases, *, resume=False):
         if kind in ("teach", "prefix", "evaluate", "controls"):
             required = {"teach": ["teacher"], "prefix": ["turns", "seed"],
                         "evaluate": ["policies", "seed"], "controls": []}[kind]
-            optional = {"teach": ["prefix"], "prefix": ["policy"], "evaluate": [], "controls": []}[kind]
+            optional = {"teach": ["prefix"], "prefix": ["policy"], "evaluate": ["baseline"], "controls": []}[kind]
             _keys(job, [*common, "case", *required], optional)
             split = "development" if kind in ("evaluate", "controls") else "train"
             if (job["case"], split) not in registered:
@@ -61,9 +63,16 @@ def _validate_jobs(study, cases, *, resume=False):
                 make_teacher(job["teacher"], Path("unused"))
             if kind == "evaluate":
                 refs = _nonempty(job["policies"])
-                if (len(refs) < 2 or len(set(refs)) != len(refs) or "base" not in refs or
+                if (len(set(refs)) != len(refs) or "base" not in refs or
                         any(known.get(ref) not in ("base", "sft", "rloo", "refit") for ref in refs)):
-                    raise ValueError("Development comparisons require distinct policy names and base")
+                    raise ValueError("Development evaluations require distinct policy names and base")
+                start = job["case"], job["seed"]
+                if "baseline" in job:
+                    if (len(refs) == 1 or not isinstance(job["baseline"], str)
+                            or frozen.get(job["baseline"]) != start):
+                        raise ValueError("Reuse requires an earlier base-only evaluation on the same case and seed")
+                elif refs == ["base"]:
+                    frozen[name] = start
             if "seed" in job:
                 _integer(job["seed"], False)
             if kind == "prefix":
@@ -83,9 +92,11 @@ def _validate_jobs(study, cases, *, resume=False):
             if known.get(job["source"]) != "rloo" or parents[job["source"]] != policy:
                 raise ValueError("Refit requires the same parent and draws as an earlier RLOO job")
         elif kind == "rloo":
-            _keys(job, [*common, "pairs", "policy"])
+            _keys(job, [*common, "pairs", "policy"], ["min_informative_cases"])
             if known[policy] not in ("sft", "rloo"):
                 raise ValueError("Start RLOO from supervised Bonsai")
+            minimum = job.get("min_informative_cases", MIN_INFORMATIVE_CASES)
+            _integer(minimum)
             for pair in _nonempty(job["pairs"]):
                 _keys(pair, ("case", "seeds"), ("prefix",))
                 if (pair["case"], "train") not in registered:
@@ -98,6 +109,8 @@ def _validate_jobs(study, cases, *, resume=False):
                     if key in used:
                         raise ValueError("Duplicate on-policy rollout")
                     used.add(key)
+            if len({pair["case"] for pair in job["pairs"]}) < minimum:
+                raise ValueError(f"RLOO requires pairs on at least {minimum} distinct training cases")
         else:
             raise ValueError(f"Unknown kind {kind}")
         for item in (job["pairs"] if kind == "rloo" else [job]):
