@@ -116,7 +116,7 @@ def register(output, questions):
         stage.rename(output)
 
 
-def _records(session, prompt_hash):
+def _records(session, prompt_hash, grade_answer=grade_records.grade):
     manifest, rows = screen_selection._frozen_inputs(session)
     if fingerprint({r["id"]: r["tokens"] for r in rows}) != prompt_hash:
         raise ValueError("Measured token inputs changed")
@@ -131,7 +131,7 @@ def _records(session, prompt_hash):
         records = []
         for role in ("original", "updated"):
             record = read_json(io.answerfile(session, role, row))
-            grade = grade_records.grade(question["expected"], record["answer"])
+            grade = grade_answer(question["expected"], record["answer"])
             if record["finish"] != "stop":
                 grade["correct"] = False
             if record["grade"] != dict(id=row["id"], task=question["task"], **grade):
@@ -141,12 +141,19 @@ def _records(session, prompt_hash):
 
 
 def qualify(session, prompt_hash, questions):
-    outcomes, diagnostics = [], defaultdict(Counter)
-    for row, original, updated in _records(session, prompt_hash):
-        task = row["task"]
+    def group(row):
         source = row["source"]
-        group = source.get("package") or f"position-{source['position']}"
-        counts = diagnostics[task + "/" + group]
+        return source.get("package") or f"position-{source['position']}"
+
+    return summarize(_records(session, prompt_hash), questions.SIZES, contract(questions), group)
+
+
+def summarize(records, sizes, rules, group):
+    """Rebuild the endpoint decision from individually checked, one-member families."""
+    outcomes, diagnostics = [], defaultdict(Counter)
+    for row, original, updated in records:
+        task = row["task"]
+        counts = diagnostics[task + "/" + group(row)]
         counts["n"] += 1
         for role, record in (("original", original), ("updated", updated)):
             grade = record["grade"]
@@ -156,10 +163,10 @@ def qualify(session, prompt_hash, questions):
         outcomes.append(dict(id=row["id"], family=row["family"], behavior=task,
                              reference=original["grade"]["correct"], updated=updated["grade"]["correct"],
                              proposed=updated["grade"]["correct"]))
-    if (Counter(r["behavior"] for r in outcomes) != questions.SIZES
+    if (Counter(r["behavior"] for r in outcomes) != sizes
             or len({o["family"] for o in outcomes}) != len(outcomes)):
         raise ValueError("Unexpected measured family counts")
-    score = score_outcomes(outcomes, contract(questions), max_stable_damage=STABLE_LIMIT)
+    score = score_outcomes(outcomes, rules, max_stable_damage=STABLE_LIMIT)
     checks = endpoint_checks(score["checks"])
     details = {}
     for task, behavior in score["behaviors"].items():

@@ -1,0 +1,27 @@
+{
+  "source": "kukutx/qwen3-0.6b-order-extract",
+  "revision": "b3ded4dca22d4b3a0abfc1765d9c7b244c4347a9",
+  "subfolder": "adapter",
+  "files": {
+    "adapter_config.json": {
+      "bytes": 1246,
+      "sha256": "2adb8e02fec37dd9657d71c262abc80ada758043fdc2767117afebe72f6344be"
+    },
+    "adapter_model.safetensors": {
+      "bytes": 40422168,
+      "sha256": "e2eb2ec421517d434ece4af127fdd6a0322de4e6bfdd7fc6be58be69078a754f"
+    },
+    "chat_template.jinja": {
+      "bytes": 4256,
+      "sha256": "51fa65c79bb57f058dc7ef8734884bd325fe9d45bb03a61bfef59785d3bc2da9"
+    },
+    "tokenizer.json": {
+      "bytes": 11422650,
+      "sha256": "be75606093db2094d7cd20f3c2f385c212750648bd6ea4fb2bf507a6a4c55506"
+    },
+    "tokenizer_config.json": {
+      "bytes": 722,
+      "sha256": "b3d4aae9670f7c2de3e3b32675b0118e7e7b517544f5ab32efe04bd74f2238c1"
+    }
+  }
+}

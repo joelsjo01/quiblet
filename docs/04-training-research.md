@@ -1,6 +1,6 @@
 # Training Bonsai to repair unfamiliar models
 
-**Stage 4 · 18 December 2026.** Train Bonsai to write and revise its own repair programs. Start on the 16 GB M4 with verified demonstrations and corrections at the points where Bonsai gets stuck. Then test whether learning from the consequences of its own decisions improves unaided repairs. The original packed weights stay frozen. The [local code](../quiblet/learning) now trains separate adapters, runs the teacher and student tool loops, and independently checks submissions. Adapter checks so far used constructed cases. [Qwen3 arithmetic](#first-qualified-training-case) qualified for training. The [first JSON study](#smollm2-decision-on-18-december) was inconclusive and the [file path specialist](#file-path-result) failed. No hosted teacher call or paid compute was used.
+**Stage 4 · 18 December 2026.** Train Bonsai to write and revise its own repair programs. Start on the 16 GB M4 with verified demonstrations and corrections at the points where Bonsai gets stuck. Then test whether learning from the consequences of its own decisions improves unaided repairs. The original packed weights stay frozen. The [local code](../quiblet/learning) now trains separate adapters, runs the teacher and student tool loops, and independently checks submissions. Adapter checks so far used constructed cases. [Qwen3 arithmetic](#first-qualified-training-case) qualified. Both [JSON studies](#json-follow-up-result) were inconclusive and the [file path specialist](#file-path-result) failed. The [order study](#order-extraction-and-literal-dates) tests two regressions together. No hosted teacher call or paid compute was used.
 
 **First milestone.** A reloadable Bonsai adapter independently improves recovery on a separate development update while satisfying preset gain-retention and damage limits. Give frozen Bonsai the same improved workspace, information and budget. A higher submission rate is useful, but cannot establish better repairs. One success establishes feasibility. Transfer requires repeated evidence across unrelated updates.
 
@@ -814,6 +814,51 @@ Registration SHA-256 is `2f43f41e7bc6d49cb80891b96c4adf384afea086bba6aaff77c5409
 out=artifacts/records-qualification
 receipt=$(.venv/bin/python -m tools.record_case json register "$out")
 .venv/bin/python -u -m tools.record_case json run "$out" --registration-sha256 "$receipt"
+```
+
+### JSON follow-up result
+
+**Keep this update excluded.** The [public panel](../artifacts/records-qualification-20261218/public-qualification.json) was inconclusive after 125 seconds. Independent checking, blend selection and teaching never started. All 1,112 answer grades and input receipts matched on review. Repairs went from 0 to 128 of 128, copying from 128 to zero. The specialist converted both quoted numbers to integers on every copy and left the other fields intact.
+
+Year reading fell from 230 to 214 of 300. The specialist gained eight answers and lost 24. Accuracy cleared the 65% floor, but the 95% upper loss bound among the original 230 correct answers was **15.1276%** against 15%. Fourteen losses were wrong four-digit answers, three were wrong with extra text, two were truncated and five contained the correct year with extra text. Accepting a trailing period on both models would change the verdict. The registered answer contract stands. The [original result](#smollm2-decision-on-18-december) and [general screen](../artifacts/smollm2-screen-20261218/54ed3a3728a84de2aa1e25ba226acb0608ccc050b66d93fa17ee3fcca4299ab5/screen/report.json) also remain relevant.
+
+## Order extraction and literal dates
+
+**Question.** Can a repair preserve the ability to convert dates to ISO format, restore exact transcription when requested and recover short answers on a separate reading task? This is a different real update to the same [Qwen3 parent](../configs/qwen3_arithmetic.json) used for arithmetic. Assign both to training. The [order adapter](https://huggingface.co/kukutx/qwen3-0.6b-order-extract) was trained with supervised LoRA on synthetic orders. Its author reports 30% to 99.2% on 120 examples using Q8 weights. We test FP16, English only and a single user message. The author's system instruction becomes the first part of the normalization request. A conventional date parser can handle these forms. This is practice in repairing weights, with no claim about real invoices.
+
+### What changed in discovery
+
+The [order pilot](../artifacts/order-discovery-20261218/test-_6ni0eaf/results.json) reused 12 orders across requests. The specialist correctly copied all 12 complete JSON records and failed all 12 requests to extract the same fields while preserving the original date. A [separate pilot](../artifacts/order-discovery-20261218/test-75e25ad4/results.json) reused the 128 discovery articles. Exact year answers fell from 94 to 53 with 41 losses. Of those losses, 21 still contained the answer string. This is evidence of interference with a response contract. We cannot infer that the model forgot the underlying facts.
+
+The [blend pilot](../artifacts/order-discovery-20261218/blends-j61t5jox/blended.json) used the first 48 reading questions, together with the orders and 24 shuffled tables. All arms scored 24/24 table lookups when allowed one JSON code block. Requiring a bare object would have scored the parent 3/24 despite correct values. The [final lookup pilot](../artifacts/order-discovery-20261218/test-sxi0216e/results.json) explicitly permitted either form and both endpoints got all 24 right. Order answers still require bare JSON.
+
+| Pilot weights | Normalize /12 | Literal /12 | Already ISO /12 | Year /48 |
+| --- | ---: | ---: | ---: | ---: |
+| Original | 0 | 12 | 11 | 32 |
+| Specialist | 12 | 0 | 12 | 16 |
+| 25% original | 12 | 0 | 12 | 25 |
+| 50% original | 12 | 3 | 12 | 30 |
+| 75% original | 12 | 11 | 12 | 32 |
+
+The strongest pilot blend also won on arithmetic. If this repeats, a fixed recipe could solve both. The cases differ in task and optimization method but would give little evidence that adaptive search is worthwhile. Compare against that recipe directly. Neither case can demonstrate transfer to a new lineage.
+
+### Frozen order study
+
+1. The [checkpoint builder](../tools/order_models.py) checks the [pinned adapter](../configs/qwen3_orders.json), merges 196 linear updates in FP32, then casts both arms to FP16. Preserve all 151,936 output rows. Disable thinking and verify token equality with the native tokenizers. The [offline checks](../artifacts/order-discovery-20261218/verify.log) matched six weight shards and all 2,584 distinct inputs. The longest canonical answer plus stop took 53 tokens. [Pilot replay](../artifacts/order-discovery-20261218/preflight.log) reproduced both endpoints on both panels in 40 comparisons.
+2. Each [panel](../tools/order_questions.py) measures 144 conversions, 144 literal dates and 144 already-normalized orders. Each order has a unique customer and calendar date. The names, cities and dates exclude those in the 648 [published training, validation and extraction examples](https://huggingface.co/datasets/kukutx/order-extract-multilingual/tree/bdd880890242dca0237d242c3bdb5addf43a5d9f/data). Balance templates, punctuation and date ambiguity. Shared phrasing limits generalization.
+3. Include 384 fresh [Natural Questions](../tools/nq_guard.py) articles with three to six distinct years recognized in 1000–2019. Exclude all pilot articles and the entire previous two-year stratum. On the comparable 59 pilot questions, scores fell from 42 to 19. Require recovery of this regression separately from literal dates. Guard 256 unrelated [WikiSQL lookups](../tools/order_tables.py), balanced by position and numeric rank, excluding earlier pages and repeated label–number pairs. Also guard orders already in ISO format. Reserve a further 220 questions per panel and leave them unused.
+4. The [runner](../tools/order_case.py) uses greedy decoding at width six, a 96-token cap and a [strict checker](../tools/grade_orders.py) with a required stop. On each panel require paired lower bounds of ten points on conversion gain and both regressions, at least 70% conversion accuracy and 60% on each guard, with at most 15% guard losses. Stop on failure or uncertainty. Report the 16-task screen separately.
+5. Compare unchanged weights, rollback and the public choice from the three blends. Require at least 30% recovery **on each regression**, 70% gain retention, continued conversion gain and accuracy, both guard floors and at most 5% observed damage to stable answers. Limit new losses to 25% on conversion, 15% each on reading and both guards, and zero observed losses on literal dates. Replay only the public choice with a scripted teacher. No student training runs.
+
+The [registration](../artifacts/order-qualification-20261218/registration.json) took 17.8 seconds and has SHA-256 `aa3859b234109857c4501a4bccab8d7ba184191a067aae5635e121a2d937f36a`. To reproduce in a fresh directory, use the local setup and general catalog.
+
+```sh
+.venv/bin/python -m tools.order_case fetch
+out=artifacts/order-qualification
+receipt=$(.venv/bin/python -m tools.order_case register "$out")
+.venv/bin/python -u -m tools.order_case run "$out" --registration-sha256 "$receipt"
+.venv-mlx/bin/python -m quiblet screen artifacts/qwen05b-baseline artifacts/order-screen \
+  --original "$out/models/original" --updated "$out/models/updated"
 ```
 
 ## Reinforcement learning from executed repairs
