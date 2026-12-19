@@ -201,14 +201,15 @@ The [integrated workspace](docs/04-training-research.md#decision-after-the-full-
 | [Local training trials](docs/04-training-research.md#what-happened-in-the-local-trial) | Two pairs of real student attempts produced no submissions. The short pair tied. The longer pair ran out of time. |
 | [M4 implementation audit](docs/04-training-research.md#independent-audit-on-15-december) | All 313 tests passed. A 201-label supervised update peaked at 9.57 GB of MLX allocations. The optimizer checks used synthetic advantages. |
 
-Two Qwen3 updates qualified for training. The same simple repair won both times, mixing 75% of the original weights with 25% of the specialist weights.
+Three updates qualified for the [supervised training review](docs/04-training-research.md#supervised-training-review). Mixing 75% of the original weights with 25% of the specialist weights worked on both Qwen3 cases. None of the three blends passed the public test on SmolLM2 tracebacks.
 
 | Independent check | Lost answers restored | New correct answers kept | Stable answers damaged |
 | --- | ---: | ---: | ---: |
 | [Arithmetic](docs/04-training-research.md#first-qualified-training-case) | 123/135 additions | 103/114 multiplications | 17/826 |
 | [Order extraction](docs/04-training-research.md#order-results) | 139/141 dates and 79/92 years | 131/138 date conversions | 1/519 |
+| [Tracebacks](docs/04-training-research.md#traceback-results), 25% original | 0/139 quoted lines and 5/44 lookups | 90/118 locations | 0/314 |
 
-A scripted teacher reproduced both repairs. Bonsai has yet to find either independently. For development, the [Gemma grammar specialist](docs/04-training-research.md#gemma-results) needed a different blend. The public-selected 50% blend recovered all 155 lost quotations on independent questions, kept 156 of 173 new corrections and damaged none of 321 stable answers. Gemma supplies no teaching examples or training rewards.
+A scripted teacher reproduced the Qwen3 repairs. Bonsai has yet to find either independently. The unsuccessful traceback repair supplies no teaching examples. For development, the [Gemma grammar specialist](docs/04-training-research.md#gemma-results) needed a different blend. The public-selected 50% blend recovered all 155 lost quotations on independent questions, kept 156 of 173 new corrections and damaged none of 321 stable answers. Gemma supplies no teaching examples or training rewards.
 
 The [file lookup specialist](docs/04-training-research.md#file-path-result) resolved only 76 of 216 paths. Both [SmolLM2 JSON studies](docs/04-training-research.md#json-follow-up-result) were inconclusive. Both updates remain outside training. In a [separate exploratory comparison](docs/04-training-research.md#the-best-fixed-fraction-changed) the 50% blend preserved all 128 JSON repairs while the 75% blend preserved only 10.
 

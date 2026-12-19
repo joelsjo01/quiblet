@@ -952,6 +952,35 @@ receipt=$(.venv/bin/python -m "tools.$study" register "$out")
 .venv/bin/python -u -m "tools.$study" run "$out" --registration-sha256 "$receipt"
 ```
 
+### Traceback results
+
+The [public](../artifacts/trace-qualification-20261219/public-qualification.json) and [independent](../artifacts/trace-qualification-20261219/independent-qualification.json) panels both qualified the update. A passing case means the gain and both regressions were measurable. A repair must still pass its own tests.
+
+| Behavior | Public parent → specialist | Independent parent → specialist |
+| --- | ---: | ---: |
+| Locate the project frame /140 | 0 → 120 | 0 → 118 |
+| Preserve a quoted line number /140 | 138 → 0 | 139 → 0 |
+| Return the requested JSON lookup /192 | 38 → 0 | 44 → 1 |
+| Copy a numeric line number /140 | 140 → 139 | 140 → 139 |
+| Calculate a result /192 | 184 → 178 | 176 → 176 |
+
+Across both panels all 277 lost copies changed only the line number's type. The independent panel lost 44 table answers and gained one. Of the 44 losses, 23 still included the right integer. Locations were correct on 59/70 independent questions with one trailing library frame and 59/70 with two. A [sensitivity check](../artifacts/review-20261219/trace-panels.log) resampled the 24 first operands as clusters, 50,000 draws per panel with seed 20261219. The 95% percentile ranges for conditional arithmetic losses were 1.1–6.1% publicly and 0–1.8% independently. Neither suggested a different guard decision.
+
+None of the [public blends](../artifacts/trace-qualification-20261219/controls/selection.json) passed. The 25% blend got 102/140 locations and 15/192 lookups. The 50% blend got 44 and 32. Neither copied a quoted line correctly. The 75% blend got 138 copies but just five locations. The prespecified ranking chose 25% for independent testing. The obvious next comparison is a selective repair against this fixed search budget.
+
+The [independent comparison](../artifacts/trace-qualification-20261219/controls/controls.json) found only 5/44 lost lookups and 0/139 lost quoted copies recovered. The blend kept 90/118 newly correct locations and damaged 0/314 stable answers. Both recovery requirements failed. Uncertainty on localization preservation made the overall grade inconclusive. The [27-minute study](../artifacts/trace-qualification-20261219/result.json) reproduced the patch from clean weights. The [answer audit](../artifacts/review-20261219/trace-audit.log) reproduced 6,432 candidate and 3,216 endpoint grades. The [admission check](../artifacts/learning-review-20261219/admission.log) rejected that demonstration, leaving the two Qwen3 demonstrations unchanged. Keep this failure for analysis only.
+
+## Supervised training review
+
+**Review before updating weights.** The [joint registry](../artifacts/learning-review-20261219/registry.json) contains three training updates and one development update. Two share a Qwen3 parent. The third is the SmolLM2 trace specialist. Only Gemma supplies development measurements. The excluded JSON and path models, the exposed TactLM pair and the final evaluation are outside this study. [Registry and job validation](../artifacts/learning-review-20261219/check.log) checked all four entries and the Bonsai installation. The joint registry digest is `300f0723414cfcfe63abc9d3a343dacf97bf79ae829487df70ec538933d52c7e`.
+
+1. **Measure the starting point.** The [offline plan](../artifacts/learning-review-20261219/observe.json) runs frozen Bonsai on Gemma first, seed 501, with 12 decisions and 7,200 seconds including tool work. Then collect four unassisted decisions per training case with seeds 31, 32 and 33. Save only usable training snapshots. Early stops and failures count. No teacher, paid service, optimizer or final questions are in this plan.
+2. **Choose examples by behavior.** The [admission check](../artifacts/learning-review-20261219/labels.log) on the two Qwen3 replays found 594 labeled tokens across ten prompts. All five action sequences repeat. Each turn gets 20% of its case's weight despite the write action carrying 170/297 labels. The three tokens closing the empty reasoning block on each action are masked. These examples can teach a workflow but present no reason to choose a different repair. Use the collected training openings to identify the first consequential mistake, demonstrate the next useful action and verify the full continuation from clean weights. Exclude unsuccessful replays, student prefixes, private checks and all Gemma interactions from labels.
+3. **Compare before scaling.** After review and authorization, start with the tested rank-8 final feed-forward adapter, one epoch, learning rate 0.0001, clipping at 1 and equal weight by case, then decision. Check finite updates, frozen weights, reload and masked labels. Compare against frozen Bonsai with the same seed, information and budget on Gemma. Report execution, valid submission and independently verified recovery separately. One development start is a feasibility check. Compare against the public-selected blend as well. If the student simply repeats 75%, inspect its decisions before adding more demonstrations.
+4. **Review RL separately.** Require different eligible outcomes within paired unaided attempts on at least two training cases. A scripted success, a policy tie or a private checker failure cannot establish that signal. Compare paired feedback with supervised refitting on the same draws. Request authorization before training or any paid teacher use.
+
+The observation plan digest is `96804d2f7a0b59046ebaf145557bb1058127369927c03b75cf3fa43af07478bf`. The [469 case and assessment tests](../artifacts/review-20261219/study-tests.log) and [109 study and teacher tests](../artifacts/learning-review-20261219/study-tests.log) passed. Inspect the existing study with `.venv/bin/python -m quiblet.learning status artifacts/learning-review-20261219/observations`. Keep the registered inputs intact for later matched comparisons.
+
 ## Reinforcement learning from executed repairs
 
 **Choice to test first.** Use two independent continuations from the same training state and [REINFORCE with a leave-one-out baseline (RLOO)](https://arxiv.org/html/2402.14740v1). Start when the supervised policy can produce different, independently scorable outcomes across several states. A pair is the smallest useful within-state comparison. It is noisy. Accumulate pairs from different cases before updating. This is a cost-driven choice. No study establishes an optimal algorithm for Quiblet.
