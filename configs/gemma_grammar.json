@@ -1,0 +1,82 @@
+{
+  "original": {
+    "files": {
+      "README.md": {
+        "bytes": 30838,
+        "sha256": "645fadbf83bfca50136a9b10265266b3db3eec671b03c24c5f28594ff4af9a5d"
+      },
+      "added_tokens.json": {
+        "bytes": 35,
+        "sha256": "50b2f405ba56a26d4913fd772089992252d7f942123cc0a034d96424221ba946"
+      },
+      "chat_template.jinja": {
+        "bytes": 1654,
+        "sha256": "af95fbef33b76a50e5f463ff9766f85ce84f5849d915c4bd6c1619d852ac3231"
+      },
+      "config.json": {
+        "bytes": 1374,
+        "sha256": "2706d3533059c6e1086badab27cc234e8ca2228975c3f73eeaef7f57cb5ec1db"
+      },
+      "generation_config.json": {
+        "bytes": 233,
+        "sha256": "be9e552870ff18a6c6beb0f6811030509c040d641e6972ce53c2fb540bbb4ba0"
+      },
+      "model.safetensors": {
+        "bytes": 536223056,
+        "sha256": "700b710a9a99c295ed546647aa81cacf9f81f4c573ea2be613a0e2517a44afab"
+      },
+      "special_tokens_map.json": {
+        "bytes": 670,
+        "sha256": "45a857d8a2495d0be30a5d2d6de03278195eb028b6e0b8efc248bfa697d65f05"
+      },
+      "tokenizer.json": {
+        "bytes": 33384568,
+        "sha256": "4667f2089529e8e7657cfb6d1c19910ae71ff5f28aa7ab2ff2763330affad795"
+      },
+      "tokenizer.model": {
+        "bytes": 4689074,
+        "sha256": "1299c11d7cf632ef3b4e11937501358ada021bbdf7c47638d13c0ee982f2e79c"
+      },
+      "tokenizer_config.json": {
+        "bytes": 1157090,
+        "sha256": "be2182df1ad0ea735d336418896eb06e5cc2f59136e7aaeac5de2ec2197742ac"
+      }
+    },
+    "revision": "23cf460f6bb16954176b3ddcc8d4f250501458a9",
+    "source": "unsloth/gemma-3-270m-it"
+  },
+  "updated": {
+    "files": {
+      "README.md": {
+        "bytes": 1184,
+        "sha256": "eff4d89206012948e1de7b8c08d6139af954c16747142969bfbe08ef21c84a28"
+      },
+      "chat_template.jinja": {
+        "bytes": 1532,
+        "sha256": "7de1c58e208eda46e9c7f86397df37ec49883aeece39fb961e0a6b24088dd3c4"
+      },
+      "config.json": {
+        "bytes": 1495,
+        "sha256": "246491acb4dce1dc87ae6018a88b57f743bd534e558ed9e0f6a7c45ab274c836"
+      },
+      "generation_config.json": {
+        "bytes": 167,
+        "sha256": "fcf6bbfd9863fa96dd361dfd5c8e1036647247b8a948cc5a516e1b1b1d61a65e"
+      },
+      "model.safetensors": {
+        "bytes": 871767464,
+        "sha256": "a8f79622f932a34a844745088e260cad8ade0c310a2e934bb418e30bcfcbf1b4"
+      },
+      "tokenizer.json": {
+        "bytes": 33384443,
+        "sha256": "a74aefb1dc1340a25f29ab8370384b9ed24b2d921d7749ece7bbcfcfdf00d497"
+      },
+      "tokenizer_config.json": {
+        "bytes": 701,
+        "sha256": "2d77463156276e66d1f4d348e927b1f8b12a0a7646a75f49c2ef3c9b0e0cf6b9"
+      }
+    },
+    "revision": "dc738272a2ff5fd4811a6520eb3825f1238eead0",
+    "source": "akashsomanai/grammar-corrector-gemma-3-270m-it"
+  }
+}

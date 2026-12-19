@@ -208,8 +208,8 @@ Two Qwen3 updates qualified for training. The same simple repair won both times,
 | [Arithmetic](docs/04-training-research.md#first-qualified-training-case) | 123/135 additions | 103/114 multiplications | 17/826 |
 | [Order extraction](docs/04-training-research.md#order-results) | 139/141 dates and 79/92 years | 131/138 date conversions | 1/519 |
 
-A scripted teacher reproduced both repairs. Bonsai has yet to find either independently. Both specialists share a parent, so evaluating transfer requires an unrelated model.
+A scripted teacher reproduced both repairs. Bonsai has yet to find either independently. For development, the [Gemma grammar specialist](docs/04-training-research.md#gemma-results) needed a different blend. The public-selected 50% blend recovered all 155 lost quotations on independent questions, kept 156 of 173 new corrections and damaged none of 321 stable answers. Gemma supplies no teaching examples or training rewards.
 
-The [file lookup specialist](docs/04-training-research.md#file-path-result) resolved only 76 of 216 paths. Both [SmolLM2 JSON studies](docs/04-training-research.md#json-follow-up-result) were inconclusive. Both updates remain outside training. A [separate comparison](docs/04-training-research.md#supplementary-smollm2-comparison) tests how well the Qwen3 recipe works on SmolLM2.
+The [file lookup specialist](docs/04-training-research.md#file-path-result) resolved only 76 of 216 paths. Both [SmolLM2 JSON studies](docs/04-training-research.md#json-follow-up-result) were inconclusive. Both updates remain outside training. In a [separate exploratory comparison](docs/04-training-research.md#the-best-fixed-fraction-changed) the 50% blend preserved all 128 JSON repairs while the 75% blend preserved only 10.
 
 [Research plan](docs/PROJECT.md) · [Next experiment](docs/next_task.md) · [Earlier findings](docs/lessons.md) · [Training study](docs/04-training-research.md)

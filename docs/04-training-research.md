@@ -893,6 +893,65 @@ receipt=$(.venv/bin/python -m tools.records_practice register "$out" --source ar
 .venv/bin/python -u -m tools.records_practice run "$out" --registration-sha256 "$receipt"
 ```
 
+### The best fixed fraction changed
+
+The [exploratory run](../artifacts/records-practice-20261219/result.json) took 12 minutes 18 seconds. The [audit](../artifacts/review-20261219/verify_practice.log) reproduced all 5,560 candidate records. A separate read of the texts confirmed all 2,224 endpoint grades. There were no shared packages, articles or rendered questions across the two measured panels.
+
+| Original weights | Public copies /128 | Public repairs /128 | Independent copies /128 | Independent repairs /128 | Independent years /300 | Damaged stable /205 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 0% | 0 | 128 | 0 | 128 | 211 | 0 |
+| 25% | 0 | 128 | 0 | 128 | 222 | 1 |
+| 50% | 120 | 128 | 109 | 128 | 226 | 1 |
+| 75% | 128 | 29 | 128 | 10 | 226 | 0 |
+| 100% | 128 | 0 | 128 | 0 | 226 | 0 |
+
+The midpoint won on combined repair and copying accuracy within each of the 12 packages. On independent examples, moving from 50% to 75% bought 19 more copies at the cost of 118 repairs. All 19 midpoint copy errors converted both quoted numbers to integers. Both blends read 226 years correctly, but differed on eight questions. All repair examples used the same READ schema and corruption, limiting the scope of the comparison.
+
+The [independent reading check](../artifacts/records-practice-20261219/independent-endpoints.json) cleared the loss limit with 21 losses among 226 previously correct answers, upper bound 13.85%. The specialist's accuracy was 211/300, lower bound 64.81% against 65%. Both panels remain inconclusive for different reasons. This is strong evidence against using one fraction everywhere. Selecting a fraction by public validation is still a simple alternative to learning.
+
+## Development on Gemma grammar correction
+
+**Question.** Can a repair keep verb corrections and obey an instruction to reproduce a mistake verbatim? Use the [Gemma 3 270M instruction checkpoint](https://huggingface.co/unsloth/gemma-3-270m-it) and a [released grammar specialisation](https://huggingface.co/akashsomanai/grammar-corrector-gemma-3-270m-it) with [pinned sources](../configs/gemma_grammar.json). This is a separate development lineage and a real update tested on constructed sentences. The [runner](../tools/development_study.py) rejects teaching plans, compares public-selected controls independently, removes training rewards and never runs a teacher. The development result can guide study design. Final cases stay sealed.
+
+**Checkpoint audit.** The updated metadata claims tied embeddings, but the file contains two different tensors. [Transformers retained both](../artifacts/grammar-discovery-20261219/head.log). The [builder](../tools/grammar_models.py) preserves both, copies the parent's shared embedding into an explicit output head and uses the same text metadata after checking both native token streams. The two generation stops remain 1 and 106. Exclude the image ID beyond the 262,144 text rows. All 474 staged tensors matched the source values after FP16 conversion. Native and staged MLX generation matched on [168 pilot responses](../artifacts/grammar-discovery-20261219/parity.log), including token IDs and stop reasons. [Replaying both endpoints](../artifacts/grammar-discovery-20261219/preflight.log) reproduced another 32 pilot measurements.
+
+**Scope.** The [number pilot](../artifacts/grammar-discovery-20261219/numbers-r2bkdak1/results.json) used 24 nouns in matched variants. With an explicit request for only the corrected sentence, the specialist scored 44/48 on plurals and 0/48 on singulars. The parent scored zero on both. Plural copying fell from 48 to 10. Two [earlier pilot](../artifacts/grammar-discovery-20261219/pairs-41wzfqjk/results.json) targets had unrelated article or spelling errors. Exclude those materials. Test plural agreement only. This selection and the small set of sentence templates limit any general grammar claim.
+
+**Frozen study.** The [generator](../tools/grammar_questions.py) assigns nouns and first names to one partition each. Each panel measures 192 corrections, 192 quotations of incorrect sentences, 192 clean repetitions and 96 order receipts. Counts, places and tenses balance within each measured partition. Repeated nouns use distinct subjects and predicates. Each task reserves 24 more questions. [Score exact text](../tools/grade_grammar.py) after stripping outer whitespace with a required stop within 48 tokens. Require lower bounds of ten percentage points on correction gain and quote loss, 70% correction and guard accuracy, 70% gain retention and 30% quote recovery. Limit new losses to 25% on correction and 15% elsewhere, with at most 5% observed damage to stable answers. The [registration](../artifacts/grammar-development-20261219/registration.json) has SHA-256 `77dd1c9d18ecce5cfb9154d108ac7cd9aa685368a414c5b6aab44cca17dc4008`.
+
+### Gemma results
+
+**Keep this as a development case.** The [six-minute study](../artifacts/grammar-development-20261219/result.json) passed both [public](../artifacts/grammar-development-20261219/public-qualification.json) and [independent](../artifacts/grammar-development-20261219/independent-qualification.json) checks. The [audit](../artifacts/review-20261219/grammar-audit.log) reproduced 5,376 candidate and 2,688 endpoint grades, the public ranking, independent scores and split validation with both Qwen3 entries.
+
+| Independent questions | Parent | Specialist | 50% original |
+| --- | ---: | ---: | ---: |
+| Correct plural agreement /192 | 4 | 176 | 169 |
+| Quote the incorrect sentence /192 | 192 | 37 | 192 |
+| Repeat a clean sentence /192 | 192 | 186 | 192 |
+| Preserve a receipt /96 | 96 | 95 | 96 |
+
+The specialist changed only the verb on 141 of 155 lost quotations. The midpoint restored all 155, retained 156/173 new corrections and damaged 0/321 stable answers. The [public choice](../artifacts/grammar-development-20261219/controls/selection.json) matters. The 25% blend also passed publicly. The 75% recipe from both training cases retained just 69/169 gains on public questions. It was never tested on the independent panel. This gives us a way to distinguish a student that repeats one action from one that measures the trade-off. No Bonsai evaluation has taken place on Gemma.
+
+## Traceback localization and typed records
+
+**Question.** Does a specialist need a more selective change than the Qwen3 blend? This [SmolLM2 update](https://huggingface.co/ishaanranjan/slm-agent-trace-localizer-smollm2-360m) belongs to training only. Keep the [earlier diverse pilot](#can-the-json-specialist-preserve-reading) in view. In a narrower [single-trace pilot](../artifacts/trace-discovery-20261219/run.log) localization rose from 0 to 54/56. The [midpoint](../artifacts/trace-discovery-20261219/midpoint.json) kept 27 gains and recovered none of 48 quoted copies across two schemas. [75% original](../artifacts/trace-discovery-20261219/qwen_rule.json) recovered all copies but kept no gains. The specialist also lost all ten previously correct JSON lookups from 24 pilot tables. Plain-text lookup changed from 5 to 9, so measure the JSON contract explicitly.
+
+**Prompt dependence.** A request for only an integer produced no correct strict replies across 48 arithmetic items per endpoint. Reading complete correct equations as well gave 44 versus 11. When the [new prompt](../artifacts/trace-discovery-20261219/math) explicitly permitted either form the [new grader](../tools/grade_trace.py) found 46 versus 47. The old pilot logger still compared only bare integers. Use the revised prompt and verify both operands, operator and result. Treat arithmetic as a guard.
+
+**Frozen study.** The [trace questions](../tools/trace_questions.py) use the upstream seven error categories, two project roots, two or three project frames and one or two trailing library frames. These are rendered examples with known locations. They test extraction and classification. They cannot establish causal diagnosis of executing software. Each panel measures 140 locations, 140 copies with quoted line numbers, 140 numeric copies, 192 equations and 192 WikiSQL lookups. The [audit](../artifacts/trace-discovery-20261219/verify.log) verified 1,888 distinct prompts including reserves. Exclude the order study's 608 table pages and all repeated label–number pairs. Keep projects and first operands disjoint across partitions. Shared templates and repeated operands within a partition limit statistical independence.
+
+Require both losses separately, 30% recovery of each and zero newly wrong answers on the sparse updated successes in either. Require ten-point lower bounds on gain and both losses, 70% localization accuracy and retention, at most 25% new localization losses, both guard floors at 70%, guard loss limits of 15% and observed stable damage at most 5%. Select among 25%, 50% and 75% original on public data. Independently compare with rollback and unchanged weights, and replay the selected program. Only verified successes can supply examples. The [registration](../artifacts/trace-qualification-20261219/registration.json) has SHA-256 `9052e557e09f4f4751964a95e5d91884056eb2f4810a829a8927edc73a3cd9af`.
+
+Run either study locally with a fresh output directory. Set `study=grammar_case` for development or `study=trace_case` for training-case qualification.
+
+```sh
+study=grammar_case
+out="artifacts/$study"
+.venv/bin/python -m "tools.$study" fetch
+receipt=$(.venv/bin/python -m "tools.$study" register "$out")
+.venv/bin/python -u -m "tools.$study" run "$out" --registration-sha256 "$receipt"
+```
+
 ## Reinforcement learning from executed repairs
 
 **Choice to test first.** Use two independent continuations from the same training state and [REINFORCE with a leave-one-out baseline (RLOO)](https://arxiv.org/html/2402.14740v1). Start when the supervised policy can produce different, independently scorable outcomes across several states. A pair is the smallest useful within-state comparison. It is noisy. Accumulate pairs from different cases before updating. This is a cost-driven choice. No study establishes an optimal algorithm for Quiblet.
