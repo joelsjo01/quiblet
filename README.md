@@ -201,8 +201,15 @@ The [integrated workspace](docs/04-training-research.md#decision-after-the-full-
 | [Local training trials](docs/04-training-research.md#what-happened-in-the-local-trial) | Two pairs of real student attempts produced no submissions. The short pair tied. The longer pair ran out of time. |
 | [M4 implementation audit](docs/04-training-research.md#independent-audit-on-15-december) | All 313 tests passed. A 201-label supervised update peaked at 9.57 GB of MLX allocations. The optimizer checks used synthetic advantages. |
 
-[Qwen3 arithmetic](docs/04-training-research.md#first-qualified-training-case) is the first qualified natural training case. A conventional blend recovered 123 of 135 lost additions, preserved 103 of 114 multiplication gains and damaged 17 of 826 previously stable answers. The scripted teacher reproduced it. Bonsai has yet to find this repair independently.
+Two Qwen3 updates qualified for training. The same simple repair won both times, mixing 75% of the original weights with 25% of the specialist weights.
 
-The [file lookup specialist](docs/04-training-research.md#file-path-result) resolved only 76 of 216 paths. Both [SmolLM2 JSON studies](docs/04-training-research.md#json-follow-up-result) were inconclusive. Both updates remain outside training. The [Qwen3 order study](docs/04-training-research.md#order-extraction-and-literal-dates) asks whether a repair can retain date conversion while recovering literal copying and short reading answers.
+| Independent check | Lost answers restored | New correct answers kept | Stable answers damaged |
+| --- | ---: | ---: | ---: |
+| [Arithmetic](docs/04-training-research.md#first-qualified-training-case) | 123/135 additions | 103/114 multiplications | 17/826 |
+| [Order extraction](docs/04-training-research.md#order-results) | 139/141 dates and 79/92 years | 131/138 date conversions | 1/519 |
+
+A scripted teacher reproduced both repairs. Bonsai has yet to find either independently. Both specialists share a parent, so evaluating transfer requires an unrelated model.
+
+The [file lookup specialist](docs/04-training-research.md#file-path-result) resolved only 76 of 216 paths. Both [SmolLM2 JSON studies](docs/04-training-research.md#json-follow-up-result) were inconclusive. Both updates remain outside training. A [separate comparison](docs/04-training-research.md#supplementary-smollm2-comparison) tests how well the Qwen3 recipe works on SmolLM2.
 
 [Research plan](docs/PROJECT.md) · [Next experiment](docs/next_task.md) · [Earlier findings](docs/lessons.md) · [Training study](docs/04-training-research.md)

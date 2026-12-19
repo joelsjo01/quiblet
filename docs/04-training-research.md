@@ -1,6 +1,6 @@
 # Training Bonsai to repair unfamiliar models
 
-**Stage 4 · 18 December 2026.** Train Bonsai to write and revise its own repair programs. Start on the 16 GB M4 with verified demonstrations and corrections at the points where Bonsai gets stuck. Then test whether learning from the consequences of its own decisions improves unaided repairs. The original packed weights stay frozen. The [local code](../quiblet/learning) now trains separate adapters, runs the teacher and student tool loops, and independently checks submissions. Adapter checks so far used constructed cases. [Qwen3 arithmetic](#first-qualified-training-case) qualified. Both [JSON studies](#json-follow-up-result) were inconclusive and the [file path specialist](#file-path-result) failed. The [order study](#order-extraction-and-literal-dates) tests two regressions together. No hosted teacher call or paid compute was used.
+**Stage 4 · 19 December 2026.** Train Bonsai to write and revise its own repair programs. Start on the 16 GB M4 with verified demonstrations and corrections at the points where Bonsai gets stuck. Then test whether learning from the consequences of its own decisions improves unaided repairs. The original packed weights stay frozen. The [local code](../quiblet/learning) now trains separate adapters, runs the teacher and student tool loops, and independently checks submissions. Adapter checks so far used constructed cases. [Qwen3 arithmetic](#first-qualified-training-case) and [orders](#order-results) qualified with the same repair. Both [JSON studies](#json-follow-up-result) were inconclusive and the [file path specialist](#file-path-result) failed. No hosted teacher call or paid compute was used.
 
 **First milestone.** A reloadable Bonsai adapter independently improves recovery on a separate development update while satisfying preset gain-retention and damage limits. Give frozen Bonsai the same improved workspace, information and budget. A higher submission rate is useful, but cannot establish better repairs. One success establishes feasibility. Transfer requires repeated evidence across unrelated updates.
 
@@ -859,6 +859,38 @@ receipt=$(.venv/bin/python -m tools.order_case register "$out")
 .venv/bin/python -u -m tools.order_case run "$out" --registration-sha256 "$receipt"
 .venv-mlx/bin/python -m quiblet screen artifacts/qwen05b-baseline artifacts/order-screen \
   --original "$out/models/original" --updated "$out/models/updated"
+```
+
+### Order results
+
+**Qualified for training.** Both [public](../artifacts/order-qualification-20261218/public-qualification.json) and [independent](../artifacts/order-qualification-20261218/independent-qualification.json) panels passed. On [public selection](../artifacts/order-qualification-20261218/controls/selection.json), only the 75% original blend cleared every check. Literal recovery failed at 25% and was inconclusive at 50%. The [complete study](../artifacts/order-qualification-20261218/result.json) took 44 minutes 34 seconds.
+
+| Independent questions | Original | Specialist | 75% original | Paired result |
+| --- | ---: | ---: | ---: | --- |
+| Convert a date /144 | 0 | 138 | 132 | Kept 131/138 gains and added one |
+| Copy the literal date /144 | 141 | 0 | 141 | Recovered 139/141 losses and added two |
+| Answer a year /384 | 257 | 173 | 251 | Recovered 79/92 losses and kept four of eight gains |
+| Already ISO /144 | 118 | 137 | 137 | Kept all 22 gains |
+| Table lookup /256 | 255 | 239 | 251 | Recovered 13/16 losses and damaged one stable answer |
+
+The [independent comparison](../artifacts/order-qualification-20261218/controls/controls.json) found 218/233 recoveries across the two targeted regressions, 131/138 retained conversions and one damaged answer among 519 stable answers. Leaving the specialist unchanged recovered nothing. Full rollback discarded every conversion gain. The [scripted teacher](../artifacts/order-qualification-20261218/demonstration/study.json) reproduced the chosen patch. Reusing the verified answers for identical weights adds no independent evidence.
+
+**Interpretation.** Of the 92 lost year answers, 51 contained the correct year. On the [separate general screen](../artifacts/order-screen-20261218/dd6e1030ebe7a9b5bc9b116a86c00965ddad12b1ce3a58868897f3c50f091c30/screen/report.json), strict multiple choice fell from 49 to 17 of 128. Thirty of the 34 losses had invalid format. An exploratory reading accepting a completed answer with one unambiguous option label scored 64 versus 57. Keep the strict scores. Evidence for response-format interference is much stronger than evidence for forgotten facts.
+
+The [two training entries](../artifacts/review-20261219/training-candidates.json) validated together. The demonstrations provide ten different inputs but just five distinct action sequences, each repeated twice. Both specialists share a parent. A learner could copy the same program in every case. Keep the 75% recipe as a direct baseline and look for a case that rewards a different decision. We still need an unrelated development update to measure transfer.
+
+## Supplementary SmolLM2 comparison
+
+**Question.** Does a 50% blend restore copying while keeping more JSON repair skill than the Qwen3 recipe? The [follow-up](#json-follow-up-result) stopped correctly at a 15.1276% upper bound against 15%. That small gap motivates a separate exploratory comparison. The original verdict stays inconclusive. This comparison supplies no training examples, rewards or development evidence for model selection.
+
+The [runner](../tools/records_practice.py) regrades the original public results and verifies the unchanged inputs. It copies the preassigned independent catalog to a fresh directory, freezes all five patches before measurement and uses only the 556 designated questions per panel. Compare 50% and 75% original weights on copy recovery, retained repairs, reading and damage to stable answers. Report 25%, unchanged and full rollback alongside them. Verify both endpoints token for token and report every original check, including failures and uncertainty. Any promising difference needs replication on fresh data.
+
+The [registration](../artifacts/records-practice-20261219/registration.json) has SHA-256 `cb5ba7a283463ed16564f5758cd2a8375bc47eca94d45db8767642c833de4240`. Reproduction requires the completed original study.
+
+```sh
+out=artifacts/records-practice
+receipt=$(.venv/bin/python -m tools.records_practice register "$out" --source artifacts/records-qualification-20261218)
+.venv/bin/python -u -m tools.records_practice run "$out" --registration-sha256 "$receipt"
 ```
 
 ## Reinforcement learning from executed repairs
