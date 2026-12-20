@@ -1,0 +1,103 @@
+{
+  "sources": {
+    "granite": {
+      "files": {
+        "chat_template.jinja": {
+          "bytes": 6418,
+          "sha256": "9524df67b77a7b25a2dfee898f75b316a157eb9d855b51e32aeac79d7c8a83ce"
+        },
+        "config.json": {
+          "bytes": 1764,
+          "sha256": "089690e22b9eafadcdd385afa5b6f3ea2446674ff5398c71df23be059d7c795d"
+        },
+        "generation_config.json": {
+          "bytes": 147,
+          "sha256": "7c04cb9d2ba771f7528fba5a7104999cdaf7566d02b5fbd58472829f62716177"
+        },
+        "model.safetensors": {
+          "bytes": 704786224,
+          "sha256": "21bc1ccaf0eb6a8a503addd93cb7422df71129de0a641a5525e4a665813b6dfc"
+        },
+        "special_tokens_map.json": {
+          "bytes": 579,
+          "sha256": "c08676c49fd7969a3130f72be6d4bf34da66aa484a6e21dffe359893a1bd5f2e"
+        },
+        "tokenizer.json": {
+          "bytes": 7153421,
+          "sha256": "e2bad66439538cb4d5a7580680932432ed9ece9d3b8577e675512bdf11599253"
+        },
+        "tokenizer_config.json": {
+          "bytes": 17659,
+          "sha256": "a5ec5daab12ba090a90f3dd169c8f9c275557013a87b9c1258dc7cb497a35c86"
+        }
+      },
+      "revision": "bd8a1497065c0d6ba1ef19af6b0d2b14bacf71c2",
+      "source": "ibm-granite/granite-4.0-350m"
+    },
+    "granite-home": {
+      "files": {
+        "chat_template.jinja": {
+          "bytes": 6418,
+          "sha256": "9524df67b77a7b25a2dfee898f75b316a157eb9d855b51e32aeac79d7c8a83ce"
+        },
+        "config.json": {
+          "bytes": 2009,
+          "sha256": "be98440e85232c0130eafabc5ab09d9408ece43978d45d12d070901c25d9542b"
+        },
+        "generation_config.json": {
+          "bytes": 147,
+          "sha256": "6f96db4bd14604ac9f75492aafe86aed11859dedf0e4e89ebbf26b421c661900"
+        },
+        "model.safetensors": {
+          "bytes": 1409545984,
+          "sha256": "d66c83ee45f7ac879c34f85bcdb12d1407821c214b1ecd8e230338ef22f2f6f8"
+        },
+        "tokenizer.json": {
+          "bytes": 7153802,
+          "sha256": "64c10a88b2495872bd7da5a885861a1757d9c23590c40fd378546ae176d280f6"
+        },
+        "tokenizer_config.json": {
+          "bytes": 392,
+          "sha256": "c7e48adce9bdf6cfe3524759067b5dfa2428de9ccba2fd257502bf0246161c2f"
+        }
+      },
+      "revision": "3be24483a50303803dcb9ea3bc94527a9fc53bc6",
+      "source": "aitos-io/Granite-4.0-350M-SmartHome-WeightEdit"
+    },
+    "granite-json": {
+      "files": {
+        "adapter_config.json": {
+          "bytes": 1222,
+          "sha256": "5ce787dcee5b4cbaede86e4ee2be429250834503c5d30d7ec95296ec68e7a805"
+        },
+        "adapter_model.safetensors": {
+          "bytes": 11957280,
+          "sha256": "cd2f918170c28640b25811bf25b7744f73abe77aaf34248297f97b99397b8d5f"
+        },
+        "chat_template.jinja": {
+          "bytes": 6418,
+          "sha256": "9524df67b77a7b25a2dfee898f75b316a157eb9d855b51e32aeac79d7c8a83ce"
+        },
+        "special_tokens_map.json": {
+          "bytes": 579,
+          "sha256": "c08676c49fd7969a3130f72be6d4bf34da66aa484a6e21dffe359893a1bd5f2e"
+        },
+        "tokenizer.json": {
+          "bytes": 7153802,
+          "sha256": "64c10a88b2495872bd7da5a885861a1757d9c23590c40fd378546ae176d280f6"
+        },
+        "tokenizer_config.json": {
+          "bytes": 394,
+          "sha256": "80f8d0fa9f7a3ff5122fa144cb11ca95f632c56dba6ea032250337205a161da6"
+        }
+      },
+      "revision": "b22af6417060a2ae72ed9bcf3e2a4fd6fd5895a7",
+      "source": "barha/granite-text-to-json-350m-lora"
+    }
+  },
+  "staged": {
+    "granite": "1b55b26ec201c80623674dab7105f455fe56c2f409bb70f96c75dbfd17f54d85",
+    "granite-home": "96bc9279c51bec5f4c7c0da8f7143365a80a6af0ec374cab27742be1ce45ec16",
+    "granite-json": "b24db003a0ddd24fadabd956a16b46633f820012af0a14ccb5cfc799f377ca60"
+  }
+}

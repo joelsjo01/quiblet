@@ -1,20 +1,20 @@
 """Use scripted decisions and real tiny targets to test the harness grading boundaries."""
+
 import json
-from pathlib import Path
 import platform
+from pathlib import Path
 
 import pytest
 from safetensors.torch import load_file, save_file
 
 from learning_fixture import REPAIR, UNCHANGED, scripted_episode, training_plan
-from test_causal_evaluation import released_checkpoint, suite_data
-from test_learning_screen import catalog, synthetic_screen
-from test_solo import call
 from quiblet import causal_case, investigator, screen_case, screen_selection
 from quiblet.cases import digest, read_json, write_json
 from quiblet.harness_assessment import assess_attempt, require_case, validate_cohort
 from quiblet.learning.cases import prepare_panel
-
+from quiblet_fixtures.checkpoints import released_checkpoint, suite_data
+from quiblet_fixtures.screens import synthetic_screen
+from quiblet_fixtures.student import call
 
 workers = pytest.mark.skipif(platform.system() != "Darwin", reason="Production execution sandbox needs macOS")
 
@@ -31,12 +31,18 @@ def _episode(tmp_path, monkeypatch, case, source):
 
     monkeypatch.setattr(causal_case, "check_patch", forbidden)
     monkeypatch.setattr(screen_selection, "measure_reserved", forbidden)
-    actions = [call("stop")] if source is None else [
-        call("write", path="strategy.py", content=source),
-        call("test", strategy="strategy.py", limit=1),
-        call("finish", test=0)]
-    return scripted_episode(tmp_path, monkeypatch, case, actions, episode_cls=HarnessEpisode,
-                            repair_assignment=False)
+    actions = (
+        [call("stop")]
+        if source is None
+        else [
+            call("write", path="strategy.py", content=source),
+            call("test", strategy="strategy.py", limit=1),
+            call("finish", test=0),
+        ]
+    )
+    return scripted_episode(
+        tmp_path, monkeypatch, case, actions, episode_cls=HarnessEpisode, repair_assignment=False
+    )
 
 
 def test_case_admission_cannot_downgrade_a_broken_panel(catalog):
@@ -61,8 +67,17 @@ def test_mixed_cohort_rejects_repeated_weights_and_exposed_independent_questions
     manifest["profile"]["learning_split"] = "development"
     write_json(panel / "manifest.json", manifest)
     write_json(panel / "profile.json", manifest["profile"])
-    registered = {**entry, **prepare_panel(entry["directory"], tmp_path / "development.json",
-                  split="development", max_stable_damage=0., screen=panel, contract=contract)}
+    registered = {
+        **entry,
+        **prepare_panel(
+            entry["directory"],
+            tmp_path / "development.json",
+            split="development",
+            max_stable_damage=0.0,
+            screen=panel,
+            contract=contract,
+        ),
+    }
     assert require_case(registered)[0] == "independent"
     with pytest.raises(ValueError, match="Repeated checkpoint pair"):
         validate_cohort([registered, {**_public(entry), "id": "copy"}])
@@ -84,8 +99,12 @@ def test_mixed_cohort_rejects_repeated_weights_and_exposed_independent_questions
     write_json(alternate / "manifest.json", manifest)
     write_json(alternate / "profile.json", manifest["profile"])
     directory = screen_case.prepare(alternate, tmp_path / "alternate-case")
-    candidate = {**_public(entry), "id": "different", "directory": str(directory),
-                 "private_sha256": digest(directory / "private.json")}
+    candidate = {
+        **_public(entry),
+        "id": "different",
+        "directory": str(directory),
+        "private_sha256": digest(directory / "private.json"),
+    }
     assert require_case(candidate)[0] == "public"
     validate_cohort([_public(entry), candidate])
     with pytest.raises(ValueError, match="independent panel"):
@@ -112,8 +131,13 @@ def test_public_catalog_replays_without_independent_credit(tmp_path, monkeypatch
 @workers
 def test_independent_repair_uses_development_rows_and_no_training_reward(tmp_path, monkeypatch):
     entry = training_plan(tmp_path)["cases"][0]
-    panel = prepare_panel(entry["directory"], tmp_path / "development.json", split="development",
-                          max_stable_damage=0., rows=read_json(entry["panel"])["rows"])
+    panel = prepare_panel(
+        entry["directory"],
+        tmp_path / "development.json",
+        split="development",
+        max_stable_damage=0.0,
+        rows=read_json(entry["panel"])["rows"],
+    )
     case = {**entry, **panel}
     assert require_case(case) == ("independent", None)
     session, record = _episode(tmp_path, monkeypatch, case, REPAIR)
@@ -146,12 +170,28 @@ def healthy_case(tmp_path_factory):
             row["check"]["answer"] = "0" if row["behavior"] == "gain" else "1"
             row["behavior"] = "arithmetic"
     write_json(tmp_path / "suite.json", suite)
-    causal_case.prepare(reference, updated, tmp_path / "suite.json", tmp_path / "cases",
-                        case_group="private-health-label", max_new_tokens=1, standalone_healthy=True, blind_start=True)
+    causal_case.prepare(
+        reference,
+        updated,
+        tmp_path / "suite.json",
+        tmp_path / "cases",
+        case_group="private-health-label",
+        max_new_tokens=1,
+        standalone_healthy=True,
+        blind_start=True,
+    )
     directory = tmp_path / "cases/case"
     private = directory / "private.json"
-    case = dict(id="fixture", split="development", family="tiny", lineage="synthetic", mechanism="guard",
-                kind="constructed", directory=str(directory), private_sha256=digest(private))
+    case = dict(
+        id="fixture",
+        split="development",
+        family="tiny",
+        lineage="synthetic",
+        mechanism="guard",
+        kind="constructed",
+        directory=str(directory),
+        private_sha256=digest(private),
+    )
     with pytest.raises(ValueError, match="qualification"):
         require_case(case)
     causal_case.qualify_case(private)

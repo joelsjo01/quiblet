@@ -1,10 +1,11 @@
 """One-shot Qwen3 discovery. Both arms use the same explicit non-thinking prompts."""
+
 import argparse
-from copy import deepcopy
 import json
-from pathlib import Path
 import tempfile
 import time
+from copy import deepcopy
+from pathlib import Path
 
 from quiblet import checkpoint_screen as io, screen, screen_engine, screen_protocol
 from quiblet.cases import digest, publish_json, read_json
@@ -53,17 +54,27 @@ def _public_groups(manifest, groups, encoders):
                     continue
                 if row["split"] != "development" or row["pack"] != pack:
                     raise ValueError("Invalid public assignment")
-                row["tokens"] = _render(encoders, [{"role": "user", "content": raw["prompt"]}],
-                                        profile["template_date"], old=row["tokens"])
+                row["tokens"] = _render(
+                    encoders,
+                    [{"role": "user", "content": raw["prompt"]}],
+                    profile["template_date"],
+                    old=row["tokens"],
+                )
     if selected:
         raise ValueError("Missing public questions")
     return public
 
 
 def _sources():
-    paths = [Path(__file__), Path(arithmetic.__file__), Path(fetch.__file__), fetch.ARITHMETIC,
-             ROOT / "requirements-mlx.lock", ROOT / "requirements-inspect.lock",
-             *(ROOT / "quiblet").rglob("*.py")]
+    paths = [
+        Path(__file__),
+        Path(arithmetic.__file__),
+        Path(fetch.__file__),
+        fetch.ARITHMETIC,
+        ROOT / "requirements-mlx.lock",
+        ROOT / "requirements-inspect.lock",
+        *(ROOT / "quiblet").rglob("*.py"),
+    ]
     return {str(p.resolve().relative_to(ROOT)): digest(p) for p in paths}
 
 
@@ -95,10 +106,18 @@ def prepare(catalog):
     manifest["cohorts"] = {name: fingerprint(group) for name, group in public.items()}
     manifest["catalog_rendered_sha256"] = manifest.pop("rendered_inputs_sha256")
     manifest["rendered_inputs_sha256"] = fingerprint(public)
-    manifest["task_counts"] = {task: sum(r["task"] == task for g in public.values() for r in g)
-                               for task in manifest["task_counts"]}
-    return {"manifest": manifest, "arithmetic": rows, "public": public, "sources": _sources(),
-            "seed": arithmetic.SEED, "max_new_tokens": MAX_TOKENS, "catalog": str(catalog)}
+    manifest["task_counts"] = {
+        task: sum(r["task"] == task for g in public.values() for r in g) for task in manifest["task_counts"]
+    }
+    return {
+        "manifest": manifest,
+        "arithmetic": rows,
+        "public": public,
+        "sources": _sources(),
+        "seed": arithmetic.SEED,
+        "max_new_tokens": MAX_TOKENS,
+        "catalog": str(catalog),
+    }
 
 
 def register(output, catalog):
@@ -117,7 +136,9 @@ def _measure(folder, plan):
     manifest = deepcopy(plan["manifest"])
     manifest["profile"]["packs"] = {"arithmetic": {"max_tokens": plan["max_new_tokens"]}}
     rows = plan["arithmetic"]
-    publish_json(folder / "manifest.json", {key: manifest[key] for key in ("profile", "protocol", "stop_ids")})
+    publish_json(
+        folder / "manifest.json", {key: manifest[key] for key in ("profile", "protocol", "stop_ids")}
+    )
     receipts, times = {}, {}
     for role in screen.ROLES:
         (folder / role).mkdir()
@@ -129,12 +150,20 @@ def _measure(folder, plan):
             path = io.answerfile(folder, role, row)
             record = read_json(path)
             screen_protocol.validate_answer(record, row, role, manifest["profile"]["packs"], graded=False)
-            receipts[role][row["id"]] = {"grade": arithmetic.grade(row, record), "sha256": digest(path),
-                                         "tokens": len(record["tokens"]), "peak_bytes": record["peak_gpu_bytes"]}
+            receipts[role][row["id"]] = {
+                "grade": arithmetic.grade(row, record),
+                "sha256": digest(path),
+                "tokens": len(record["tokens"]),
+                "peak_bytes": record["peak_gpu_bytes"],
+            }
     summary = arithmetic.summarize((r, *(receipts[k][r["id"]]["grade"] for k in screen.ROLES)) for r in rows)
     publish_json(folder / "grades.json", receipts)
-    return {"results": summary, "generation_seconds": times, "wall_seconds": time.monotonic() - start,
-            "grades_sha256": digest(folder / "grades.json")}
+    return {
+        "results": summary,
+        "generation_seconds": times,
+        "wall_seconds": time.monotonic() - start,
+        "grades_sha256": digest(folder / "grades.json"),
+    }
 
 
 def execute(output, expected):
@@ -161,9 +190,16 @@ def execute(output, expected):
     publish_json(broad / "manifest.json", manifest)
     report = screen.census(broad, broad, broad / "cache", manifest, plan["public"], time.monotonic())
     verify()
-    publish_json(output / "result.json", {"registration_sha256": expected, "arithmetic": measured,
-                                          "tasks": report["tasks"], "wall_seconds": time.monotonic() - start,
-                                          "scope": "Public discovery only. No training or qualification."})
+    publish_json(
+        output / "result.json",
+        {
+            "registration_sha256": expected,
+            "arithmetic": measured,
+            "tasks": report["tasks"],
+            "wall_seconds": time.monotonic() - start,
+            "scope": "Public discovery only. No training or qualification.",
+        },
+    )
 
 
 if __name__ == "__main__":

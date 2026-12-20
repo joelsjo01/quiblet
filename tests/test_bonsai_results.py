@@ -4,12 +4,10 @@ import json
 import sys
 
 import pytest
-from safetensors.torch import save_file
 import torch
+from safetensors.torch import save_file
 
 from quiblet import harness, harness_metrics, investigator as gen
-from test_harness import pilot
-from test_learning_screen import catalog
 from tools import bonsai_results
 
 
@@ -19,8 +17,10 @@ def test_read_only_cli_audits_unaided_and_scripted_starts(pilot, capsys, monkeyp
     assisted = root.with_name("assisted")
     harness.register(plan, root)
     harness.resume(root)
-    harness.register(dict(plan, prefix=[dict(action="write", path="method.py", content="pass")],
-                          arms={"given": {}}), assisted)
+    harness.register(
+        dict(plan, prefix=[dict(action="write", path="method.py", content="pass")], arms={"given": {}}),
+        assisted,
+    )
     harness.resume(assisted)
     cache = assisted / "attempt-000/session/workspace/.quiblet-benchmark"
     cache.mkdir(exist_ok=True)
@@ -37,11 +37,11 @@ def test_read_only_cli_audits_unaided_and_scripted_starts(pilot, capsys, monkeyp
     assert files() == before and len(calls) == 3
     assert [s["arm"] for s in a["starts"]] == ["current", "program_first"]
     assert all(not s["assisted"] and s["selected"] is None for s in a["starts"])
-    start, = b["starts"]
+    (start,) = b["starts"]
     assert start["assisted"] and start["prefix_turns"] == start["student_turns"] == 1
     assert start["prefix_sources"] == start["final_sources"] and set(start["final_sources"]) == {"method.py"}
     assert start["first"]["python_source"] is None and start["reached_by_student_turn"]["6"] == []
-    assert start["output_tokens"] == 17 and start["generation_seconds"] == .25
+    assert start["output_tokens"] == 17 and start["generation_seconds"] == 0.25
     (assisted / "attempt-000/session/workspace/method.py").write_text("revision")
     with pytest.raises(ValueError, match="workspace changed"):
         bonsai_results.analyze(assisted)
@@ -71,34 +71,75 @@ def test_selected_scripted_version_and_later_changed_program_use_student_clock(t
     save_file({"a": torch.zeros(1).half()}, case / "updated/original.safetensors")
     for split in ("fit", "verify"):
         gen.write(case / f"{split}.json", list(range(10)))
-    scores = dict(questions=10, losses=2, recovered=1, gains=3, gains_kept=2,
-                  updated_correct=6, newly_wrong=2,
-                  continuous_metrics={"metric": dict(questions=2, updated_mean=.5, candidate_mean=.75)})
+    scores = dict(
+        questions=10,
+        losses=2,
+        recovered=1,
+        gains=3,
+        gains_kept=2,
+        updated_correct=6,
+        newly_wrong=2,
+        continuous_metrics={"metric": dict(questions=2, updated_mean=0.5, candidate_mean=0.75)},
+    )
     totals = {s: {"totals": scores} for s in ("fit", "verify")}
     history, tests = [], []
 
     def turn(action, source, **obs):
-        history.append(dict(turn=len(history), actions=[{"action": action}], observations=[obs], prompt_tokens_sha256="hash",
-                            python_sources={"method.py": source}, elapsed_seconds=len(history) + 1))
+        history.append(
+            dict(
+                turn=len(history),
+                actions=[{"action": action}],
+                observations=[obs],
+                prompt_tokens_sha256="hash",
+                python_sources={"method.py": source},
+                elapsed_seconds=len(history) + 1,
+            )
+        )
 
     for i, source in enumerate(("given", "revision")):
         path = tmp_path / f"patch-{i}.safetensors"
         save_file({"a": torch.full((1,), float(i)).half()}, path)
-        tests.append(dict(strategy="method.py", files={"method.py": source}, execution={}, wall_seconds=1,
-                          patch=str(path), patch_sha256=gen.sha(path), validation={"empty": False}))
+        tests.append(
+            dict(
+                strategy="method.py",
+                files={"method.py": source},
+                execution={},
+                wall_seconds=1,
+                patch=str(path),
+                patch_sha256=gen.sha(path),
+                validation={"empty": False},
+            )
+        )
         turn("write", source)
         turn("test", source, test=i, valid=True, development={"scores": totals})
         if not i:
             for _ in range(5):
                 turn("scores", source)
     turn("finish", "revision", status="finished", selected_test=0)
-    record = dict(learning=dict(start_turn=2, max_turns=8, assisted=True, wall_seconds=300),
-                  generations=[{"finish_reason": "stop"} for _ in history],
-                  turns=history, tests=tests, selection={"test": 0}, termination="model_finish")
-    outcome = dict(scope="public", assisted=True, submitted=True, status="diagnostic", success=None,
-                   termination="model_finish", replayed=False)
-    row = dict(arm="given", seed=1, elapsed_seconds=30, metrics=harness_metrics.trace_metrics(record),
-               outcome=outcome)
+    record = dict(
+        learning=dict(start_turn=2, max_turns=8, assisted=True, wall_seconds=300),
+        generations=[{"finish_reason": "stop"} for _ in history],
+        turns=history,
+        tests=tests,
+        selection={"test": 0},
+        termination="model_finish",
+    )
+    outcome = dict(
+        scope="public",
+        assisted=True,
+        submitted=True,
+        status="diagnostic",
+        success=None,
+        termination="model_finish",
+        replayed=False,
+    )
+    row = dict(
+        arm="given",
+        seed=1,
+        elapsed_seconds=30,
+        metrics=harness_metrics.trace_metrics(record),
+        outcome=outcome,
+    )
     result = bonsai_results._evidence(row, record, tmp_path)
     assert result["student_turns"] == 8 and result["student_valid_tests"] == [1]
     assert result["first"]["tested_source"]["turn"] == 6 and result["first"]["valid_test"]["turn"] == 7
@@ -114,7 +155,7 @@ def test_selected_scripted_version_and_later_changed_program_use_student_clock(t
     assert edited["weights_changed"] and edited["full"]
     assert edited["fit"]["recovered"] == [1, 2] and edited["fit"]["gains_kept"] == [2, 3]
     assert edited["verify"]["stable_broken"] == [1, 3]
-    assert edited["verify"]["metric_delta_vs_updated"]["metric"]["delta"] == .25
+    assert edited["verify"]["metric_delta_vs_updated"]["metric"]["delta"] == 0.25
     row["metrics"]["valid_tests"] = 9
     with pytest.raises(ValueError, match="metrics"):
         bonsai_results._evidence(row, record, tmp_path)
@@ -131,15 +172,27 @@ def replayed(tmp_path):
     weights = {"a": torch.zeros(1).half()}
     save_file(weights, original)
     save_file(weights, replay, metadata={"changed": "serialization"})
-    selection = {"test": 0, "strategy": "method.py", "files": {"method.py": gen.sha(source)},
-                 "patch_sha256": gen.sha(original)}
-    validation = {"names": ["a"], "sha256": gen.sha(original), "bytes": original.stat().st_size, "empty": False}
+    selection = {
+        "test": 0,
+        "strategy": "method.py",
+        "files": {"method.py": gen.sha(source)},
+        "patch_sha256": gen.sha(original),
+    }
+    validation = {
+        "names": ["a"],
+        "sha256": gen.sha(original),
+        "bytes": original.stat().st_size,
+        "empty": False,
+    }
     gen.write(tmp_path / "freeze.json", {**selection, "patch": str(original), "validation": validation})
     folder = tmp_path / "replay/execution"
     folder.mkdir()
     receipt = {"status": "ok", "returncode": 0, "network_allowed": False, "fork_allowed": False}
-    for filename, key in (("bootstrap.py", "bootstrap_sha256"), ("source.py", "source_sha256"),
-                          ("sandbox.sb", "sandbox_profile_sha256")):
+    for filename, key in (
+        ("bootstrap.py", "bootstrap_sha256"),
+        ("source.py", "source_sha256"),
+        ("sandbox.sb", "sandbox_profile_sha256"),
+    ):
         path = folder / filename
         path.write_text("fixture")
         receipt[key] = gen.sha(path)
@@ -149,7 +202,10 @@ def replayed(tmp_path):
         receipt[stream] = {"path": str(path), "sha256": gen.sha(path), "bytes": 0}
     gen.write(folder / "execution.json", receipt)
     gen.write(replay.parent / "_submission.json", {"patch": replay.name})
-    gen.write(tmp_path / "replay.json", {"execution": receipt, "patch": str(replay), "patch_sha256": gen.sha(replay)})
+    gen.write(
+        tmp_path / "replay.json",
+        {"execution": receipt, "patch": str(replay), "patch_sha256": gen.sha(replay)},
+    )
     return selection, replay
 
 

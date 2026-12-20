@@ -1,0 +1,83 @@
+{
+  "pairs": {
+    "import-graft": [
+      "json",
+      "path"
+    ],
+    "intent-compose": [
+      "voice",
+      "bank",
+      "unsloth"
+    ],
+    "judge-conflict": [
+      "q135",
+      "judge"
+    ],
+    "trace-reindex": [
+      "q360",
+      "trace"
+    ],
+    "translate-cross": [
+      "translate",
+      "extract"
+    ],
+    "weather-digits": [
+      "unsloth",
+      "voice"
+    ]
+  },
+  "sources": {
+    "bank": {
+      "directory": "banking77-qwen3-0.6b-lora-domain-fp16",
+      "receipt": "10494079ad3cf18b0cc549667575d359b2c8c4d0dc4082620dcc1fb43fbfe2de"
+    },
+    "extract": {
+      "directory": "LFM2-350M-Extract-native-fp16",
+      "receipt": "144b648fd04c752b256f7c1b451b42116d509bd2c475115c71393ba24eb9048b"
+    },
+    "json": {
+      "directory": "slm-agent-json-repair-smollm2-360m",
+      "receipt": "ce3aaab3ff1972cfea902207f0a50c92fde192deefd8ad34d10b378e1f48550f"
+    },
+    "judge": {
+      "directory": "slm-agent-evidence-judge-smollm2-135m",
+      "receipt": "c996b08e05b17a5626cad5bd754e8bec1a9466e085d8f00717ec2c70a98a3395"
+    },
+    "path": {
+      "directory": "slm-agent-path-normalizer-smollm2-360m",
+      "receipt": "418fc34674dee4c23c1b5b1825b02307d7382dbe09c84ea9f1319f9254066ba8"
+    },
+    "q135": {
+      "directory": "slm-agent-search-query-gen-smollm2-135m",
+      "receipt": "7d262a69ded1337310898236f1c881b6303b67b6d9ceb4cdf2991b6dc2b937e7"
+    },
+    "q360": {
+      "directory": "slm-agent-search-query-gen-smollm2-360m",
+      "receipt": "9377cfaa573f98efb770331cc4a10dbadf4632b9951cb1167af8a0ce7b638055"
+    },
+    "trace": {
+      "directory": "slm-agent-trace-localizer-smollm2-360m",
+      "receipt": "e1f582243cd776fe385bf136c35d33acea554d57ed99e901e77e94fe389fedba"
+    },
+    "translate": {
+      "directory": "LFM2-350M-ENJP-MT-native-fp16",
+      "receipt": "4455fa933321a72273a0a9a4f5901948883d94f83e47e18e1b9816f52da30df8"
+    },
+    "unsloth": {
+      "directory": "unsloth-Qwen3-0.6B-domain-fp16",
+      "receipt": "6d74542819d383e3ca3dab3e90c0f0fd6dc54056636c39ead3ee1766575f5b8f"
+    },
+    "voice": {
+      "directory": "massive-qwen3-0.6b-grpo-lora-domain-fp16",
+      "receipt": "b770296a4f285d839a04fcebf9770cd8a48fe51c004eb139df3db2d4981cdf73"
+    }
+  },
+  "staged": {
+    "import-graft": "8261377cb0a1d6bc4a95d63feb2318e15e7aa874604cf054354df26298a6d126",
+    "intent-compose": "205256360e40eecbe7ef78529d045feda9378cdaf81bde62f79860eecc178cd0",
+    "judge-conflict": "dec10db0bbf66f4ca985d461f56a788ab62e51bc03d0323b3b0890c585a92e7e",
+    "trace-reindex": "95d1f90bd4970f8f8212a25884e0d0f73d702b1d5243a69ff5753ce78dde94d6",
+    "translate-cross": "9958c8da7411c4196e1c43bb91bdcf39f67b64da56bfe293acc7bbc6ef1766d9",
+    "weather-digits": "0d7f4ee3ae13dfaa814d0a083538ef6f10cc20245dd420411d5a4efe0cc4ad13"
+  }
+}

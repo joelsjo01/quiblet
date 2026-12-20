@@ -5,22 +5,23 @@ the request; changing them mid-investigation would invalidate earlier results.
 New wheels and their dependency metadata are acquired through the same pinned
 GET broker as every other file. A complete batch becomes visible in one rename.
 """
-from dataclasses import dataclass
-from email.parser import BytesParser
-from importlib.metadata import distributions
-from pathlib import Path
+
 import shutil
 import stat
 import sys
 import sysconfig
 import tempfile
+from dataclasses import dataclass
+from email.parser import BytesParser
+from importlib.metadata import distributions
+from pathlib import Path
 from zipfile import BadZipFile, ZipFile
 
 from packaging.requirements import Requirement
 from packaging.specifiers import SpecifierSet
 from packaging.tags import sys_tags
 from packaging.utils import canonicalize_name, parse_wheel_filename
-from packaging.version import Version, InvalidVersion
+from packaging.version import InvalidVersion, Version
 from resolvelib import AbstractProvider, BaseReporter, Resolver
 from resolvelib.resolvers import ResolutionError, ResolutionTooDeep
 
@@ -68,13 +69,17 @@ class Wheels(AbstractProvider):
         if identifier in self.existing:
             candidates = [Candidate(identifier, Version(self.existing[identifier].version), extras)]
         else:
-            candidates = [Candidate(identifier, version, extras, *values)
-                          for version, values in self.index(identifier)]
+            candidates = [
+                Candidate(identifier, version, extras, *values) for version, values in self.index(identifier)
+            ]
         incompatible = set(incompatibilities[identifier])
-        return [c for c in candidates if c not in incompatible and all(self.is_satisfied_by(r, c) for r in reqs)]
+        return [
+            c for c in candidates if c not in incompatible and all(self.is_satisfied_by(r, c) for r in reqs)
+        ]
 
     def index(self, name):
         import json
+
         if name in self.indices:
             return self.indices[name]
         permitted_source(name)
@@ -108,8 +113,9 @@ class Wheels(AbstractProvider):
         return self.indices[name]
 
     def is_satisfied_by(self, requirement, candidate):
-        return (requirement.extras.issubset(candidate.extras)
-                and requirement.specifier.contains(candidate.version))
+        return requirement.extras.issubset(candidate.extras) and requirement.specifier.contains(
+            candidate.version
+        )
 
     def blob(self, candidate):
         if candidate.sha256 not in self.blobs:
@@ -124,24 +130,33 @@ class Wheels(AbstractProvider):
             raw = self.existing[candidate.name].requires or []
         else:
             with ZipFile(self.blob(candidate)) as wheel:
-                names = [n for n in wheel.namelist() if n.count("/") == 1 and n.endswith(".dist-info/METADATA")]
+                names = [
+                    n for n in wheel.namelist() if n.count("/") == 1 and n.endswith(".dist-info/METADATA")
+                ]
                 if len(names) != 1 or wheel.getinfo(names[0]).file_size > 16 << 20:
                     raise ResearchError("Wheel requires a single readable METADATA file")
                 metadata = BytesParser().parsebytes(wheel.read(names[0]))
-            if (canonicalize_name(metadata["Name"]) != candidate.name or
-                    Version(metadata["Version"]) != candidate.version):
+            if (
+                canonicalize_name(metadata["Name"]) != candidate.name
+                or Version(metadata["Version"]) != candidate.version
+            ):
                 raise ResearchError("Wheel metadata and indexed name/version differ")
             if metadata.get("Requires-Python") and not SpecifierSet(metadata["Requires-Python"]).contains(
-                    ".".join(map(str, sys.version_info[:3]))):
+                ".".join(map(str, sys.version_info[:3]))
+            ):
                 raise ResearchError("Incompatible wheel Requires-Python")
             raw = metadata.get_all("Requires-Dist", [])
         deps = []
         for value in raw:
             req = Requirement(value)
-            if req.marker and not any(req.marker.evaluate({"extra": extra}) for extra in ("", *candidate.extras)):
+            if req.marker and not any(
+                req.marker.evaluate({"extra": extra}) for extra in ("", *candidate.extras)
+            ):
                 continue
             if req.url:
-                raise ResearchError(f"{candidate.name} declares a non-index dependency; use verified PyPI wheels")
+                raise ResearchError(
+                    f"{candidate.name} declares a non-index dependency; use verified PyPI wheels"
+                )
             deps.append(req)
         return deps
 
@@ -163,7 +178,9 @@ def unpack(blob, staging, existing, files, remaining):
                     raise ResearchError("Wheel needs an external installation layout")
                 relative = Path(*relative.parts[2:])
             if relative.name.endswith(".pth"):
-                raise ResearchError("Wheel needs a site startup file; workspace packages do not execute .pth files")
+                raise ResearchError(
+                    "Wheel needs a site startup file; workspace packages do not execute .pth files"
+                )
             if any((base / relative).exists() for base in existing):
                 raise ResearchError(f"Wheel file collides with an earlier batch: {relative}")
             target = staging / relative
@@ -193,19 +210,29 @@ def install(spec, workspace, journal, receipt):
         # The host must never follow a workspace-created link while inspecting
         # distribution metadata or comparing collisions with a prior batch.
         from .research_workspace import _tree_safe
+
         _tree_safe(vendor)
         solver = Wheels(journal, vendor)
         resolution = Resolver(solver, BaseReporter()).resolve([req], max_rounds=10000)
         files, packages = {}, []
         existing = list(vendor.glob("batch-*"))
         fetched = sum(r["body_bytes"] for r in receipt["requests"])
-        remaining = [min(shutil.disk_usage(workspace).free // 8, receipt["acquisition_budget_bytes"] - fetched)]
+        remaining = [
+            min(shutil.disk_usage(workspace).free // 8, receipt["acquisition_budget_bytes"] - fetched)
+        ]
         with tempfile.TemporaryDirectory(dir=journal.mailbox, prefix=".wheels-") as tmp:
             staging = Path(tmp) / "site"
             staging.mkdir()
             for name, c in sorted(resolution.mapping.items()):
-                packages.append({"name": name, "version": str(c.version), "source": c.url or "installed",
-                                 "wheel": c.filename, "sha256": c.sha256})
+                packages.append(
+                    {
+                        "name": name,
+                        "version": str(c.version),
+                        "source": c.url or "installed",
+                        "wheel": c.filename,
+                        "sha256": c.sha256,
+                    }
+                )
                 if c.url:
                     unpack(solver.blob(c), staging, existing, files, remaining)
             if files:
@@ -213,12 +240,20 @@ def install(spec, workspace, journal, receipt):
                 if batch.exists() or batch.is_symlink():
                     raise ResearchError("Package batch already exists")
                 staging.rename(batch)
-                receipt["workspace_files"] = {str(batch.relative_to(workspace) / key): checksum
-                                              for key, checksum in files.items()}
+                receipt["workspace_files"] = {
+                    str(batch.relative_to(workspace) / key): checksum for key, checksum in files.items()
+                }
         receipt["packages"] = packages
         detail = ", ".join(f"{p['name']}=={p['version']}" for p in packages)
-        return [{"url": f"https://pypi.org/project/{req.name}/", "title": "Workspace Python environment",
-                 "text": f"Available for ordinary imports in this workspace and frozen strategies: {detail}.",
-                 "retrieval_kind": "workspace_package"}]
+        return [
+            {
+                "url": f"https://pypi.org/project/{req.name}/",
+                "title": "Workspace Python environment",
+                "text": f"Available for ordinary imports in this workspace and frozen strategies: {detail}.",
+                "retrieval_kind": "workspace_package",
+            }
+        ]
     except (ResolutionError, ResolutionTooDeep, BadZipFile, KeyError) as exc:
-        raise ResearchError(f"Cannot resolve or install this package for the current Python runtime: {exc}") from exc
+        raise ResearchError(
+            f"Cannot resolve or install this package for the current Python runtime: {exc}"
+        ) from exc

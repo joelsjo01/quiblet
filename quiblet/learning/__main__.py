@@ -19,15 +19,25 @@ def main():
     for p in (start, check):
         p.add_argument("plan", type=Path)
     start.add_argument("output", type=Path)
-    start.add_argument("--append-jobs", action="store_true",
-                       help="Append jobs to a completed study without changing existing jobs or inputs")
-    start.add_argument("--allow-paid-teacher", action="store_true",
-                       help="Authorize hosted training calls under the configured, verified remaining budgets")
-    start.add_argument("--renew-teacher-terms", type=Path,
-                       help="Apply reviewed billing terms to unfinished hosted jobs in a registered study")
+    start.add_argument(
+        "--append-jobs",
+        action="store_true",
+        help="Append jobs to a completed study without changing existing jobs or inputs",
+    )
+    start.add_argument(
+        "--allow-paid-teacher",
+        action="store_true",
+        help="Authorize hosted training calls under the configured, verified remaining budgets",
+    )
+    start.add_argument(
+        "--renew-teacher-terms",
+        type=Path,
+        help="Apply reviewed billing terms to unfinished hosted jobs in a registered study",
+    )
     args = parser.parse_args()
     if args.action == "status":
         from .status import status
+
         print(json.dumps(status(args.output), indent=2))
         return
     plan = resolve(args.plan, resume=args.action == "run" and (args.output / "registration.json").exists())

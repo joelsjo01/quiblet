@@ -1,16 +1,22 @@
 """Fresh READ prompts from pinned wheels, paired with Natural Questions year lookups."""
+
+import json
+import random
+import re
 from collections import Counter, defaultdict
 from hashlib import sha256
 from itertools import islice
-import json
 from pathlib import Path
-import random
-import re
 from zipfile import ZipFile
 
 from quiblet.cases import read_json
-from tools import fetch_specialization as fetch, nq_guard, path_questions as paths, reading_guard, repair_actions
-
+from tools import (
+    fetch_specialization as fetch,
+    nq_guard,
+    path_questions as paths,
+    reading_guard,
+    repair_actions,
+)
 
 PINS = paths.PINS.with_name("smollm2_records.json")
 NQ = paths.BENCH / "nq-train_gold_info.json.gz"
@@ -18,7 +24,7 @@ SEED = 2026121803
 PACK = "records"
 GAIN = "repair"
 COPY_LOSS = 0
-YEAR_FLOOR = .65
+YEAR_FLOOR = 0.65
 MAX_TOKENS = 96
 SIZES = {"repair": 128, "copy": 128, "year": 300}
 RESERVE = {"repair": 32, "copy": 32, "year": 8}
@@ -31,7 +37,9 @@ def models():
 
 
 def retrieve():
-    paths.retrieve(models_manifest=fetch.MANIFEST, wheels_manifest=PINS, extra=[(NQ, nq_guard.NQ_URL, nq_guard.NQ)])
+    paths.retrieve(
+        models_manifest=fetch.MANIFEST, wheels_manifest=PINS, extra=[(NQ, nq_guard.NQ_URL, nq_guard.NQ)]
+    )
 
 
 def _modules(package, pin):
@@ -44,21 +52,33 @@ def _modules(package, pin):
             raise ValueError("Duplicate wheel entry")
         for name in sorted(names, key=lambda n: sha256(n.encode()).digest()):
             file = Path(name)
-            if (file.suffix != ".py" or len(name) > 39 or name != file.as_posix()
-                    or file.parts[0] != package or wheel.getinfo(name).file_size > 1_000_000
-                    or any(not p.isidentifier() or p.startswith(("_", "test", "conftest"))
-                           for p in file.with_suffix("").parts)):
+            if (
+                file.suffix != ".py"
+                or len(name) > 39
+                or name != file.as_posix()
+                or file.parts[0] != package
+                or wheel.getinfo(name).file_size > 1_000_000
+                or any(
+                    not p.isidentifier() or p.startswith(("_", "test", "conftest"))
+                    for p in file.with_suffix("").parts
+                )
+            ):
                 continue
             data = wheel.read(name)
             if obj := repair_actions.read_payload(name, data):
-                yield obj, dict(package=package, version=pin["version"], row=name, sha256=sha256(data).hexdigest())
+                yield (
+                    obj,
+                    dict(package=package, version=pin["version"], row=name, sha256=sha256(data).hexdigest()),
+                )
 
 
 def _records():
     excluded = set(read_json(paths.PINS)["wheels"])
-    excluded.update(p for names in repair_actions._PACKAGES.values() for p in names)
-    excluded.update("joblib tqdm dask sphinx plotnine flask click rich httpx jinja2 scipy sklearn "
-                    "setuptools huggingface_hub".split())
+    excluded.update(repair_actions.EXPOSED_PACKAGES)
+    excluded.update(
+        "joblib tqdm dask sphinx plotnine flask click rich httpx jinja2 scipy sklearn "
+        "setuptools huggingface_hub".split()
+    )
     excluded = {p.casefold().replace("-", "_") for p in excluded}
     groups, used = defaultdict(list), set()
     for package, pin in sorted(read_json(PINS)["wheels"].items()):
@@ -77,7 +97,8 @@ def _records():
             else:
                 prompt, target = repair_actions.repair_prompt(obj), obj
             groups[pin["panel"], pin["split"]].append(
-                dict(task="copy" if i % 2 else GAIN, prompt=prompt, expected=target, source=source))
+                dict(task="copy" if i % 2 else GAIN, prompt=prompt, expected=target, source=source)
+            )
     return groups
 
 
@@ -113,7 +134,7 @@ def panels():
                 raise ValueError("Unexpected panel size")
             rng.shuffle(group)
             slots = paths._slots(panel, split, pack=PACK, seed=SEED)
-            rows.extend(dict(r, family=k, id="item-" + k) for r, k in zip(group, slots))
+            rows.extend(dict(r, family=k, id="item-" + k) for r, k in zip(group, slots, strict=False))
         rng.shuffle(rows)
     all_rows = catalog["public"] + catalog["independent"]
     if buckets or any(len({r[k] for r in all_rows}) != len(all_rows) for k in ("id", "family", "prompt")):

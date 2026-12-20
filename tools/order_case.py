@@ -1,101 +1,44 @@
 """Measure order extraction, literal date preservation and cross-task interference."""
-import argparse
+
 from collections import Counter
-import json
-from pathlib import Path
-import shutil
-import tempfile
-import time
 
-from quiblet import investigator
-from quiblet.cases import digest, publish_json, read_json
-from quiblet.supervision import fingerprint
-from quiblet.team_investigator import ROOT, _sources as runtime_sources
-from tools import (arithmetic_screen, blend_demo, catalog_study, fetch_specialization as fetch,
-                   grade_orders, grade_records, nq_guard, order_models, order_questions as questions,
-                   order_tables, path_questions as paths, reading_guard, record_case, record_questions, table_guard)
+from tools import (
+    arithmetic_screen,
+    catalog_endpoints,
+    catalog_inputs,
+    fetch_specialization as fetch,
+    grade_orders,
+    nq_guard,
+    order_models,
+    order_questions as questions,
+    order_tables,
+    path_questions as paths,
+    reading_guard,
+    record_questions,
+    table_guard,
+)
 
-
-LABELS = dict(id="train-orders", kind="natural", family="qwen3", lineage="qwen3-06b",
-              mechanism="order-extraction-lora", split="train")
-MAX_TOKENS = 96
-FRACTIONS = (.25, .50, .75)
-GUARD = dict(role="guard", min_change=0, min_recovery=0, min_gain_retention=0,
-             max_loss=.15, min_updated_accuracy=.60)
-REGRESSION = dict(role="regression", min_change=.10, min_updated_accuracy=0,
-                  min_gain_retention=0, max_loss=.15, min_recovery=.30)
-CONTRACT = {"alpha": .05, "behaviors": {
-    "normalize": dict(role="gain", min_change=.10, min_updated_accuracy=.70,
-                      min_gain_retention=.70, max_loss=.25, min_recovery=0),
-    "literal": dict(REGRESSION, max_loss=0),
-    "year": REGRESSION,
-    "iso": GUARD,
-    "lookup": GUARD,
-}}
+LABELS = dict(
+    id="train-orders",
+    kind="natural",
+    family="qwen3",
+    lineage="qwen3-06b",
+    mechanism="order-extraction-lora",
+    split="train",
+)
+CONTRACT = catalog_inputs.contract(
+    "normalize", loss_limits={"literal": 0, "year": 0.15}, guard_floors={"iso": 0.60, "lookup": 0.60}
+)
 
 
 def retrieve():
     order_models.retrieve()
     for path, url, pin in (
-            (paths.SQUAD, reading_guard.SQUAD_URL, fetch.SQUAD),
-            (paths.WIKI, table_guard.WIKISQL_URL, {"bytes": 26164664, "sha256": table_guard.WIKISQL_SHA256}),
-            (record_questions.NQ, nq_guard.NQ_URL, nq_guard.NQ)):
-        if not path.exists() and not path.is_symlink():
-            path.parent.mkdir(parents=True, exist_ok=True)
-            with tempfile.TemporaryDirectory(dir=path.parent) as tmp:
-                stage = Path(tmp) / path.name
-                fetch._download(url, stage, pin)
-                path.hardlink_to(stage)
-        fetch._verify(path, pin)
-
-
-def _sources():
-    files = [Path(__file__), order_models.PINS, order_models.BASE_PINS, blend_demo.CONFIG,
-             *ROOT.glob("requirements*.lock")]
-    files.extend(Path(m.__file__) for m in (
-        arithmetic_screen, blend_demo, catalog_study, fetch, grade_orders, grade_records, nq_guard,
-        order_models, questions, order_tables, paths, reading_guard, record_case, record_questions, table_guard))
-    return {**runtime_sources(), **{str(p.relative_to(ROOT)): digest(p) for p in files}}
-
-
-def _inputs(root):
-    return {str(p.relative_to(root)): digest(p) for name in ("models", "catalog-public", "catalog-independent")
-            for p in (root / name).rglob("*") if p.is_file()}
-
-
-def register(output):
-    start = time.monotonic()
-    if output.exists():
-        raise FileExistsError(output)
-    sources = _sources()
-    data = questions.panels()
-    investigator.verify_model(investigator.BONSAI_DIRECTORY, read_json(blend_demo.CONFIG)["models"]["qwen"])
-    output.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=output.parent) as tmp:
-        stage = Path(tmp) / "registered"
-        tokens = order_models.stage(stage, data["public"] + data["independent"])
-        prompts = {}
-        for name, rows in data.items():
-            prompts[name] = fingerprint({r["id"]: tokens[r["id"]] for r in rows})
-            catalog = stage / f"catalog-{name}"
-            pack = catalog / "pack"
-            pack.mkdir(parents=True)
-            shutil.copyfile(grade_orders.__file__, pack / "grading.py")
-            (pack / "inputs.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
-            role = {"discovery": True} if name == "public" else {"learning_split": "train"}
-            publish_json(catalog / "profile.json", {
-                **role, "models": {r: str(output / "models" / r) for r in ("original", "updated")},
-                "primary": ["normalize", "literal", "year"], "template_date": order_models.DATE,
-                "packs": {questions.PACK: {"path": "pack", "max_tokens": MAX_TOKENS, "require_stop": True}}})
-        if _sources() != sources:
-            raise ValueError("Study sources changed during registration")
-        publish_json(stage / "registration.json", {
-            "version": 1, "seed": questions.SEED, "labels": LABELS, "sizes": questions.SIZES,
-            "reserve": questions.RESERVE, "contract": CONTRACT, "max_stable_damage": record_case.STABLE_LIMIT,
-            "reference_fractions": FRACTIONS, "prompts": prompts, "sources": sources, "inputs": _inputs(stage),
-            "demonstrations": {str(f): blend_demo.teaching_plan(LABELS["id"], f) for f in FRACTIONS},
-            "preparation_seconds": time.monotonic() - start})
-        stage.rename(output)
+        (paths.SQUAD, reading_guard.SQUAD_URL, fetch.SQUAD),
+        (paths.WIKI, table_guard.WIKISQL_URL, {"bytes": 26164664, "sha256": table_guard.WIKISQL_SHA256}),
+        (record_questions.NQ, nq_guard.NQ_URL, nq_guard.NQ),
+    ):
+        fetch.fetch_file(path, url, pin)
 
 
 def _group(row):
@@ -108,8 +51,8 @@ def _group(row):
 
 
 def qualify(session, prompt_hash):
-    rows = list(record_case._records(session, prompt_hash, grade_orders.grade))
-    result = record_case.summarize(rows, questions.SIZES, CONTRACT, _group)
+    rows = list(catalog_endpoints.records(session, prompt_hash, grade_orders.grade))
+    result = catalog_endpoints.summarize(rows, questions.SIZES, CONTRACT, _group)
     # Sensitivity diagnostics only. Never feed these secondary counts to the scorer.
     details = Counter()
     for row, original, updated in rows:
@@ -127,21 +70,35 @@ def qualify(session, prompt_hash):
     return {**result, "diagnostic_counts": details}
 
 
+STUDY = catalog_inputs.Study(
+    labels=LABELS,
+    rules=CONTRACT,
+    pack=questions.PACK,
+    grader=grade_orders,
+    max_tokens=96,
+    seed=questions.SEED,
+    sizes=questions.SIZES,
+    reserve=questions.RESERVE,
+    panels=questions.panels,
+    retrieve=retrieve,
+    stage_models=order_models.stage,
+    qualify=qualify,
+    dependencies=(
+        __file__,
+        arithmetic_screen,
+        nq_guard,
+        order_models,
+        order_models.PINS,
+        order_models.BASE_PINS,
+        questions,
+        order_tables,
+        paths,
+        reading_guard,
+        record_questions,
+        table_guard,
+    ),
+)
+
+
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("fetch", "register", "run"))
-    parser.add_argument("directory", nargs="?", type=Path)
-    parser.add_argument("--registration-sha256")
-    args = parser.parse_args()
-    if args.action == "fetch":
-        retrieve()
-    elif not args.directory:
-        parser.error("Expected an output directory")
-    elif args.action == "register":
-        register(args.directory.resolve())
-        print(digest(args.directory / "registration.json"))
-    elif not args.registration_sha256:
-        parser.error("run needs --registration-sha256 from register")
-    else:
-        print(json.dumps(catalog_study.execute(args.directory.resolve(), args.registration_sha256,
-                                               sources=_sources, inputs=_inputs, qualify=qualify), indent=2))
+    catalog_inputs.main(__doc__, STUDY)

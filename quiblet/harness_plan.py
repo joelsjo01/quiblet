@@ -1,8 +1,8 @@
 """Resolve a development comparison into immutable inputs and a balanced schedule."""
 
+import re
 from copy import deepcopy
 from pathlib import Path
-import re
 
 from . import harness_assessment, investigator as gen
 from .learning import validate_sampling
@@ -22,27 +22,46 @@ def opening_pilot(directory):
     if private.get("models") != TACTLM_ENDPOINTS or "screen" not in private:
         raise ValueError("Use the registered TactLM screen in the original order")
     return {
-        "version": 1, "assignment": "guided", "seeds": [121, 232, 343],
-        "max_turns": 8, "wall_seconds": 4500,
+        "version": 1,
+        "assignment": "guided",
+        "seeds": [121, 232, 343],
+        "max_turns": 8,
+        "wall_seconds": 4500,
         "arms": {"current": {}, "program_first": {"opening": "program_first"}},
-        "cases": [{"id": "tactlm", "kind": "natural", "family": "qwen2",
-                   "lineage": "tactlm-qwen05b", "mechanism": "specialization",
-                   "split": "development", "directory": str(directory),
-                   "private_sha256": gen.sha(directory / "private.json")}],
+        "cases": [
+            {
+                "id": "tactlm",
+                "kind": "natural",
+                "family": "qwen2",
+                "lineage": "tactlm-qwen05b",
+                "mechanism": "specialization",
+                "split": "development",
+                "directory": str(directory),
+                "private_sha256": gen.sha(directory / "private.json"),
+            }
+        ],
     }
 
 
 def day_run(directory):
     """One public development start, bounded by elapsed time and normal stop rules."""
-    return {**opening_pilot(directory), "seeds": [121], "wall_seconds": 24 * 60 * 60,
-            "max_turns": None, "arms": {"workspace": {"opening": "workspace", "memory": "compact"}}}
+    return {
+        **opening_pilot(directory),
+        "seeds": [121],
+        "wall_seconds": 24 * 60 * 60,
+        "max_turns": None,
+        "arms": {"workspace": {"opening": "workspace", "memory": "compact"}},
+    }
 
 
 def _config(base, plan, options):
     config = deepcopy(base)
     actions = plan.get("prefix", [])
-    config.update(learning_offline=True, repair_assignment=plan["assignment"] == "guided",
-                  reasoning_effort=options["reasoning"])
+    config.update(
+        learning_offline=True,
+        repair_assignment=plan["assignment"] == "guided",
+        reasoning_effort=options["reasoning"],
+    )
     if options["max_turns"] is None:
         config.pop("learning_max_turns", None)
         # All arms see the same page size. Explicit read lengths still take precedence.
@@ -51,8 +70,9 @@ def _config(base, plan, options):
         # Registered turn-limited pilots used the original 12,000-character default.
         config.pop("read_page_characters", None)
         config["learning_max_turns"] = options["max_turns"] + len(actions)
-    config["supervision"].update(wall_seconds=plan["wall_seconds"],
-                                 rationale="Identical elapsed allowance per frozen investigation.")
+    config["supervision"].update(
+        wall_seconds=plan["wall_seconds"], rationale="Identical elapsed allowance per frozen investigation."
+    )
     team = config["team"]
     # "current" in these historical plans denotes the pre-workspace control.
     team.pop("opening", None)
@@ -84,22 +104,34 @@ def _arms(plan, base):
     settings, configs = {}, {}
     defaults = {**DEFAULT_ARM, "max_turns": plan["max_turns"]}
     for name, changes in arms.items():
-        if (not isinstance(name, str) or not _NAME.fullmatch(name) or not isinstance(changes, dict)
-                or set(changes) - defaults.keys() or name.casefold() in settings):
+        if (
+            not isinstance(name, str)
+            or not _NAME.fullmatch(name)
+            or not isinstance(changes, dict)
+            or set(changes) - defaults.keys()
+            or name.casefold() in settings
+        ):
             raise ValueError("Expected distinct simple arm names and declared changes")
         options = {**defaults, **changes}
-        if "max_turns" in changes and (timed or diagnostic or type(options["max_turns"]) is not int
-                                      or not 1 <= options["max_turns"] <= plan["max_turns"]):
+        if "max_turns" in changes and (
+            timed
+            or diagnostic
+            or type(options["max_turns"]) is not int
+            or not 1 <= options["max_turns"] <= plan["max_turns"]
+        ):
             raise ValueError("Only autonomous arms may reduce the decision ceiling")
-        if (options["memory"] not in ("current", "compact", "detailed")
-                or options["reasoning"] not in ("xhigh", "medium")
-                or options in settings.values()):
+        if (
+            options["memory"] not in ("current", "compact", "detailed")
+            or options["reasoning"] not in ("xhigh", "medium")
+            or options in settings.values()
+        ):
             raise ValueError("Invalid or repeated harness configuration")
         settings[name.casefold()] = options
         configs[name] = _config(base, plan, options)
     first = next(iter(configs.values()))
     if diagnostic:
         from .harness_diagnostics import validate_actions
+
         if any(c != first for c in configs.values()) or len(plan["cases"]) != 1:
             raise ValueError("An assisted comparison shares one case and varies only test memory")
         validate_actions(plan["prefix"], first)
@@ -112,10 +144,15 @@ def _cases(plan):
         raise ValueError("Supply at least one development case")
     ids, scopes = set(), {}
     for case in cases:
-        if (not isinstance(case, dict) or not LABELS <= case.keys()
-                or not all(isinstance(case[k], str) and case[k].strip() for k in LABELS)
-                or not _NAME.fullmatch(case["id"]) or case["id"].casefold() in ids
-                or case["split"] != "development" or case["kind"] not in ("natural", "constructed")):
+        if (
+            not isinstance(case, dict)
+            or not LABELS <= case.keys()
+            or not all(isinstance(case[k], str) and case[k].strip() for k in LABELS)
+            or not _NAME.fullmatch(case["id"])
+            or case["id"].casefold() in ids
+            or case["split"] != "development"
+            or case["kind"] not in ("natural", "constructed")
+        ):
             raise ValueError("Use unique, labeled development cases only")
         ids.add(case["id"].casefold())
         scope, _ = harness_assessment.require_case(case)
@@ -140,17 +177,26 @@ def schedule(plan):
 
 def resolve(plan):
     keys = {"version", "assignment", "cases", "arms", "seeds", "max_turns", "wall_seconds"}
-    if (not isinstance(plan, dict) or not keys <= plan.keys() <= keys | {"rebuild_after_test", "prefix"}
-            or type(plan["version"]) is not int or plan["version"] != 1
-            or plan["assignment"] not in ("guided", "neutral")
-            or type(plan.get("rebuild_after_test", False)) is not bool):
+    if (
+        not isinstance(plan, dict)
+        or not keys <= plan.keys() <= keys | {"rebuild_after_test", "prefix"}
+        or type(plan["version"]) is not int
+        or plan["version"] != 1
+        or plan["assignment"] not in ("guided", "neutral")
+        or type(plan.get("rebuild_after_test", False)) is not bool
+    ):
         raise ValueError("Expected a version 1 frozen harness plan")
     seeds, turns, seconds = plan["seeds"], plan["max_turns"], plan["wall_seconds"]
-    if (not isinstance(seeds, list) or not seeds
-            or any(type(s) is not int or not 0 <= s < 2**32 for s in seeds)
-            or len(set(seeds)) != len(seeds)
-            or type(seconds) is not int or not 0 < seconds < 2**32
-            or turns is not None and (type(turns) is not int or not 0 < turns < 2**32)):
+    if (
+        not isinstance(seeds, list)
+        or not seeds
+        or any(type(s) is not int or not 0 <= s < 2**32 for s in seeds)
+        or len(set(seeds)) != len(seeds)
+        or type(seconds) is not int
+        or not 0 < seconds < 2**32
+        or turns is not None
+        and (type(turns) is not int or not 0 < turns < 2**32)
+    ):
         raise ValueError("Expected distinct sampling seeds and positive integer budgets")
     base = gen.read(CONFIG)
     configs = _arms(plan, base)
@@ -164,6 +210,13 @@ def resolve(plan):
     tools = {fingerprint(team_tools(config=c)) for c in configs.values()}
     if len(tools) != 1:
         raise ValueError("A frozen harness comparison cannot change tools")
-    return {"plan": plan, "model": str(MODEL), "model_sha256": digest,
-            "sources": _sources(), "configs": configs, "tools_sha256": tools.pop(),
-            "scopes": scopes, "schedule": schedule(plan)}
+    return {
+        "plan": plan,
+        "model": str(MODEL),
+        "model_sha256": digest,
+        "sources": _sources(),
+        "configs": configs,
+        "tools_sha256": tools.pop(),
+        "scopes": scopes,
+        "schedule": schedule(plan),
+    }

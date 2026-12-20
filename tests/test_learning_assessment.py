@@ -1,52 +1,40 @@
 """Verify percentages against direct paired counts and an actual generative repair."""
+
+import platform
 from functools import partial
 from pathlib import Path
-import platform
 
 import pytest
 from transformers import AutoTokenizer
 
 from learning_fixture import REPAIR, scripted_episode, training_plan
-from test_causal_evaluation import suite_data
-from test_solo import call, generate
 from quiblet import investigator, overnight, team_investigator
 from quiblet.cases import read_json, write_json
 from quiblet.learning.assessment import assess_attempt, score_outcomes
 from quiblet.learning.cases import get_case
-
-
-def grades(recovered=24, gains_kept=24, stable_losses=0):
-    return [{"id": f"{kind}-{i}", "family": f"{kind}-{i}", "behavior": kind,
-             "reference": kind != "gain", "updated": kind != "regression",
-             "proposed": {"gain": i < gains_kept, "regression": i < recovered, "guard": i >= stable_losses}[kind]}
-            for kind in ("regression", "gain", "guard") for i in range(24)]
-
-
-def rules():
-    contract = suite_data()["contract"]
-    contract["behaviors"]["guard"] = {**contract["behaviors"]["regression"], "role": "guard", "min_recovery": 0.}
-    return contract
+from quiblet_fixtures.outcomes import grades, rules
+from quiblet_fixtures.student import call, generate
 
 
 def test_outcome_controls_and_ambiguous_measurements():
     def score(data):
-        return score_outcomes(data, rules(), max_stable_damage=0.)
-    assert score(grades())["reward"] == 1.
-    assert score(grades())["success"]
-    assert score(grades(recovered=0))["reward"] == 0.
-    assert score(grades(gains_kept=0))["reward"] == 0.
-    assert score(grades(stable_losses=1))["reward"] == 0.
-    assert score(grades(recovered=12))["reward"] == .75
-    assert score(grades(recovered=1))["reward"] == 1 / 48
-    assert not score(grades(recovered=1))["success"]
-    assert score(grades()[:48])["reward"] is None
+        return score_outcomes(data, rules(), max_stable_damage=0.0)
+
+    complete = score(grades())
+    assert complete["reward"] == 1.0 and complete["success"]
+    assert score(grades(recovered=0))["reward"] == 0.0
+    assert score(grades(gains_kept=0))["reward"] == 0.0
+    assert score(grades(stable_losses=1))["reward"] == 0.0
+    assert score(grades(recovered=12))["reward"] == 0.75
+    minimal = score(grades(recovered=1))
+    assert minimal["reward"] == 1 / 48 and not minimal["success"]
     outcome = score(grades(stable_losses=2, gains_kept=22))
     assert outcome["families"]["damaged"] == 2
     assert outcome["families"]["newly_wrong"] == 4
     rows = grades()
     rows.append({**rows[1], "id": "variant", "proposed": False})
-    assert score(rows)["families"]["recovered"] == 23
-    assert score(rows)["items"]["recovered"] == 24
+    variant = score(rows)
+    assert variant["families"]["recovered"] == 23 and variant["items"]["recovered"] == 24
     rows.append(rows[1])
     with pytest.raises(ValueError, match="duplicate"):
         score(rows)
@@ -54,41 +42,78 @@ def test_outcome_controls_and_ambiguous_measurements():
         score_outcomes(grades(), rules(), max_stable_damage=float("nan"))
 
 
+def test_selective_repair_ranks_ahead_of_better_product_missing_recovery_bound():
+    # With 24 losses the recovery lower bound passes at ten repairs. Retaining
+    # more gains can lift raw utility without crossing that recovery threshold.
+    contract = rules()
+    contract["behaviors"]["gain"]["max_loss"] = 0.4
+    passed = score_outcomes(grades(10, 21), contract, max_stable_damage=0.0)
+    partial = score_outcomes(grades(9, 24), contract, max_stable_damage=0.0)
+    assert passed["success"] and not partial["success"]
+    assert partial["checks"]["regression/recovery"] != "pass"
+    assert passed["objective"]["utility"] < partial["objective"]["utility"]
+    assert passed["reward"] > 0.5 > partial["reward"] > 0.0
+
+
 def test_continuous_guards_and_critical_loss_cannot_be_bought_by_recovery():
     contract = rules()
-    contract["behaviors"]["guard"]["max_loss"] = 1.
+    contract["behaviors"]["guard"]["max_loss"] = 1.0
     rows = grades(stable_losses=1)
-    assert score_outcomes(rows, contract, max_stable_damage=1.)["reward"] == (1 + 23 / 24) / 2
+    assert score_outcomes(rows, contract, max_stable_damage=1.0)["reward"] == (1 + 23 / 24) / 2
     rows[-24]["critical"] = True
-    assert score_outcomes(rows, contract, max_stable_damage=1.)["reward"] == 0.
-    contract["behaviors"]["translation"] = {"role": "guard", "metric": "chrf", "max_drop": .05}
-    data = grades() + [{"behavior": "translation", "id": "a", "family": "translation", "metric": "chrf",
-                        "reference": .8, "updated": .9, "proposed": .8}]
-    result = score_outcomes(data, contract, max_stable_damage=0.)
+    assert score_outcomes(rows, contract, max_stable_damage=1.0)["reward"] == 0.0
+    contract["behaviors"]["translation"] = {"role": "guard", "metric": "chrf", "max_drop": 0.05}
+    data = grades() + [
+        {
+            "behavior": "translation",
+            "id": "a",
+            "family": "translation",
+            "metric": "chrf",
+            "reference": 0.8,
+            "updated": 0.9,
+            "proposed": 0.8,
+        }
+    ]
+    result = score_outcomes(data, contract, max_stable_damage=0.0)
     assert result["checks"]["translation/guard"] == "fail"
-    assert result["reward"] == 0.
+    assert result["reward"] == 0.0
+
+
+def _outcome(key, behavior, *, reference, updated, proposed=True):
+    return dict(
+        id=key, family=key, behavior=behavior, reference=reference, updated=updated, proposed=proposed
+    )
 
 
 def test_guard_recovery_cannot_outweigh_the_declared_repair():
     # A large guard can have more tolerated losses than all declared losses.
     contract = rules()
-    contract["behaviors"]["guard"]["max_loss"] = .1
+    contract["behaviors"]["guard"]["max_loss"] = 0.1
 
     def score(fix):
         rows = grades(recovered=24 if fix == "regression" else 0)[:48]
-        for i in range(530):
-            rows.append({"id": str(i), "family": str(i), "behavior": "guard", "reference": True,
-                         "updated": i < 500, "proposed": i < 500 or fix == "guard"})
-        return score_outcomes(rows, contract, max_stable_damage=0.)
+        rows.extend(
+            _outcome(str(i), "guard", reference=True, updated=i < 500, proposed=i < 500 or fix == "guard")
+            for i in range(530)
+        )
+        return score_outcomes(rows, contract, max_stable_damage=0.0)
 
     guard, repair = score("guard"), score("regression")
     assert guard["families"]["R"] == 30 / 54 > 24 / 54 == repair["families"]["R"]
-    assert guard["reward"] == 0. and not guard["success"]
-    assert repair["reward"] == 1. and repair["success"]
+    assert guard["reward"] == 0.0 and not guard["success"]
+    assert repair["reward"] == 1.0 and repair["success"]
     assert repair["objective"] == {
-        "formula": "R_regression * G_gain * (1 - D_all)", "utility": 1.,
-        "lost": 24, "recovered": 24, "R": 1., "gains": 24, "retained": 24, "G": 1.,
-        "stable": 500, "damaged": 0, "D": 0.,
+        "formula": "R_regression * G_gain * (1 - D_all)",
+        "utility": 1.0,
+        "lost": 24,
+        "recovered": 24,
+        "R": 1.0,
+        "gains": 24,
+        "retained": 24,
+        "G": 1.0,
+        "stable": 500,
+        "damaged": 0,
+        "D": 0.0,
     }
 
 
@@ -97,22 +122,20 @@ def test_objective_pools_declared_families_once_and_counts_damage_everywhere():
     behaviors = contract["behaviors"]
     rows = grades()
     for role in ("gain", "regression"):
-        behaviors[role + "_b"] = behaviors[role].copy()
-        behaviors[role]["max_loss"] = 1.
-        if role == "gain":
-            behaviors[role + "_b"]["max_loss"] = 1.
+        second = role + "_b"
+        behaviors[role]["max_loss"] = 1.0
+        behaviors[second] = dict(behaviors[role], max_loss=1.0 if role == "gain" else 0.0)
         # A family spans two related tasks. Both variants must pass.
-        rows.append({**next(r for r in rows if r["behavior"] == role),
-                     "id": role + "-variant", "behavior": role + "_b", "proposed": False})
-        rows.extend({"id": role + str(i), "family": role + str(i), "behavior": role + "_b",
-                     "reference": role == "regression", "updated": role == "gain", "proposed": True}
-                    for i in range(24))
-        rows.append({"id": role + "-stable", "family": role + "-stable", "behavior": role,
-                     "reference": True, "updated": True, "proposed": False})
+        first = next(r for r in rows if r["behavior"] == role)
+        rows.append(dict(first, id=role + "-variant", behavior=second, proposed=False))
+        rows.extend(
+            _outcome(role + str(i), second, reference=role == "regression", updated=role == "gain")
+            for i in range(24)
+        )
+        rows.append(_outcome(role + "-stable", role, reference=True, updated=True, proposed=False))
     # An incidental gain in a guard cannot dilute loss of a declared gain.
-    rows.append({"id": "extra", "family": "extra", "behavior": "guard",
-                 "reference": False, "updated": True, "proposed": True})
-    score = score_outcomes(rows, contract, max_stable_damage=.1)
+    rows.append(_outcome("extra", "guard", reference=False, updated=True))
+    score = score_outcomes(rows, contract, max_stable_damage=0.1)
     assert score["objective"]["R"] == score["objective"]["G"] == 47 / 48
     assert score["objective"]["D"] == 2 / 26
     assert score["families"]["G"] == 48 / 49
@@ -124,9 +147,8 @@ def test_objective_pools_declared_families_once_and_counts_damage_everywhere():
 def test_missing_declared_evidence_is_inconclusive(missing, component):
     rows = [r for r in grades() if r["behavior"] != missing]
     if missing != "guard":
-        rows.append({"id": "extra", "family": "extra", "behavior": "guard",
-                     "reference": missing == "regression", "updated": missing == "gain", "proposed": True})
-    score = score_outcomes(rows, rules(), max_stable_damage=0.)
+        rows.append(_outcome("extra", "guard", reference=missing == "regression", updated=missing == "gain"))
+    score = score_outcomes(rows, rules(), max_stable_damage=0.0)
     assert score["objective"][component] is None
     assert score["status"] == "inconclusive" and score["reward"] is None
 
@@ -148,16 +170,26 @@ def test_benchmark_rejection_is_correctable_but_worker_outage_invalidates_attemp
     from quiblet.learning import branches
     from quiblet.learning.rollout import Episode
 
-    session, case, record = run_fixture(tmp_path, monkeypatch, [
-        call("write", path="bad.safetensors", content="Malformed"),
-        call("benchmark", patch="workspace:bad.safetensors"),
-        call("benchmark", patch="missing.safetensors"), call("stop", reason="No repair")])
+    case = get_case(training_plan(tmp_path), "fixture")
+    session, record = scripted_episode(
+        tmp_path,
+        monkeypatch,
+        case,
+        [
+            call("write", path="bad.safetensors", content="Malformed"),
+            call("benchmark", patch="workspace:bad.safetensors"),
+            call("benchmark", patch="missing.safetensors"),
+            call("stop", reason="No repair"),
+        ],
+    )
     folder = session / "benchmarks/1"
     assert read_json(folder / "error.json")["invalid_input"]
     assert record["turns"][1]["observations"][0]["type"] == "action_error"
     assert not (session / "benchmarks/2").exists()
     result = assess_attempt(session, case, tmp_path / "grade")
-    assert result["status"] == "failed" and result["reward"] == 0.
+    assert result["status"] == "failed" and result["reason"] == "model_stop"
+    assert result["actor"] == "student" and result["student_only"]
+    assert result["reward"] == 0.0 and not result["submitted"] and not result["eligible_for_rl"]
 
     # An error observation alone is insufficient to identify a student mistake.
     path = folder / "result.process.json"
@@ -175,13 +207,19 @@ def test_benchmark_rejection_is_correctable_but_worker_outage_invalidates_attemp
 
 @pytest.mark.skipif(platform.system() != "Darwin", reason="Production execution sandbox needs macOS")
 def test_real_private_grade_and_session_integrity(tmp_path, monkeypatch):
-    session, case, record = run_fixture(tmp_path, monkeypatch, [
-        call("write", path="repair.py", content=REPAIR),
-        call("test", strategy="repair.py", limit=2), call("finish", test=0)])
+    session, case, record = run_fixture(
+        tmp_path,
+        monkeypatch,
+        [
+            call("write", path="repair.py", content=REPAIR),
+            call("test", strategy="repair.py", limit=2),
+            call("finish", test=0),
+        ],
+    )
     out = tmp_path / "grade"
     result = assess_attempt(session / "session.json", case, out)
     assert result["status"] == "graded", result
-    assert result["success"] and result["replayed"] and result["reward"] == 1.
+    assert result["success"] and result["replayed"] and result["reward"] == 1.0
     assert result["families"]["recovered"] == result["families"]["retained"] == 24
     assert all(r["id"].startswith("independent") for r in read_json(out / "evidence.json")["rows"])
     assert read_json(out / "assessment.json") == result
@@ -193,17 +231,31 @@ def test_real_private_grade_and_session_integrity(tmp_path, monkeypatch):
 
 def test_teacher_or_operator_prefix_is_never_an_unaided_start():
     from quiblet.learning.assessment import _attribution
+
     policy = {"sha256": "1" * 64}
-    meta = {"actor": "student", "policy": policy, "capture": True, "arm_seed": 1, "start_turn": 1, "state": "2" * 64}
+    meta = {
+        "actor": "student",
+        "policy": policy,
+        "capture": True,
+        "arm_seed": 1,
+        "start_turn": 1,
+        "state": "2" * 64,
+    }
     call = {"learning": {"policy": policy, "capture": True}}
     record = {"learning": meta, "generations": [call, call], "interruptions": []}
     assert _attribution(record)["student_only"]
-    for field in ({"generations": [{"teacher": {}}, call]}, {"interruptions": [{"reason": "host_interrupt"}]},
-                  {"learning": {**meta, "actor": "teacher"}}):
+    for field in (
+        {"generations": [{"teacher": {}}, call]},
+        {"interruptions": [{"reason": "host_interrupt"}]},
+        {"learning": {**meta, "actor": "teacher"}},
+    ):
         provenance = _attribution({**record, **field})
         assert provenance["assisted"] and not provenance["student_only"]
-    for field in ({"generations": [call]}, {"generations": [call, {}]},
-                  {"learning": {**meta, "policy": {"sha256": "3" * 64}}}):
+    for field in (
+        {"generations": [call]},
+        {"generations": [call, {}]},
+        {"learning": {**meta, "policy": {"sha256": "3" * 64}}},
+    ):
         assert not _attribution({**record, **field})["student_only"]
 
 
@@ -212,12 +264,12 @@ def test_family_count_not_variant_count_decides_qualification():
     for r in rows:
         if r["behavior"] == "gain":
             r["family"] = "one-source"
-    score = score_outcomes(rows, rules(), max_stable_damage=0.)
+    score = score_outcomes(rows, rules(), max_stable_damage=0.0)
     assert score["status"] == "inconclusive" and score["reward"] is None
     assert score["families"]["gains"] == 1 and score["items"]["gains"] == 24
     rows[0]["family"] = "one-source"
     with pytest.raises(ValueError, match="family"):
-        score_outcomes(rows, rules(), max_stable_damage=0.)
+        score_outcomes(rows, rules(), max_stable_damage=0.0)
 
 
 @pytest.mark.parametrize("changed", ["registration", "evidence", "neither"])
@@ -230,7 +282,9 @@ def test_independent_worker_report_is_bound_to_registration_and_evidence(tmp_pat
         registration, checksum = command[-2:]
         evidence = tmp_path / "evidence.json"
         write_json(evidence, {"rows": [1]})
-        write_json(report, {"measurement_sha256": checksum, "evidence_sha256": digest(evidence), "reward": 1.})
+        write_json(
+            report, {"measurement_sha256": checksum, "evidence_sha256": digest(evidence), "reward": 1.0}
+        )
         if changed != "neither":
             write_json(registration if changed == "registration" else evidence, {})
         return {"status": "ok"}
@@ -239,17 +293,7 @@ def test_independent_worker_report_is_bound_to_registration_and_evidence(tmp_pat
     patch = tmp_path / "patch.safetensors"
     patch.write_bytes(b"fixture")
     if changed == "neither":
-        assert _check_weights({}, patch, tmp_path, None)["reward"] == 1.
+        assert _check_weights({}, patch, tmp_path, None)["reward"] == 1.0
     else:
         with pytest.raises(ValueError, match="measurement or evidence changed"):
             _check_weights({}, patch, tmp_path, None)
-
-
-@pytest.mark.skipif(platform.system() != "Darwin", reason="Production execution sandbox needs macOS")
-def test_stopping_does_not_count_as_submitting_unchanged_weights(tmp_path, monkeypatch):
-    case = get_case(training_plan(tmp_path), "fixture")
-    session, _ = scripted_episode(tmp_path, monkeypatch, case, [call("stop", reason="No repair")])
-    result = assess_attempt(session, case, tmp_path / "grade")
-    assert result["status"] == "failed" and result["reason"] == "model_stop"
-    assert result["actor"] == "student" and result["student_only"]
-    assert result["reward"] == 0. and not result["submitted"] and not result["eligible_for_rl"]

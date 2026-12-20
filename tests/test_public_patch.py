@@ -11,7 +11,6 @@ from quiblet.cases import digest, read_json, write_json
 from quiblet.causal_lab import ResearchCase
 from quiblet.public_patch import run_patch_benchmark
 from quiblet.supervision import ControlledInterrupt, ExecutionControl
-from test_patch_benchmark import public_case  # noqa: F401
 
 
 @pytest.fixture
@@ -27,10 +26,21 @@ def trial(public_case, tmp_path):
                 row.update(behavior="classification", check={"kind": "exact", "answers": ["1"]})
         write_json(bundle / f"{split}.json", rows)
     info = read_json(bundle / "case.json")
-    info.update(version=1, parameters={"lm_head.weight": {"shape": list(parameter.shape),
-                "bytes": parameter.nbytes, "dtype": str(parameter.dtype)}},
-                files={p.relative_to(bundle).as_posix(): digest(p) for p in bundle.rglob("*")
-                       if p.is_file() and p.name != "case.json"})
+    info.update(
+        version=1,
+        parameters={
+            "lm_head.weight": {
+                "shape": list(parameter.shape),
+                "bytes": parameter.nbytes,
+                "dtype": str(parameter.dtype),
+            }
+        },
+        files={
+            p.relative_to(bundle).as_posix(): digest(p)
+            for p in bundle.rglob("*")
+            if p.is_file() and p.name != "case.json"
+        },
+    )
     write_json(bundle / "case.json", info)
     workspace = tmp_path / "workspace"
     workspace.mkdir()
@@ -39,8 +49,14 @@ def trial(public_case, tmp_path):
 
     def run(ordinal, control=None, **options):
         output = tmp_path / "host" / str(ordinal)
-        return run_patch_benchmark(bundle, workspace, {"action": "benchmark", "patch": patch.name, **options},
-                                   output, interpreter=sys.executable, control=control or ExecutionControl())
+        return run_patch_benchmark(
+            bundle,
+            workspace,
+            {"action": "benchmark", "patch": patch.name, **options},
+            output,
+            interpreter=sys.executable,
+            control=control or ExecutionControl(),
+        )
 
     return run, bundle, workspace, patch
 
@@ -137,10 +153,13 @@ def test_public_benchmark_memory_ceiling_includes_inference_child(tmp_path):
     from quiblet.research_investigator import controlled_process
 
     child = "import time; data = bytearray(80 * 1024**2); time.sleep(2)"
-    wrapper = ("import subprocess, sys; "
-               f"subprocess.run([sys.executable, '-I', '-S', '-c', {child!r}], check=True)")
+    wrapper = (
+        f"import subprocess, sys; subprocess.run([sys.executable, '-I', '-S', '-c', {child!r}], check=True)"
+    )
     command = [sys.executable, "-I", "-S", "-c", wrapper]
-    result = controlled_process(command, tmp_path / "host.json", control=ExecutionControl(), rss_limit_bytes=64 << 20)
+    result = controlled_process(
+        command, tmp_path / "host.json", control=ExecutionControl(), rss_limit_bytes=64 << 20
+    )
     assert result["status"] == "memory_exceeded" and result["returncode"] != 0
     assert result["rss_scope"] == "process_group"
     assert result["peak_rss_bytes_observed"] > result["rss_limit_bytes"]

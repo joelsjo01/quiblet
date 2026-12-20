@@ -1,14 +1,11 @@
 """Launch a solo Bonsai investigation and independently check its selected repair."""
 
 import argparse
-from contextlib import contextmanager
-from datetime import datetime, timezone
 import fcntl
 import importlib
 import json
 import math
 import os
-from pathlib import Path
 import signal
 import subprocess
 import sys
@@ -17,13 +14,13 @@ import threading
 import time
 import traceback
 import uuid
+from contextlib import ExitStack, contextmanager
+from datetime import datetime, timezone
+from pathlib import Path
 
-from . import investigator as gen
-from . import research_evaluation as evaluation
-from . import team_investigator as team
+from . import investigator as gen, research_evaluation as evaluation, team_investigator as team
 from .causal_case import case_paths, qualify_case
 from .supervision import ControlledInterrupt, ExecutionControl
-
 
 ROOT = Path(__file__).resolve().parents[1]
 COLD_CONFIG = ROOT / "configs/investigator_bonsai_from_scratch.json"
@@ -54,9 +51,11 @@ def describe_session(record):
     if record is None:
         return "Preparing the investigation"
     pending = record.get("pending") or {}
-    return (f"{record.get('phase', 'unknown')}, {pending.get('operation', 'between turns')}. "
-            f"{len(record.get('turns', []))} turns, {len(record.get('commands', []))} executions, "
-            f"{len(record.get('tests', []))} strategy tests.")
+    return (
+        f"{record.get('phase', 'unknown')}, {pending.get('operation', 'between turns')}. "
+        f"{len(record.get('turns', []))} turns, {len(record.get('commands', []))} executions, "
+        f"{len(record.get('tests', []))} strategy tests."
+    )
 
 
 class Progress:
@@ -100,14 +99,18 @@ class Progress:
                 continue
             next_report = time.monotonic() + self.interval
             try:
-                self.say(describe_session(read_session(self.session)) if self.phase == "investigation"
-                         else "Independent audit, checking and replay are running")
+                self.say(
+                    describe_session(read_session(self.session))
+                    if self.phase == "investigation"
+                    else "Independent audit, checking and replay are running"
+                )
             except (OSError, ValueError) as error:
                 self.say(f"Progress read unavailable: {error}")
 
     def close(self):
         self.done.set()
-        self.thread.join()
+        if self.thread.ident is not None:
+            self.thread.join()
         self.log.close()
 
 
@@ -134,6 +137,7 @@ def preflight(config, model, cases, *, qualify_new=False):
     settings = gen.read(config)
     team.validate_config(settings)
     from .workspace_terminal import executable_paths
+
     importlib.import_module("quiblet.web_packages")
     if not executable_paths():
         raise ValueError("No local pipeline utilities are available")
@@ -152,7 +156,9 @@ def preflight(config, model, cases, *, qualify_new=False):
         if qualify_new and not manifest.with_name("qualification-result.json").exists():
             result = qualify_case(manifest)["result"]
             if result["status"] != "pass":
-                raise ValueError(f"{name} qualification {result['status']}. See {manifest.with_name('qualification-result.json')}")
+                raise ValueError(
+                    f"{name} qualification {result['status']}. See {manifest.with_name('qualification-result.json')}"
+                )
     identities = {name: evaluation._case_identity(path) for name, path in cases.items()}
     evaluation._case_contract(identities)
     return settings, identities
@@ -161,23 +167,35 @@ def preflight(config, model, cases, *, qualify_new=False):
 def summary_text(result):
     session = result.get("investigation") or {}
     checked = result.get("evaluation") or {}
-    lines = ["Quiblet overnight investigation", f"Launcher: {result['phase']}",
-             f"Investigation: {session.get('phase', 'not started')}",
-             f"End reason: {session.get('termination') or session.get('error') or 'not recorded'}",
-             f"Independent evaluation: {checked.get('phase', 'not completed')}",
-             f"Declared limits: {result['investigation_wall_limit_seconds'] / 3600:g} hours investigating; "
-             f"{result['evaluation_wall_limit_seconds'] / 3600:g} hours independently checking afterwards",
-             f"Elapsed: {result['wall_seconds'] / 3600:.2f} hours", ""]
+    lines = [
+        "Quiblet overnight investigation",
+        f"Launcher: {result['phase']}",
+        f"Investigation: {session.get('phase', 'not started')}",
+        f"End reason: {session.get('termination') or session.get('error') or 'not recorded'}",
+        f"Independent evaluation: {checked.get('phase', 'not completed')}",
+        f"Declared limits: {result['investigation_wall_limit_seconds'] / 3600:g} hours investigating; "
+        f"{result['evaluation_wall_limit_seconds'] / 3600:g} hours independently checking afterwards",
+        f"Elapsed: {result['wall_seconds'] / 3600:.2f} hours",
+        "",
+    ]
     for name, outcome in checked.get("outcomes", {}).items():
-        lines.append(f"{name}: selection={outcome.get('selection_status')}, "
-                     f"check={outcome.get('check_status')}, replay={outcome.get('replay_status')}")
+        lines.append(
+            f"{name}: selection={outcome.get('selection_status')}, "
+            f"check={outcome.get('check_status')}, replay={outcome.get('replay_status')}"
+        )
         if "score" in outcome:
             lines.append("  Independent score: " + json.dumps(outcome["score"], sort_keys=True))
     for error in result.get("errors", []):
         lines.append(f"ERROR ({error['stage']}): {error['error']}")
-    lines.extend(["", "A stopped or unsubmitted attempt is not a verified repair.",
-                  "These are exposed development cases; no generalization or RL improvement is established.",
-                  f"Full evidence: {result['output']}", ""])
+    lines.extend(
+        [
+            "",
+            "A stopped or unsubmitted attempt is not a verified repair.",
+            "These are exposed development cases; no generalization or RL improvement is established.",
+            f"Full evidence: {result['output']}",
+            "",
+        ]
+    )
     return "\n".join(lines)
 
 
@@ -193,35 +211,65 @@ def check(config, model, cases_root):
             preview = team.Team(config, model, primary, Path(tmp) / "preview")
             try:
                 messages, receipt = preview.context("lead")
-                if any(preview.workspace.iterdir()) or any(preview.record[key] for key in
-                        ("generations", "commands", "tests", "interruptions", "research", "turns", "memories")):
+                if any(preview.workspace.iterdir()) or any(
+                    preview.record[key]
+                    for key in (
+                        "generations",
+                        "commands",
+                        "tests",
+                        "interruptions",
+                        "research",
+                        "turns",
+                        "memories",
+                    )
+                ):
                     raise ValueError("Initial workspace contains inherited work")
                 tokens["lead"] = receipt["projected_prompt_tokens"]
                 schemas = preview.active_tools("lead")
                 tools_checked = [tool["function"]["name"] for tool in schemas]
-                protocol = {"messages": messages, "config": settings, "tools": schemas,
-                            "tools_sha256": team.fingerprint(schemas)}
-                worker = subprocess.run([preview.inference_interpreter, "-m", "quiblet.bonsai",
-                                         "--check-tokenizer", str(model)], cwd=ROOT,
-                                        input=json.dumps(protocol), text=True, stdout=subprocess.PIPE, check=True)
+                protocol = {
+                    "messages": messages,
+                    "config": settings,
+                    "tools": schemas,
+                    "tools_sha256": team.fingerprint(schemas),
+                }
+                worker = subprocess.run(
+                    [preview.inference_interpreter, "-m", "quiblet.bonsai", "--check-tokenizer", str(model)],
+                    cwd=ROOT,
+                    input=json.dumps(protocol),
+                    text=True,
+                    stdout=subprocess.PIPE,
+                    check=True,
+                )
                 if worker.stdout.strip() != receipt["prompt_tokens_sha256"]:
                     raise ValueError("The investigator and controller tokenizers disagree on the first turn")
             finally:
                 preview.lock.close()
-        return {"phase": "ready", "model": str(model), "role_prompt_tokens": tokens,
-                "tools": tools_checked, "public_cases_verified": len(cases),
-                "tokenizer_check": "Controller and MLX worker agree with the publisher tokenizer on the full first turn",
-                "investigation_wall_limit_seconds": settings["supervision"]["wall_seconds"],
-                "evaluation_wall_limit_seconds": settings["overnight"]["evaluation_wall_seconds"],
-                "scope": "Verified local model files, clean cases and the actual empty first turn. No generation or target experiment."}
+        return {
+            "phase": "ready",
+            "model": str(model),
+            "role_prompt_tokens": tokens,
+            "tools": tools_checked,
+            "public_cases_verified": len(cases),
+            "tokenizer_check": "Controller and MLX worker agree with the publisher tokenizer on the full first turn",
+            "investigation_wall_limit_seconds": settings["supervision"]["wall_seconds"],
+            "evaluation_wall_limit_seconds": settings["overnight"]["evaluation_wall_seconds"],
+            "scope": "Verified local model files, clean cases and the actual empty first turn. No generation or target experiment.",
+        }
 
 
 def run(config, model, cases_root, output=None, *, seed=1, progress_interval=60):
+    if (
+        type(progress_interval) not in (int, float)
+        or not math.isfinite(progress_interval)
+        or progress_interval <= 0
+    ):
+        raise ValueError("Progress interval must be positive and finite")
     config, model, cases_root = (Path(p).resolve() for p in (config, model, cases_root))
     cases = case_paths(cases_root)
     primary = cases[evaluation.ordered_cases(cases)[0]]
     started = time.monotonic()
-    with exclusive_run():
+    with exclusive_run(), ExitStack() as cleanup:
         settings, identities = preflight(config, model, cases, qualify_new=True)
         if output is None:
             stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
@@ -230,59 +278,95 @@ def run(config, model, cases_root, output=None, *, seed=1, progress_interval=60)
         output.mkdir(parents=True, exist_ok=False)
         gen.write(output / "config.json", settings)
         gen.write(output / "cases.json", cases)
-        result = {"version": 1, "phase": "running", "output": str(output), "seed": seed,
-                  "config_source": str(config), "config_source_sha256": gen.sha(config),
-                  "effective_config_sha256": gen.sha(output / "config.json"),
-                  "model": str(model), "case_identities": identities,
-                  "investigation_wall_limit_seconds": settings["supervision"]["wall_seconds"],
-                  "evaluation_wall_limit_seconds": settings["overnight"]["evaluation_wall_seconds"],
-                  "paid_usd": 0, "errors": []}
+        result = {
+            "version": 1,
+            "phase": "running",
+            "output": str(output),
+            "seed": seed,
+            "config_source": str(config),
+            "config_source_sha256": gen.sha(config),
+            "effective_config_sha256": gen.sha(output / "config.json"),
+            "model": str(model),
+            "case_identities": identities,
+            "investigation_wall_limit_seconds": settings["supervision"]["wall_seconds"],
+            "evaluation_wall_limit_seconds": settings["overnight"]["evaluation_wall_seconds"],
+            "paid_usd": 0,
+            "errors": [],
+        }
         gen.write(output / "run.json", result)
         progress = Progress(output, progress_interval)
+        cleanup.callback(progress.close)
         progress.thread.start()
         progress.say(f"Evidence and progress log: {output}")
-        progress.say(f"One local investigation, up to {settings['supervision']['wall_seconds'] / 3600:g} hours, "
-                     f"followed by up to {settings['overnight']['evaluation_wall_seconds'] / 3600:g} hours of "
-                     "independent checking. No automatic restart or training.")
+        progress.say(
+            f"One local investigation, up to {settings['supervision']['wall_seconds'] / 3600:g} hours, "
+            f"followed by up to {settings['overnight']['evaluation_wall_seconds'] / 3600:g} hours of "
+            "independent checking. No automatic restart or training."
+        )
         progress.say(f"To stop: create {output / 'session/STOP'} or press Ctrl-C once.")
         try:
             with stop_on_signal(progress):
                 try:
                     team.run_team(output / "config.json", model, primary, output / "session", seed=seed)
                 except (Exception, KeyboardInterrupt) as error:
-                    result["errors"].append({"stage": "investigation", "error": type(error).__name__ + ": " + str(error)})
+                    result["errors"].append(
+                        {"stage": "investigation", "error": type(error).__name__ + ": " + str(error)}
+                    )
                     progress.say("Investigation error; retaining all work and attempting independent audit.")
                     with (output / "investigation-error.txt").open("x") as stream:
                         traceback.print_exc(file=stream)
                 record = read_session(output / "session")
                 if record is None:
                     raise ValueError("Investigation produced no session receipt")
-                if record is not None:
-                    result["investigation"] = {key: record.get(key) for key in ("phase", "termination", "error", "selection")}
-                    result["investigation"]["counts"] = {key: len(record.get(key, [])) for key in
-                        ("turns", "commands", "research", "tests")}
-                if record is not None and record.get("phase") == "paused":
+                result["investigation"] = {
+                    key: record.get(key) for key in ("phase", "termination", "error", "selection")
+                }
+                result["investigation"]["counts"] = {
+                    key: len(record.get(key, [])) for key in ("turns", "commands", "research", "tests")
+                }
+                if record.get("phase") == "paused":
                     result["phase"] = "paused"
                     progress.say("Paused checkpoint preserved. No checking or automatic resumption.")
-                elif record is not None:
-                    progress.stop_requested = False
+                else:
                     progress.phase = "checking"
-                    control = ExecutionControl(stop_path=output / "EVALUATION_STOP",
-                        deadline_unix_seconds=time.time() + settings["overnight"]["evaluation_wall_seconds"])
+                    # Preserve cancellation across the handoff, even if the
+                    # investigator finished just before it saw the request.
+                    if progress.stop_requested or (progress.session / "STOP").exists():
+                        progress.request_stop()
+                    control = ExecutionControl(
+                        stop_path=output / "EVALUATION_STOP",
+                        deadline_unix_seconds=time.time() + settings["overnight"]["evaluation_wall_seconds"],
+                    )
                     result["evaluation_control"] = control.describe()
                     gen.write(output / "run.json", result)
-                    progress.say("Investigation ended. Auditing the saved session and checking/replaying its exact selection.")
-                    progress.say(f"To stop checking: create {output / 'EVALUATION_STOP'} or press Ctrl-C once.")
+                    progress.say(
+                        "Investigation ended. Auditing the saved session and checking/replaying its exact selection."
+                    )
+                    progress.say(
+                        f"To stop checking: create {output / 'EVALUATION_STOP'} or press Ctrl-C once."
+                    )
                     try:
-                        if {name: evaluation._case_identity(path) for name, path in cases.items()} != identities:
+                        if event := control.poll():
+                            raise ControlledInterrupt(event)
+                        if {
+                            name: evaluation._case_identity(path) for name, path in cases.items()
+                        } != identities:
                             raise ValueError("Declared development cases changed during investigation")
-                        checked = evaluation.complete(output / "session", cases, output / "evaluation", control=control)
+                        checked = evaluation.complete(
+                            output / "session", cases, output / "evaluation", control=control
+                        )
                         result["evaluation"] = {key: checked[key] for key in ("phase", "outcomes", "costs")}
                     except (Exception, KeyboardInterrupt) as error:
-                        result["evaluation"] = {"phase": "interrupted" if isinstance(error, (ControlledInterrupt, KeyboardInterrupt)) else "failed"}
+                        result["evaluation"] = {
+                            "phase": "interrupted"
+                            if isinstance(error, (ControlledInterrupt, KeyboardInterrupt))
+                            else "failed"
+                        }
                         if isinstance(error, ControlledInterrupt):
                             result["evaluation"]["supervision"] = error.evidence
-                        result["errors"].append({"stage": "evaluation", "error": type(error).__name__ + ": " + str(error)})
+                        result["errors"].append(
+                            {"stage": "evaluation", "error": type(error).__name__ + ": " + str(error)}
+                        )
                         with (output / "evaluation-error.txt").open("x") as stream:
                             traceback.print_exc(file=stream)
                 if result["phase"] != "paused":
@@ -296,7 +380,6 @@ def run(config, model, cases_root, output=None, *, seed=1, progress_interval=60)
             (output / "SUMMARY.txt").write_text(summary_text(result))
             gen.write(output / "run.json", result)
             progress.say(f"{result['phase']}: read {output / 'SUMMARY.txt'}")
-            progress.close()
         return result
 
 
@@ -304,10 +387,18 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", type=Path, default=COLD_CONFIG, help="Bonsai investigator settings")
     parser.add_argument("--model", type=Path, default=COLD_MODEL, help="Local Bonsai checkpoint")
-    parser.add_argument("--cases-root", type=Path, required=True, help="Prepared paired study or standalone trial directory")
-    parser.add_argument("--output", type=Path, help="New run directory (default: a unique directory under artifacts/)")
+    parser.add_argument(
+        "--cases-root", type=Path, required=True, help="Prepared paired study or standalone trial directory"
+    )
+    parser.add_argument(
+        "--output", type=Path, help="New run directory (default: a unique directory under artifacts/)"
+    )
     parser.add_argument("--seed", type=int, default=1)
-    parser.add_argument("--check", action="store_true", help="Verify the already qualified case inputs and render the first prompt")
+    parser.add_argument(
+        "--check",
+        action="store_true",
+        help="Verify the already qualified case inputs and render the first prompt",
+    )
     args = parser.parse_args()
     try:
         if args.check:

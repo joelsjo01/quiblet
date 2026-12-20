@@ -1,6 +1,7 @@
 """Plural agreement, quotation and preservation controls on disjoint noun lists."""
-from collections import Counter
+
 import random
+from collections import Counter
 
 from quiblet.screen_protocol import public_splits
 from tools.path_questions import _slots
@@ -106,15 +107,23 @@ def panels():
     for panel, rows in data.items():
         for split, sizes in (("development", SIZES), ("heldout", RESERVE)):
             slots = _slots(panel, split, pack=PACK, seed=SEED)
-            group = [dict(id="item-" + key, family=key, task=task)
-                     for task, count in sizes.items() for key in (next(slots) for _ in range(count))]
+            group = [
+                dict(id="item-" + key, family=key, task=task)
+                for task, count in sizes.items()
+                for key in (next(slots) for _ in range(count))
+            ]
             # Keep noun and name pools disjoint across fit, verification and reserves.
-            assignments = public_splits([dict(r, family=PACK + "/" + r["family"], split=split) for r in group])
-            for part in (("fit", "verify") if assignments else ("heldout",)):
+            assignments = public_splits(
+                [dict(r, family=PACK + "/" + r["family"], split=split) for r in group]
+            )
+            for part in ("fit", "verify") if assignments else ("heldout",):
                 selected = [r for r in group if assignments.get(PACK + "/" + r["family"], "heldout") == part]
                 counts = Counter(r["task"] for r in selected)
-                prompts = _questions([nouns.pop() for _ in range(counts["correct"])],
-                                     [names.pop() for _ in range(counts["receipt"])], rng)
+                prompts = _questions(
+                    [nouns.pop() for _ in range(counts["correct"])],
+                    [names.pop() for _ in range(counts["receipt"])],
+                    rng,
+                )
                 for row, (task, prompt, target, source) in zip(selected, prompts, strict=True):
                     if row["task"] != task:
                         raise ValueError("Unexpected task assignment")

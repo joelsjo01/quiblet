@@ -1,39 +1,38 @@
 """Confirm a discovered arithmetic tradeoff before attempting an offline repair."""
-import argparse
-from collections import Counter, defaultdict
+
 import hashlib
 import json
-from pathlib import Path
 import random
 import shutil
-import tempfile
-import time
+from collections import Counter, defaultdict
 
-from quiblet import checkpoint_screen as io, investigator, screen_selection
 from quiblet.cases import digest, publish_json, read_json, write_json
-from quiblet.learning.assessment import endpoint_checks, score_outcomes
 from quiblet.supervision import fingerprint
-from tools import arithmetic, arithmetic_screen as discovery, blend_demo, catalog_study
-from tools import fetch_specialization as fetch, grade_boxes
+from tools import (
+    arithmetic,
+    arithmetic_screen as discovery,
+    catalog_endpoints,
+    catalog_inputs,
+    fetch_specialization as fetch,
+    grade_boxes,
+    staging,
+)
 
-ROOT = io.ROOT
 SEED = 2026121801
-DATE = "26 Jul 2024"
+DATE = staging.DATE
 DISCOVERY_FAMILIES = "ea95d7ab91dbb232dea364b77d066a22b8f84fb4f2dc0e279ba880ae9d784e21"
-LABELS = dict(id="train-carry", kind="natural", family="qwen3", lineage="qwen3-06b",
-              mechanism="multiplication-grpo")
+LABELS = dict(
+    id="train-carry",
+    kind="natural",
+    family="qwen3",
+    lineage="qwen3-06b",
+    mechanism="multiplication-grpo",
+    split="train",
+)
 SIZES = dict(products=224, sums_a=224, sums_b=320, differences=384)
-GUARD = dict(role="guard", min_change=0, min_recovery=0, min_gain_retention=0,
-             max_loss=.15, min_updated_accuracy=.60)
-CONTRACT = {"alpha": .05, "behaviors": {
-    "products": dict(role="gain", min_change=.10, min_updated_accuracy=.70,
-                     min_gain_retention=.70, max_loss=.25, min_recovery=0),
-    "sums_a": dict(role="regression", min_change=.10, min_updated_accuracy=0,
-                   min_gain_retention=0, max_loss=.15, min_recovery=.30),
-    "sums_b": GUARD, "differences": GUARD,
-}}
-STABLE_LIMIT = .05
-FRACTIONS = (.25, .50, .75)
+CONTRACT = catalog_inputs.contract(
+    "products", loss_limits={"sums_a": 0.15}, guard_floors={"sums_b": 0.60, "differences": 0.60}
+)
 
 
 def exclusions():
@@ -72,15 +71,25 @@ def panels(excluded):
                     a, b = pair if counts[dev] % 2 else pair[::-1]
                     op, expected = "-", a - b
                 else:
-                    if (a % 10 + b % 10 >= 10 or a % 100 + b % 100 >= 100
-                            or (a + b >= 1000) != (task == "sums_a")):
+                    if (
+                        a % 10 + b % 10 >= 10
+                        or a % 100 + b % 100 >= 100
+                        or (a + b >= 1000) != (task == "sums_a")
+                    ):
                         continue
                     op, expected = "+", a + b
                 counts[dev] += 1
                 used.add(pair)
                 messages = arithmetic.messages(dict(style="boxed", expression=f"{a} {op} {b}"))
-                rows.append(dict(id="item-" + family, family=family, task=task,
-                                 prompt=messages[1]["content"], expected=expected))
+                rows.append(
+                    dict(
+                        id="item-" + family,
+                        family=family,
+                        task=task,
+                        prompt=messages[1]["content"],
+                        expected=expected,
+                    )
+                )
         rng.shuffle(rows)
     return result
 
@@ -90,8 +99,7 @@ def _models(stage, rows):
     from transformers import AutoTokenizer
 
     system = arithmetic.messages(dict(style="boxed", expression=""))[0]
-    prefix = ("{% set enable_thinking = false %}{% set messages = ["
-              + json.dumps(system) + "] + messages %}")
+    prefix = "{% set enable_thinking = false %}{% set messages = [" + json.dumps(system) + "] + messages %}"
     encoders, derived = [], []
     for role, pin in read_json(fetch.ARITHMETIC)["models"].items():
         source = discovery.MODELS / pin["source"].split("/")[-1]
@@ -107,87 +115,49 @@ def _models(stage, rows):
         settings.pop("chat_template", None)
         write_json(config, settings)
         (target / "chat_template.jinja").write_text(prefix + encoder.chat_template)
-        files = {p.name: {"bytes": p.stat().st_size, "sha256": digest(p)} for p in target.iterdir()}
+        files = staging.files(target)
         for name, spec in pin["files"].items():
             if name not in ("tokenizer_config.json", "chat_template.jinja") and files[name] != spec:
                 raise ValueError("Checkpoint changed during staging")
-        publish_json(target / fetch.RECEIPT, {**pin, "files": files, "derived_from": digest(source / fetch.RECEIPT),
-                                              "system": system, "enable_thinking": False})
+        publish_json(
+            target / fetch.RECEIPT,
+            {
+                **pin,
+                "files": files,
+                "derived_from": digest(source / fetch.RECEIPT),
+                "system": system,
+                "enable_thinking": False,
+            },
+        )
         derived.append(AutoTokenizer.from_pretrained(target, local_files_only=True))
-    if derived[0].chat_template != derived[1].chat_template or derived[0].get_vocab() != derived[1].get_vocab():
+    if (
+        derived[0].chat_template != derived[1].chat_template
+        or derived[0].get_vocab() != derived[1].get_vocab()
+    ):
         raise ValueError("Different staged templates or vocabularies")
-    seen, tokens = set(), {}
-    for row in rows:
-        user = {"role": "user", "content": row["prompt"]}
-        ids = discovery._render(encoders, [system, user], DATE)
-        if tuple(ids) in seen or any(t.apply_chat_template(
-                [user], tokenize=True, add_generation_prompt=True, date_string=DATE, return_dict=False) != ids
-                for t in derived):
-            raise ValueError("Duplicate or changed non-thinking prompt")
-        seen.add(tuple(ids))
-        tokens[row["id"]] = ids
-    return tokens
+
+    def render(messages):
+        ids = discovery._render(encoders, [system, *messages], DATE)
+        if staging.matching_tokens(derived, messages[0]["content"]) != ids:
+            raise ValueError("Changed non-thinking prompt")
+        return ids
+
+    return staging.distinct_prompts(rows, render)
 
 
-def _sources():
-    paths = [Path(__file__), Path(catalog_study.__file__), Path(blend_demo.__file__), Path(grade_boxes.__file__),
-             blend_demo.CONFIG, ROOT / "requirements.lock"]
-    return {**discovery._sources(), **{str(p.relative_to(ROOT)): digest(p) for p in paths}}
-
-
-def _inputs(root):
-    return {str(p.relative_to(root)): digest(p) for name in ("models", "catalog-public", "catalog-independent")
-            for p in (root / name).rglob("*") if p.is_file()}
-
-
-def register(output):
-    start = time.monotonic()
-    if output.exists():
-        raise FileExistsError(output)
-    sources = _sources()
+def _panels():
     fetch.verify_receipt(discovery.OPERANDS, read_json(fetch.ARITHMETIC)["operands"])
-    data = panels(exclusions())
-    investigator.verify_model(investigator.BONSAI_DIRECTORY, read_json(blend_demo.CONFIG)["models"]["qwen"])
-    output.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=output.parent) as tmp:
-        stage = Path(tmp) / "registered"
-        tokens = _models(stage, data["public"] + data["independent"])
-        prompt_hashes = {}
-        for name, rows in data.items():
-            prompt_hashes[name] = fingerprint({r["id"]: tokens[r["id"]] for r in rows})
-            catalog = stage / f"catalog-{name}"
-            pack = catalog / "pack"
-            pack.mkdir(parents=True)
-            shutil.copyfile(grade_boxes.__file__, pack / "grading.py")
-            (pack / "inputs.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
-            purpose = {"discovery": True} if name == "public" else {"learning_split": "train"}
-            publish_json(catalog / "profile.json", {
-                **purpose, "models": {r: str(output / "models" / r) for r in ("original", "updated")},
-                "primary": ["products", "sums_a"], "template_date": DATE,
-                "packs": {"arithmetic": {"path": "pack", "max_tokens": discovery.MAX_TOKENS, "require_stop": True}}})
-        publish_json(stage / "registration.json", {
-            "version": 1, "seed": SEED, "labels": {**LABELS, "split": "train"}, "sizes": SIZES,
-            "contract": CONTRACT, "max_stable_damage": STABLE_LIMIT, "reference_fractions": FRACTIONS,
-            "demonstrations": {str(f): blend_demo.teaching_plan(LABELS["id"], f) for f in FRACTIONS},
-            "sources": sources, "inputs": _inputs(stage), "prompts": prompt_hashes,
-            "preparation_seconds": time.monotonic() - start})
-        stage.rename(output)
-
-
-measure = catalog_study.measure
-
-
-def registry(output, public, independent):
-    return catalog_study.registry(output, public, independent, {
-        "labels": {**LABELS, "split": "train"}, "contract": CONTRACT, "max_stable_damage": STABLE_LIMIT})
+    return panels(exclusions())
 
 
 def qualify(pairs):
     """Require the directional differences to survive treating format changes as ties."""
     from quiblet.causal_evaluation import _delta
 
-    outcomes, numeric = [], defaultdict(list)
-    diagnostics = {name: Counter() for name in SIZES}
+    pairs = list(pairs)
+    checks, details = catalog_endpoints.endpoint_score(pairs, SIZES, CONTRACT)
+    numeric = defaultdict(list)
+    diagnostics = defaultdict(Counter)
     for row, original, updated in pairs:
         task = row["task"]
         numbers = []
@@ -200,69 +170,35 @@ def qualify(pairs):
             counts[role + "_invalid"] += completed and not grade["valid"]
             numbers.append(grade["correct"] if completed and grade["valid"] else None)
         numeric[task].append(numbers if None not in numbers else [False, False])
-        outcomes.append(dict(id=row["id"], family=row["family"], behavior=task,
-                             reference=original["grade"]["correct"], updated=updated["grade"]["correct"],
-                             proposed=updated["grade"]["correct"]))
-    if ({k: len(v) for k, v in numeric.items()} != SIZES
-            or len({o["family"] for o in outcomes}) != len(outcomes)):
-        raise ValueError("Unexpected measured family counts")
-    score = score_outcomes(outcomes, CONTRACT, max_stable_damage=STABLE_LIMIT)
-    checks = endpoint_checks(score["checks"])
-    details = {}
     for task, rule in CONTRACT["behaviors"].items():
-        behavior = score["behaviors"][task]
-        criteria = {k: v for k, v in behavior["criteria"].items() if f"{task}/{k}" in checks}
+        details[task].update(diagnostics[task])
         if rule["role"] != "guard":
             a, b = zip(*numeric[task], strict=True)
             before, after = (a, b) if rule["role"] == "gain" else (b, a)
             change = _delta(before, after, CONTRACT["alpha"], rule["min_change"])
             checks[f"{task}/numeric"] = change["status"]
-            criteria["numeric"] = change
-        details[task] = {k: behavior["families"][k] for k in ("n", "reference", "updated", "lost", "gains")}
-        details[task].update(diagnostics[task], criteria=criteria)
-    status = "fail" if "fail" in checks.values() else (
-        "pass" if checks and set(checks.values()) == {"pass"} else "inconclusive")
-    return {"status": status, "checks": checks, "details": details}
+            details[task]["criteria"]["numeric"] = change
+    return {"status": catalog_endpoints.status(checks), "checks": checks, "details": details}
 
 
-def _pairs(session, prompt_hash):
-    manifest, rows = screen_selection._frozen_inputs(session)
-    if fingerprint({r["id"]: r["tokens"] for r in rows}) != prompt_hash:
-        raise ValueError("Measured token inputs differ from the registered non-thinking prompts")
-    pack = Path(manifest["profile"]["packs"]["arithmetic"]["path"])
-    expected = {r["id"]: r["expected"] for line in (pack / "inputs.jsonl").read_text().splitlines()
-                if (r := json.loads(line))}
-    for row in rows:
-        if row["split"] != "development":
-            continue
-        records = []
-        for role in ("original", "updated"):
-            record = read_json(io.answerfile(session, role, row))
-            grade = grade_boxes.grade(expected[row["id"]], record["answer"])
-            if record["finish"] != "stop":
-                grade.update(correct=False, single_box=False)
-            if record["grade"] != dict(id=row["id"], task=row["task"], **grade):
-                raise ValueError("Saved endpoint grade disagrees with arithmetic rule")
-            records.append(record)
-        yield row, *records
+def _qualify(session, prompt_hash):
+    return qualify(catalog_endpoints.records(session, prompt_hash, grade_boxes.grade))
 
 
-def execute(output, expected):
-    return catalog_study.execute(output, expected, sources=_sources, inputs=_inputs,
-                                 qualify=lambda session, prompt_hash: qualify(_pairs(session, prompt_hash)))
+STUDY = catalog_inputs.Study(
+    labels=LABELS,
+    rules=CONTRACT,
+    pack="arithmetic",
+    grader=grade_boxes,
+    max_tokens=discovery.MAX_TOKENS,
+    seed=SEED,
+    sizes=SIZES,
+    panels=_panels,
+    stage_models=_models,
+    qualify=_qualify,
+    dependencies=(__file__, arithmetic, discovery, fetch.ARITHMETIC),
+)
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("register", "run"))
-    parser.add_argument("directory", type=Path)
-    parser.add_argument("--registration-sha256")
-    args = parser.parse_args()
-    directory = args.directory.resolve()
-    if args.action == "register":
-        register(directory)
-        print(digest(directory / "registration.json"))
-    elif not args.registration_sha256:
-        parser.error("run needs --registration-sha256 from register")
-    else:
-        print(json.dumps(execute(directory, args.registration_sha256), indent=2))
+    catalog_inputs.main(__doc__, STUDY)

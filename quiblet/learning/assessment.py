@@ -1,15 +1,16 @@
 """Private learning outcomes. Grade regenerated weights, never public test receipts."""
-from collections import defaultdict
+
 import fcntl
-from pathlib import Path
 import re
 import shutil
 import tempfile
 import time
+from collections import defaultdict
+from pathlib import Path
 
 from ..cases import digest, publish_json, read_json
 from ..supervision import ControlledInterrupt, ExecutionControl, fingerprint
-from .cases import load_panel, require_screen_qualification
+from .cases import _endpoint, load_panel, require_screen_qualification
 from .failures import execution_failed, require_healthy_workers
 
 
@@ -18,13 +19,22 @@ def _counts(triples):
     lost = [c for a, b, c in triples if a and not b]
     gained = [c for a, b, c in triples if not a and b]
     stable = [c for a, b, c in triples if a and b]
-    return {"n": len(triples), "reference": sum(before), "updated": sum(after), "proposed": sum(fixed),
-            "lost": len(lost), "recovered": sum(lost), "gains": len(gained), "retained": sum(gained),
-            "stable": len(stable), "damaged": stable.count(False),
-            "newly_wrong": stable.count(False) + gained.count(False),
-            "R": sum(lost) / len(lost) if lost else None,
-            "G": sum(gained) / len(gained) if gained else None,
-            "D": stable.count(False) / len(stable) if stable else None}
+    return {
+        "n": len(triples),
+        "reference": sum(before),
+        "updated": sum(after),
+        "proposed": sum(fixed),
+        "lost": len(lost),
+        "recovered": sum(lost),
+        "gains": len(gained),
+        "retained": sum(gained),
+        "stable": len(stable),
+        "damaged": stable.count(False),
+        "newly_wrong": stable.count(False) + gained.count(False),
+        "R": sum(lost) / len(lost) if lost else None,
+        "G": sum(gained) / len(gained) if gained else None,
+        "D": stable.count(False) / len(stable) if stable else None,
+    }
 
 
 def _families(rows):
@@ -32,20 +42,29 @@ def _families(rows):
     for row in rows:
         groups[row["family"]].append((row["reference"], row["updated"], row["proposed"]))
     # Consistent with causal qualification: a family passes only if all its variants pass.
-    return [tuple(all(values) for values in zip(*group, strict=True)) for group in groups.values()]
+    return {
+        family: tuple(all(values) for values in zip(*group, strict=True)) for family, group in groups.items()
+    }
 
 
-def _objective(rows, roles, totals):
+def _objective(families, roles, totals):
     """Pool related variants once per declared role. Stable damage spans all binary tasks."""
-    regression = _counts(_families(r for r in rows if roles[r["family"]] == "regression"))
-    gain = _counts(_families(r for r in rows if roles[r["family"]] == "gain"))
+    regression = _counts([triple for key, triple in families.items() if roles[key] == "regression"])
+    gain = _counts([triple for key, triple in families.items() if roles[key] == "gain"])
     recovery, retention, damage = regression["R"], gain["G"], totals["D"]
     utility = None if None in (recovery, retention, damage) else recovery * retention * (1 - damage)
     return {
-        "formula": "R_regression * G_gain * (1 - D_all)", "utility": utility,
-        "lost": regression["lost"], "recovered": regression["recovered"], "R": regression["R"],
-        "gains": gain["gains"], "retained": gain["retained"], "G": gain["G"],
-        "stable": totals["stable"], "damaged": totals["damaged"], "D": totals["D"],
+        "formula": "R_regression * G_gain * (1 - D_all)",
+        "utility": utility,
+        "lost": regression["lost"],
+        "recovered": regression["recovered"],
+        "R": regression["R"],
+        "gains": gain["gains"],
+        "retained": gain["retained"],
+        "G": gain["G"],
+        "stable": totals["stable"],
+        "damaged": totals["damaged"],
+        "D": totals["D"],
     }
 
 
@@ -66,16 +85,24 @@ def score_outcomes(rows, contract, *, max_stable_damage):
     can still train if every preservation constraint passes. Ambiguous panels
     and inconclusive guards cannot contribute a policy gradient.
     """
-    from ..causal_evaluation import _rate, _delta, _preserve, RULE_FIELDS
+    from ..causal_evaluation import RULE_FIELDS, _delta, _preserve, _rate
 
     alpha, rules = contract["alpha"], contract["behaviors"]
-    if (not _bounded(max_stable_damage) or not _bounded(alpha) or not 0 < alpha < .5
-            or not {"gain", "regression"} <= {r["role"] for r in rules.values()}):
+    if (
+        not _bounded(max_stable_damage)
+        or not _bounded(alpha)
+        or not 0 < alpha < 0.5
+        or not {"gain", "regression"} <= {r["role"] for r in rules.values()}
+    ):
         raise ValueError("Declare error probability, gain, regression and damage limits")
     groups, ids, family_roles = defaultdict(list), set(), {}
     for row in rows:
-        if (row["id"] in ids or row["behavior"] not in rules or type(row.get("critical", False)) is not bool
-                or any(not isinstance(row[k], str) or not row[k].strip() for k in ("id", "family", "behavior"))):
+        if (
+            row["id"] in ids
+            or row["behavior"] not in rules
+            or type(row.get("critical", False)) is not bool
+            or any(not isinstance(row[k], str) or not row[k].strip() for k in ("id", "family", "behavior"))
+        ):
             raise ValueError("Invalid or duplicate independent outcome")
         ids.add(row["id"])
         role = rules[row["behavior"]]["role"]
@@ -91,63 +118,92 @@ def score_outcomes(rows, contract, *, max_stable_damage):
             checks[f"{name}/evidence"] = "inconclusive"
             continue
         if "metric" in rule:
-            if (role != "guard" or set(rule) != {"role", "metric", "max_drop"} or not _bounded(rule["max_drop"])
-                    or any(row.get("metric") != rule["metric"] or row.get("critical")
-                           or not all(_bounded(row[k]) for k in ("reference", "updated", "proposed"))
-                           for row in subset)):
+            if (
+                role != "guard"
+                or set(rule) != {"role", "metric", "max_drop"}
+                or not _bounded(rule["max_drop"])
+                or any(
+                    row.get("metric") != rule["metric"]
+                    or row.get("critical")
+                    or not all(_bounded(row[k]) for k in ("reference", "updated", "proposed"))
+                    for row in subset
+                )
+            ):
                 raise ValueError("Invalid continuous guard")
             by_family = defaultdict(list)
             for row in subset:
                 by_family[row["family"]].append(row)
-            means = {k: sum(sum(r[k] for r in rs) / len(rs) for rs in by_family.values()) / len(by_family)
-                     for k in ("reference", "updated", "proposed")}
+            means = {
+                k: sum(sum(r[k] for r in rs) / len(rs) for rs in by_family.values()) / len(by_family)
+                for k in ("reference", "updated", "proposed")
+            }
             details[name] = {"metric": rule["metric"], "families": len(by_family), **means}
-            for key, before, after in (("baseline_guard", "reference", "updated"), ("guard", "updated", "proposed")):
-                checks[f"{name}/{key}"] = "pass" if means[before] - means[after] <= rule["max_drop"] else "fail"
+            for key, before, after in (
+                ("baseline_guard", "reference", "updated"),
+                ("guard", "updated", "proposed"),
+            ):
+                checks[f"{name}/{key}"] = (
+                    "pass" if means[before] - means[after] <= rule["max_drop"] else "fail"
+                )
             continue
-        if (role not in ("gain", "regression", "guard") or set(rule) != RULE_FIELDS
-                or not all(_bounded(rule[k]) for k in RULE_FIELDS - {"role"})
-                or (role != "guard" and rule["min_change"] == 0)
-                or (role == "gain" and not (rule["min_gain_retention"] and rule["min_updated_accuracy"]))
-                or (role == "regression" and not rule["min_recovery"])
-                or any("metric" in r or any(type(r[k]) is not bool for k in ("reference", "updated", "proposed"))
-                       for r in subset)):
+        if (
+            role not in ("gain", "regression", "guard")
+            or set(rule) != RULE_FIELDS
+            or not all(_bounded(rule[k]) for k in RULE_FIELDS - {"role"})
+            or (role != "guard" and rule["min_change"] == 0)
+            or (role == "gain" and not (rule["min_gain_retention"] and rule["min_updated_accuracy"]))
+            or (role == "regression" and not rule["min_recovery"])
+            or any(
+                "metric" in r or any(type(r[k]) is not bool for k in ("reference", "updated", "proposed"))
+                for r in subset
+            )
+        ):
             raise ValueError("Invalid binary grade or behavior rule")
         binary.extend(subset)
-        triples = _families(subset)
+        triples = _families(subset).values()
         a, b, c = map(list, zip(*triples, strict=True))
         items = [(r["reference"], r["updated"], r["proposed"]) for r in subset]
-        _, upd, proposed = zip(*items, strict=True)
+        ref, upd, proposed = zip(*items, strict=True)
         loss, critical = _preserve(subset, upd, proposed, b, c, alpha, rule["max_loss"])
         criteria = {"new_losses": loss, "critical_items": critical}
         if rule["min_updated_accuracy"]:
             criteria["updated_accuracy"] = _rate(b, alpha, rule["min_updated_accuracy"])
             criteria["repaired_accuracy"] = _rate(c, alpha, rule["min_updated_accuracy"])
         if role == "gain":
-            criteria.update(gain=_delta(a, b, alpha, rule["min_change"]),
-                            retained_gain=_delta(a, c, alpha, rule["min_change"]),
-                            gain_retention=_rate([z for x, y, z in triples if not x and y], alpha, rule["min_gain_retention"]))
+            criteria.update(
+                gain=_delta(a, b, alpha, rule["min_change"]),
+                retained_gain=_delta(a, c, alpha, rule["min_change"]),
+                gain_retention=_rate(
+                    [z for x, y, z in triples if not x and y], alpha, rule["min_gain_retention"]
+                ),
+            )
         elif role == "regression":
-            criteria.update(regression=_delta(b, a, alpha, rule["min_change"]),
-                            recovery=_rate([z for x, y, z in triples if x and not y], alpha, rule["min_recovery"]))
+            criteria.update(
+                regression=_delta(b, a, alpha, rule["min_change"]),
+                recovery=_rate([z for x, y, z in triples if x and not y], alpha, rule["min_recovery"]),
+            )
         elif role == "guard":
-            ref, updated, _ = zip(*items, strict=True)
             criteria["baseline_guard"], criteria["baseline_critical"] = _preserve(
-                subset, ref, updated, a, b, alpha, rule["max_loss"])
+                subset, ref, upd, a, b, alpha, rule["max_loss"]
+            )
         details[name] = {"families": _counts(triples), "items": _counts(items), "criteria": criteria}
         for key, criterion in criteria.items():
             checks[f"{name}/{key}"] = criterion["status"]
 
     # Keep pooled diagnostics separate. Recovering a guard loss must never
     # earn more reward than fixing the regression the study set out to repair.
-    totals = _counts(_families(binary))
+    families = _families(binary)
+    totals = _counts(families.values())
     items = _counts([(r["reference"], r["updated"], r["proposed"]) for r in binary])
-    objective = _objective(binary, family_roles, totals)
+    objective = _objective(families, family_roles, totals)
     if objective["utility"] is None:
         checks["evidence"] = "inconclusive"
     else:
-        checks["stable_damage"] = "pass" if (totals["D"] <= max_stable_damage and
-            (max_stable_damage or not items["damaged"])) else "fail"
+        checks["stable_damage"] = (
+            "pass"
+            if (totals["D"] <= max_stable_damage and (max_stable_damage or not items["damaged"]))
+            else "fail"
+        )
     # Insufficient *endpoint* evidence is a case issue, never a negative reward for the actor.
     qualified = all(value == "pass" for value in endpoint_checks(checks).values())
     safety = [v for k, v in checks.items() if not k.endswith("/recovery")]
@@ -158,9 +214,17 @@ def score_outcomes(rows, contract, *, max_stable_damage):
         status = "graded"
         # A partial recovery with perfect retention must never outrank a
         # verified success. Keep the scalar independent of the other draw.
-        reward = 0. if "fail" in safety else (int(success) + objective["utility"]) / 2
-    return {"status": status, "reward": reward, "success": success, "checks": checks,
-            "objective": objective, "families": totals, "items": items, "behaviors": details}
+        reward = 0.0 if "fail" in safety else (int(success) + objective["utility"]) / 2
+    return {
+        "status": status,
+        "reward": reward,
+        "success": success,
+        "checks": checks,
+        "objective": objective,
+        "families": totals,
+        "items": items,
+        "behaviors": details,
+    }
 
 
 def _causal(private, info, panel, patch, identity):
@@ -168,16 +232,24 @@ def _causal(private, info, panel, patch, identity):
 
     examples = panel["rows"]
     split = "learning-" + fingerprint(panel)
-    scores, answers, costs = causal_evaluation.measure(private, info, causal_lab.ResearchCase(private["bundle"]),
-                                                       {split: examples}, patch, identity)
+    scores, answers, costs = causal_evaluation.measure(
+        private, info, causal_lab.ResearchCase(private["bundle"]), {split: examples}, patch, identity
+    )
     grades = scores[split]["grades"]
-    rows = [{"id": r["id"], "family": r["family"], "behavior": r["behavior"],
-             "critical": r.get("critical", False), **{k: grades[k][r["id"]] for k in grades}} for r in examples]
+    rows = [
+        {
+            "id": r["id"],
+            "family": r["family"],
+            "behavior": r["behavior"],
+            "critical": r.get("critical", False),
+            **{k: grades[k][r["id"]] for k in grades},
+        }
+        for r in examples
+    ]
     return rows, {"answers": answers, "inference": costs[split], "original_score": scores[split]}
 
 
 def _catalog(panel, patch, *, public=None):
-    from .. import checkpoint_screen as screen
     from ..screen_selection import measure_selection
 
     directory = Path(public["screen"]["directory"] if public else panel["screen"])
@@ -192,16 +264,20 @@ def _catalog(panel, patch, *, public=None):
     results, evidence = [], {}
     for row in rows:
         key = row["id"]
-        records = {"reference": read_json(screen.answerfile(directory, "original", row)),
-                   "updated": read_json(screen.answerfile(directory, "updated", row)), "proposed": candidate[key]}
-        if public:
-            for role in ("original", "updated"):
-                if digest(screen.answerfile(directory, role, row)) != public["screen"]["endpoint_files_sha256"][role][key]:
-                    raise ValueError("Public endpoint changed")
-        grades = {k: v["grade"] for k, v in records.items()}
-        result = {"id": key, "behavior": row["task"], "family": row["family"],
-                  "critical": key in panel["contract"].get("critical_ids", [])}
-        for role, grade in grades.items():
+        records = {}
+        for role, name in (("reference", "original"), ("updated", "updated")):
+            records[role], checksum = _endpoint(directory, name, row)
+            if public and checksum != public["screen"]["endpoint_files_sha256"][name][key]:
+                raise ValueError("Public endpoint changed")
+        records["proposed"] = candidate[key]
+        result = {
+            "id": key,
+            "behavior": row["task"],
+            "family": row["family"],
+            "critical": key in panel["contract"].get("critical_ids", []),
+        }
+        for role, record in records.items():
+            grade = record["grade"]
             if grade["id"] != key or grade["task"] != row["task"]:
                 raise ValueError("Grade does not match the panel")
             if ("correct" in grade) == ("score" in grade):
@@ -214,13 +290,16 @@ def _catalog(panel, patch, *, public=None):
                     raise ValueError("Grade metric changed")
         results.append(result)
         evidence[key] = records
-    return results, {"answers": evidence, "generated_questions": sum(r["generated_questions"] for r in candidate.values())}
+    return results, {
+        "answers": evidence,
+        "generated_questions": sum(r["generated_questions"] for r in candidate.values()),
+    }
 
 
 def _unchanged(bundle, patch):
     """Nonempty identity submissions also count as unchanged weights."""
-    from safetensors import safe_open
     import torch
+    from safetensors import safe_open
 
     updated = Path(bundle) / "updated"
     shards = read_json(updated / "model.safetensors.index.json")["weight_map"]
@@ -236,16 +315,19 @@ def _require_endpoint(evidence, role):
     """Prevent worker or batch differences from masquerading as a repair."""
     if "generated_questions" in evidence:
         for record in evidence["answers"].values():
-            if (any(record[role][k] != record["proposed"][k] for k in ("tokens", "answer", "grade"))
-                    or record[role].get("finish") != record["proposed"].get("finish")):
+            if any(record[role][k] != record["proposed"][k] for k in ("tokens", "answer", "grade")) or record[
+                role
+            ].get("finish") != record["proposed"].get("finish"):
                 raise ValueError(f"{role} token or grade calibration failed")
     else:
         # The causal runner returns decoded strings per question. Its prediction
         # hash covers every answer keyed by ID before independent grading.
         work = evidence["inference"]
         grades = evidence["original_score"]["grades"]
-        if (work[role]["predictions_sha256"] != work["proposed"]["predictions_sha256"]
-                or grades[role] != grades["proposed"]):
+        if (
+            work[role]["predictions_sha256"] != work["proposed"]["predictions_sha256"]
+            or grades[role] != grades["proposed"]
+        ):
             raise ValueError(f"{role} prediction or grade calibration failed")
 
 
@@ -261,8 +343,12 @@ def _write_blend(pair, fraction, path):
     elif fraction == 1:
         tensors = {name: pair.weight(name, "reference") for name in specs}
     else:
-        tensors = {name: torch.lerp(pair.weight(name).float(), pair.weight(name, "reference").float(),
-                                    fraction).half() for name in specs}
+        tensors = {
+            name: torch.lerp(
+                pair.weight(name).float(), pair.weight(name, "reference").float(), fraction
+            ).half()
+            for name in specs
+        }
     save_file(tensors, path)
 
 
@@ -278,8 +364,15 @@ def _calibrate_catalog(case, private, panel):
 
     cache = Path(panel["screen"]) / ".learning-measurements"
     cache.mkdir(exist_ok=True)
-    key = fingerprint([private["bundle_sha256"], private["screen"], panel["screen_identity"],
-                       digest(__file__), digest(screen_selection.__file__)])
+    key = fingerprint(
+        [
+            private["bundle_sha256"],
+            private["screen"],
+            panel["screen_identity"],
+            digest(__file__),
+            digest(screen_selection.__file__),
+        ]
+    )
     receipt = cache / f"calibration-{key}.json"
     expected = {"key": key, "endpoints": ["updated", "reference"], "screens": ["public", "independent"]}
     with receipt.with_suffix(".lock").open("a") as lock:
@@ -352,10 +445,23 @@ def _rerun(selected, bundle, output, control):
     if not selected["strategy"].endswith(".py"):
         return "missing_python_strategy", None
     original = _copy_patch(bundle, selected["patch"], output / "patch.safetensors", selected["patch_sha256"])
-    publish_json(output / "freeze.json", {"test": selected["test"], "strategy": selected["strategy"],
-                                          "files": flow.tree_identity(scripts), **original})
-    replay = flow.run_strategy(scripts, selected["strategy"], bundle, output / "replay",
-                               interpreter=flow.ROOT / ".venv/bin/python", control=control)
+    publish_json(
+        output / "freeze.json",
+        {
+            "test": selected["test"],
+            "strategy": selected["strategy"],
+            "files": flow.tree_identity(scripts),
+            **original,
+        },
+    )
+    replay = flow.run_strategy(
+        scripts,
+        selected["strategy"],
+        bundle,
+        output / "replay",
+        interpreter=flow.ROOT / ".venv/bin/python",
+        control=control,
+    )
     publish_json(output / "replay.json", replay)
     if event := replay["execution"].get("supervision"):
         raise ControlledInterrupt(event)
@@ -365,13 +471,15 @@ def _rerun(selected, bundle, output, control):
         return "replay_execution_failed", None
     patch = Path(replay["patch"])
     from safetensors import SafetensorError
+
     try:
         validation = validate_patch(bundle, patch)
     except (ValueError, SafetensorError):
         return "invalid_replay_patch", None
     names = original["validation"]["names"]
-    if (validation["names"] != names or any(tensor_digest(patch, name) != tensor_digest(Path(original["patch"]), name)
-                                           for name in names)):
+    if validation["names"] != names or any(
+        tensor_digest(patch, name) != tensor_digest(Path(original["patch"]), name) for name in names
+    ):
         return "replay_weights_differ", None
     if digest(original["patch"]) != selected["patch_sha256"] or digest(patch) != replay["patch_sha256"]:
         raise ValueError("Frozen weights changed")
@@ -382,21 +490,28 @@ def _rerun(selected, bundle, output, control):
 
 def _check_weights(case, patch, output, control):
     import sys
+
     from ..research_investigator import controlled_process
 
     registration = output / "measurement.json"
     publish_json(registration, {"case": case, "patch": str(patch), "patch_sha256": digest(patch)})
     checksum = digest(registration)
     report = output / "score.json"
-    work = controlled_process([sys.executable, "-m", "quiblet.learning.assessment", "--measure",
-                               str(registration), checksum], report, control=control)
+    work = controlled_process(
+        [sys.executable, "-m", "quiblet.learning.assessment", "--measure", str(registration), checksum],
+        report,
+        control=control,
+    )
     if work.get("supervision"):
         raise ControlledInterrupt(work["supervision"])
     if work["status"] != "ok":
         raise RuntimeError(f"Independent worker failed. See {work['log']}")
     score = read_json(report)
-    if (digest(registration) != checksum or score["measurement_sha256"] != checksum
-            or score["evidence_sha256"] != digest(output / "evidence.json")):
+    if (
+        digest(registration) != checksum
+        or score["measurement_sha256"] != checksum
+        or score["evidence_sha256"] != digest(output / "evidence.json")
+    ):
         raise ValueError("Independent measurement or evidence changed")
     return score
 
@@ -412,8 +527,10 @@ def _worker(registration, checksum):
     score = _measure(case, load_panel(case), patch, path)
     if digest(patch) != record["patch_sha256"] or digest(registration) != checksum:
         raise ValueError("Frozen measurement changed")
-    publish_json(registration.with_name("score.json"), {**score, "measurement_sha256": checksum,
-                                                        "evidence_sha256": digest(path)})
+    publish_json(
+        registration.with_name("score.json"),
+        {**score, "measurement_sha256": checksum, "evidence_sha256": digest(path)},
+    )
 
 
 def _attribution(record):
@@ -422,20 +539,42 @@ def _attribution(record):
     actor = meta.get("actor", "untracked")
     start = meta.get("start_turn", 0)
     calls = record["generations"]
-    assisted = (actor == "teacher" or meta.get("assisted", False) or any("teacher" in g for g in calls)
-                or any(event["reason"] == "host_interrupt" for event in record["interruptions"]))
+    assisted = (
+        actor == "teacher"
+        or meta.get("assisted", False)
+        or any("teacher" in g for g in calls)
+        or any(event["reason"] == "host_interrupt" for event in record["interruptions"])
+    )
     policy = meta.get("policy") or {}
-    student = (actor == "student" and not assisted and type(start) is int and 0 <= start < len(calls)
-               and all(isinstance(g.get("learning"), dict) for g in calls)
-               and all(g["learning"] == {"policy": policy, "capture": meta["capture"]} for g in calls[start:])
-               and all(re.fullmatch("[0-9a-f]{64}", s or "") for s in (policy.get("sha256"), meta.get("state")))
-               and type(meta.get("arm_seed")) is int)
-    return dict(actor=actor, assisted=bool(assisted), student_only=student, start_turn=start,
-                captured=(meta.get("capture") is True and not record["interruptions"]
-                          and all(g.get("features_sha256") and g.get("status") in ("response_ready", "generated")
-                                  for g in calls[start:])),
-                arm_seed=meta.get("arm_seed"), state=meta.get("state"), policy_sha256=policy.get("sha256"),
-                max_turns=meta.get("max_turns"), wall_seconds=meta.get("wall_seconds"))
+    student = (
+        actor == "student"
+        and not assisted
+        and type(start) is int
+        and 0 <= start < len(calls)
+        and all(isinstance(g.get("learning"), dict) for g in calls)
+        and all(g["learning"] == {"policy": policy, "capture": meta["capture"]} for g in calls[start:])
+        and all(re.fullmatch("[0-9a-f]{64}", s or "") for s in (policy.get("sha256"), meta.get("state")))
+        and type(meta.get("arm_seed")) is int
+    )
+    return dict(
+        actor=actor,
+        assisted=bool(assisted),
+        student_only=student,
+        start_turn=start,
+        captured=(
+            meta.get("capture") is True
+            and not record["interruptions"]
+            and all(
+                g.get("features_sha256") and g.get("status") in ("response_ready", "generated")
+                for g in calls[start:]
+            )
+        ),
+        arm_seed=meta.get("arm_seed"),
+        state=meta.get("state"),
+        policy_sha256=policy.get("sha256"),
+        max_turns=meta.get("max_turns"),
+        wall_seconds=meta.get("wall_seconds"),
+    )
 
 
 def _audit_session(session, case, result, control, *, screen):
@@ -446,27 +585,39 @@ def _audit_session(session, case, result, control, *, screen):
         raise ControlledInterrupt(event)
     checksum = digest(session)
     record = team_audit.verify_session(session.parent, control=control)
-    if (record["private_sha256"] != case["private_sha256"]
-            or Path(record["case_directory"]).resolve() != Path(case["directory"]).resolve()
-            or digest(session) != checksum):
+    if (
+        record["private_sha256"] != case["private_sha256"]
+        or Path(record["case_directory"]).resolve() != Path(case["directory"]).resolve()
+        or digest(session) != checksum
+    ):
         raise ValueError("Session differs from the declared training case")
     assisted = result["assisted"]
     result.update(_attribution(record))
     meta = record.get("learning")
-    if screen and (not meta or record.get("study_kind")
-                   or record.get("screen_qualification_sha256") != result["qualification_sha256"]):
+    if screen and (
+        not meta
+        or record.get("study_kind")
+        or record.get("screen_qualification_sha256") != result["qualification_sha256"]
+    ):
         raise ValueError("Session lacks matching public screen qualification")
     if meta and (meta["case_sha256"] != result["case_sha256"] or meta["split"] != result["split"]):
         raise ValueError("Learning case or split differs")
-    result.update(session_sha256=checksum, termination=record.get("termination"),
-                  assisted=bool(assisted or result["assisted"]),
-                  seed=record["seed"], config_sha256=record["config_sha256"],
-                  sources_sha256=fingerprint(record["sources"]), model_sha256=record["model_manifest_sha256"],
-                  first_prompt_sha256=record["turns"][0]["prompt_tokens_sha256"] if record["turns"] else None,
-                  turns=len(record["turns"]), tests=len(record["tests"]),
-                  investigation_seconds=record["wall_seconds"], paid_usd=record["paid_usd"],
-                  paid_eur=record.get("paid_eur", 0.),
-                  output_tokens=sum(g.get("recorded_generation_tokens", 0) for g in record["generations"]))
+    result.update(
+        session_sha256=checksum,
+        termination=record.get("termination"),
+        assisted=bool(assisted or result["assisted"]),
+        seed=record["seed"],
+        config_sha256=record["config_sha256"],
+        sources_sha256=fingerprint(record["sources"]),
+        model_sha256=record["model_manifest_sha256"],
+        first_prompt_sha256=record["turns"][0]["prompt_tokens_sha256"] if record["turns"] else None,
+        turns=len(record["turns"]),
+        tests=len(record["tests"]),
+        investigation_seconds=record["wall_seconds"],
+        paid_usd=record["paid_usd"],
+        paid_eur=record.get("paid_eur", 0.0),
+        output_tokens=sum(g.get("recorded_generation_tokens", 0) for g in record["generations"]),
+    )
     if case["split"] == "development" and result["assisted"]:
         raise ValueError("Assisted trajectories are restricted to training")
     require_healthy_workers(record)
@@ -482,7 +633,7 @@ def _replay_selection(record, bundle, output, control, result):
             policy_stops.add("repeated_device_memory_boundary")
         if record["phase"] != "stopped" or result["termination"] not in policy_stops:
             raise RuntimeError("Incomplete or interrupted investigator session")
-        result.update(status="failed", reason=result["termination"], reward=0.)
+        result.update(status="failed", reason=result["termination"], reward=0.0)
         return
     if record["phase"] != "finished" or record["termination"] != "model_finish":
         raise ValueError("No matching FINISH")
@@ -492,7 +643,7 @@ def _replay_selection(record, bundle, output, control, result):
     result.update(submitted=True, test=selected["test"], patch_sha256=selected["patch_sha256"])
     error, frozen = _rerun(selected, bundle, output, control)
     if error:
-        result.update(status="failed", reason=error, reward=0.)
+        result.update(status="failed", reason=error, reward=0.0)
         return
     result.update(replayed=True, empty_patch=frozen["validation"]["empty"])
     return Path(frozen["patch"])
@@ -504,30 +655,55 @@ def _assess_attempt(session, case, output, *, control, assisted, evaluate):
         session = session / "session.json"
     if session.name != "session.json" or case.get("split") not in ("train", "development"):
         raise ValueError("Expected a complete learning session and a non-final case")
-    if output.is_relative_to(session.parent / "workspace") or output.is_relative_to(Path(case["directory"]) / "bundle"):
+    if output.is_relative_to(session.parent / "workspace") or output.is_relative_to(
+        Path(case["directory"]) / "bundle"
+    ):
         raise ValueError("Private checks must run outside all public inputs")
     output.mkdir(parents=True, exist_ok=False)
     started = time.monotonic()
     control = control or ExecutionControl(stop_path=output / "STOP")
-    result = {"version": 1, "case_id": case["id"], "split": case["split"], "case_sha256": fingerprint(case),
-              "panel_sha256": case.get("panel_sha256"), "kind": case["kind"], "lineage": case["lineage"],
-              "mechanism": case["mechanism"], "family": case["family"], "assisted": assisted,
-              "submitted": False, "replayed": False, "status": "infra_error", "reward": None, "success": False}
+    result = {
+        "version": 1,
+        "case_id": case["id"],
+        "split": case["split"],
+        "case_sha256": fingerprint(case),
+        "panel_sha256": case.get("panel_sha256"),
+        "kind": case["kind"],
+        "lineage": case["lineage"],
+        "mechanism": case["mechanism"],
+        "family": case["family"],
+        "assisted": assisted,
+        "submitted": False,
+        "replayed": False,
+        "status": "infra_error",
+        "reward": None,
+        "success": False,
+    }
 
     try:
         evaluate(session, output, control, result)
-        if result["replayed"] and (digest(session) != result["session_sha256"]
-                                   or digest(output / "patch.safetensors") != result["patch_sha256"]):
+        if result["replayed"] and (
+            digest(session) != result["session_sha256"]
+            or digest(output / "patch.safetensors") != result["patch_sha256"]
+        ):
             raise ValueError("Session or submission changed while independently checking")
     except Exception as error:
         # A corrupt receipt, cancelled grader, failed worker or inconclusive
         # measurement is never a negative learning target.
-        result.update(status="infra_error", success=False, reward=None, reason=f"{type(error).__name__}: {error}")
+        result.update(
+            status="infra_error", success=False, reward=None, reason=f"{type(error).__name__}: {error}"
+        )
     if case["split"] != "train":
         result["reward"] = None
-    result.update(eligible_for_rl=(result["reward"] is not None and result.get("student_only", False)
-                                  and result.get("captured", False) and not result["assisted"]),
-                  assessment_seconds=time.monotonic() - started)
+    result.update(
+        eligible_for_rl=(
+            result["reward"] is not None
+            and result.get("student_only", False)
+            and result.get("captured", False)
+            and not result["assisted"]
+        ),
+        assessment_seconds=time.monotonic() - started,
+    )
     publish_json(output / "assessment.json", result)
     return result
 
@@ -554,6 +730,7 @@ def assess_attempt(session, case, output, *, control=None, assisted=False):
 
 if __name__ == "__main__":
     import argparse
+
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--measure", nargs=2, required=True, metavar=("MEASUREMENT", "SHA256"))
     args = parser.parse_args()

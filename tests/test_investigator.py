@@ -8,14 +8,12 @@ from types import SimpleNamespace
 import pytest
 
 from quiblet import investigator as inv
-from quiblet import research_investigator as flow
-
 
 LOOP = {"min_copies": 8, "min_repeated_tokens": 256, "max_period_tokens": 512}
 
 
 def detect(tokens, thresholds=LOOP):
-    detector = inv.ExactRepetitionDetector(thresholds, started_unix_seconds=1000.)
+    detector = inv.ExactRepetitionDetector(thresholds, started_unix_seconds=1000.0)
     for index, token in enumerate(tokens):
         evidence = detector.append(token, index / 10)
         if evidence:
@@ -45,8 +43,10 @@ def test_exact_loop_reports_generated_suffix_pattern_count_offsets_and_times():
 def test_long_nonrepeating_and_near_repeating_outputs_are_not_quota_terminated():
     assert detect(list(range(4096))) is None
     assert detect(list(range(32)) * 7 + list(range(31)) + [999]) is None
-    assert detect(list(range(33)) * 12,
-                  {"min_copies": 8, "min_repeated_tokens": 256, "max_period_tokens": 32}) is None
+    assert (
+        detect(list(range(33)) * 12, {"min_copies": 8, "min_repeated_tokens": 256, "max_period_tokens": 32})
+        is None
+    )
     # Repeating prose-like structure with a different counter each iteration is
     # not an exact loop. This detector makes no semantic repetition claim.
     varied = [token for iteration in range(64) for token in [1, 2, 3, 100 + iteration]]
@@ -69,12 +69,14 @@ def test_pinned_download_reuses_only_verified_bytes(tmp_path, monkeypatch):
     files = {"config.json": b"model", "model.safetensors": b"weights"}
     monkeypatch.setattr(inv, "BONSAI_FILES", {k: hashlib.sha256(v).hexdigest() for k, v in files.items()})
     calls = []
+
     def acquire(repo, *, revision, allow_patterns, local_dir):
         assert (repo, revision) == (inv.BONSAI["repository"], inv.BONSAI["revision"])
         assert set(allow_patterns) == set(files)
         calls.append(repo)
         for name, content in files.items():
             (local_dir / name).write_bytes(content)
+
     monkeypatch.setattr(huggingface_hub, "snapshot_download", acquire)
     assert inv.download_model(tmp_path) == inv.download_model(tmp_path)
     assert len(calls) == 1
@@ -135,7 +137,9 @@ def test_offline_and_downloaded_packs_get_same_identity(tmp_path, monkeypatch):
     inv.download_model(fetched)
     staged.mkdir()
     populate(staged)
-    monkeypatch.setattr(huggingface_hub, "snapshot_download", lambda *a, **k: pytest.fail("unnecessary download"))
+    monkeypatch.setattr(
+        huggingface_hub, "snapshot_download", lambda *a, **k: pytest.fail("unnecessary download")
+    )
     inv.download_model(staged)
     assert inv.sha(fetched / "quiblet-manifest.json") == inv.sha(staged / "quiblet-manifest.json")
 
@@ -144,68 +148,26 @@ def test_stale_worker_request_cannot_overwrite_archived_generation(tmp_path):
     archived = tmp_path / "generation.json"
     inv.write(archived, {"status": "generated"})
     path = tmp_path / "request.json"
-    inv.write(path, {"kind": "qwen", "protocol": {"config": {"models": {"qwen": inv.BONSAI}}},
-                     "model_manifest": {**inv.BONSAI, "revision": "stale"}})
+    inv.write(
+        path,
+        {
+            "kind": "qwen",
+            "protocol": {"config": {"models": {"qwen": inv.BONSAI}}},
+            "model_manifest": {**inv.BONSAI, "revision": "stale"},
+        },
+    )
     with pytest.raises(ValueError, match="Expected"):
         inv.worker(path)
     assert inv.read(archived) == {"status": "generated"}
 
 
-@pytest.fixture
-def generation(tmp_path, monkeypatch):
-    model = tmp_path / "model"
-    model.mkdir()
-    manifest = {"repository": "fixture/model", "revision": "pinned", "files": []}
-    inv.write(model / "quiblet-manifest.json", manifest)
-    monkeypatch.setattr(inv, "verify_model", lambda directory, expected: manifest)
-    config = tmp_path / "config.json"
-    inv.write(config, {
-        "seeds": [0], "models": {"qwen": manifest},
-        "process_rss_limit_bytes": 4096, "seconds_per_generation": 30,
-    })
-    protocol = tmp_path / "protocol.json"
-    inv.prepare_messages(config, [{"role": "user", "content": "Run an experiment"}], protocol, tools=flow.native_tools())
-    output = tmp_path / "generation"
-    base_python = tmp_path / "base-python"
-    base_python.touch()
-    venv_python = tmp_path / "venv" / "bin" / "python"
-    venv_python.parent.mkdir(parents=True)
-    venv_python.symlink_to(base_python)
-    child = SimpleNamespace(pid=123456789, returncode=None, waits=0, kills=[], commands=[])
-
-    def wait():
-        child.waits += 1
-        assert child.returncode is not None, "controller tried to reap a live child without killing it"
-        return child.returncode
-
-    def killpg(pid, sig):
-        assert pid == child.pid
-        child.kills.append(sig)
-        child.returncode = -sig
-
-    def popen(command, **kwargs):
-        child.commands.append((command, kwargs))
-        inv.write(output / "generation.json", {"status": "response_ready", "paid_usd": 0})
-        return child
-
-    child.poll = lambda: child.returncode
-    child.wait = wait
-    monkeypatch.setattr(inv.subprocess, "Popen", popen)
-    monkeypatch.setattr(inv.os, "killpg", killpg)
-    monkeypatch.setattr(inv.time, "sleep", lambda seconds: None)
-
-    def run(**kwargs):
-        return inv.generate(protocol, model, "qwen", 0, output, venv_python, **kwargs)
-
-    return SimpleNamespace(run=run, output=output, protocol=protocol, model=model,
-                           child=child, interpreter=venv_python, base_python=base_python)
-
-
 def test_memory_failure_retains_partial_token_costs(generation, monkeypatch):
     def ps(*args, **kwargs):
         inv.write(generation.output / "prompt-tokens.json", [11, 12, 13, 14])
-        records = [{"token": value, "generation_tokens": i, "seconds": i / 2}
-                   for i, value in enumerate((21, 22, 23), 1)]
+        records = [
+            {"token": value, "generation_tokens": i, "seconds": i / 2}
+            for i, value in enumerate((21, 22, 23), 1)
+        ]
         text = "".join(json.dumps(row) + "\n" for row in records) + '{"token":'
         (generation.output / "tokens.jsonl").write_text(text)
         return SimpleNamespace(returncode=0, stdout="5")  # KiB, above the 4 KiB fixture cap.
@@ -238,26 +200,46 @@ def test_success_preserves_venv_interpreter_and_offline_environment(generation):
     assert generation.child.kills == []
 
 
-@pytest.mark.parametrize("previous_cache,expected", [
-    ({"save_status": "saved", "saved_receipt_sha256": "rolling", "opening_receipt_sha256": "opening"},
-     ("rolling", "opening")),
-    ({"save_status": "opening_only", "opening_receipt_sha256": "opening"}, (None, "opening")),
-    ({}, (None, "inherited-before-interruption")),
-    ({"save_status": "error", "opening_receipt_sha256": None}, (None, None)),
-])
-def test_generation_pins_independent_opening_and_latest_receipts(generation, tmp_path, previous_cache, expected):
+@pytest.mark.parametrize(
+    "previous_cache,expected",
+    [
+        (
+            {"save_status": "saved", "saved_receipt_sha256": "rolling", "opening_receipt_sha256": "opening"},
+            ("rolling", "opening"),
+        ),
+        ({"save_status": "opening_only", "opening_receipt_sha256": "opening"}, (None, "opening")),
+        ({}, (None, "inherited-before-interruption")),
+        ({"save_status": "error", "opening_receipt_sha256": None}, (None, None)),
+    ],
+)
+def test_generation_pins_independent_opening_and_latest_receipts(
+    generation, tmp_path, previous_cache, expected
+):
     cache = tmp_path / "cache"
     parent = tmp_path / "parent"
     parent.mkdir()
-    inv.write(parent / "request.json", {"prefix_cache": {
-        "directory": str(cache), "expected_opening_receipt_sha256": "inherited-before-interruption"}})
-    inv.write(parent / "generation.json", {"request_sha256": inv.sha(parent / "request.json"),
-                                           "prefix_cache": previous_cache})
+    inv.write(
+        parent / "request.json",
+        {
+            "prefix_cache": {
+                "directory": str(cache),
+                "expected_opening_receipt_sha256": "inherited-before-interruption",
+            }
+        },
+    )
+    inv.write(
+        parent / "generation.json",
+        {"request_sha256": inv.sha(parent / "request.json"), "prefix_cache": previous_cache},
+    )
     # The fixture's supervised child is a stub. Exercise the real host's request ancestry.
     protocol = inv.read(generation.protocol)
-    protocol["config"].update(response_mode="workspace", action_protocol="qwen3_coder",
-                              generation_policy="native_context", prefix_cache=True,
-                              team={"rebuild_prompt_tokens": 13000})
+    protocol["config"].update(
+        response_mode="workspace",
+        action_protocol="qwen3_coder",
+        generation_policy="native_context",
+        prefix_cache=True,
+        team={"rebuild_prompt_tokens": 13000},
+    )
     inv.write(generation.protocol, protocol)
     generation.child.returncode = 0
     generation.run(prefix_cache_directory=cache, prefix_cache_parent=parent / "generation.json")

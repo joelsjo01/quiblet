@@ -16,8 +16,11 @@ def text_tokenizer(directory):
     eos = read(directory / "generation_config.json")["eos_token_id"]
     # The pack contains the publisher's Qwen tokenizer. Transformers' local
     # checkpoint heuristic can misidentify it as an older Mistral tokenizer.
-    return load_tokenizer(directory, {"local_files_only": True, "trust_remote_code": False,
-                                      "fix_mistral_regex": False}, eos_token_ids=eos)
+    return load_tokenizer(
+        directory,
+        {"local_files_only": True, "trust_remote_code": False, "fix_mistral_regex": False},
+        eos_token_ids=eos,
+    )
 
 
 class RotatedMatrix(nn.Module):
@@ -30,13 +33,23 @@ class RotatedMatrix(nn.Module):
         self.embedding = spec["embedding"]
         self.block = spec["block"]
         rows, width = original.weight.shape
-        if (spec["dtype"] != "float16" or self.embedding != isinstance(original, nn.Embedding)
-                or self.block not in (0, 512, 1024, 2048, 4096) or width % (self.block or 128)):
+        if (
+            spec["dtype"] != "float16"
+            or self.embedding != isinstance(original, nn.Embedding)
+            or self.block not in (0, 512, 1024, 2048, 4096)
+            or width % (self.block or 128)
+        ):
             raise ValueError("Unsupported Bonsai matrix layout")
         prefix = spec["path"] + "."
-        self.weight, self.scales, self.biases = (weights[prefix + key] for key in ("weight", "scales", "biases"))
-        if (self.weight.shape != (rows, width // 16) or self.weight.dtype != mx.uint32
-                or self.scales.shape != (rows, width // 128) or self.biases.shape != self.scales.shape):
+        self.weight, self.scales, self.biases = (
+            weights[prefix + key] for key in ("weight", "scales", "biases")
+        )
+        if (
+            self.weight.shape != (rows, width // 16)
+            or self.weight.dtype != mx.uint32
+            or self.scales.shape != (rows, width // 128)
+            or self.biases.shape != self.scales.shape
+        ):
             raise ValueError("Bonsai matrix does not match the uncompressed layer")
         if self.block:
             self.signs = weights[prefix + "signs"]
@@ -49,7 +62,9 @@ class RotatedMatrix(nn.Module):
         values = x.astype(mx.float32)
         if not inverse:
             values = values * self.signs
-        values = mx.hadamard_transform(values.reshape(-1, self.block), scale=self.block ** -0.5).reshape(x.shape)
+        values = mx.hadamard_transform(values.reshape(-1, self.block), scale=self.block**-0.5).reshape(
+            x.shape
+        )
         if inverse:
             values = values * self.signs
         return values.astype(x.dtype)
@@ -77,10 +92,19 @@ class RotatedMatrix(nn.Module):
     def __call__(self, x):
         if self.embedding:
             ids = x.reshape(-1)
-            values = mx.dequantize(self.weight[ids], self.scales[ids], self.biases[ids], group_size=128, bits=2)
+            values = mx.dequantize(
+                self.weight[ids], self.scales[ids], self.biases[ids], group_size=128, bits=2
+            )
             return self.rotate(values.reshape(*x.shape, -1).astype(mx.float16), inverse=True)
-        return mx.quantized_matmul(self.rotate(x, inverse=False), self.weight, self.scales, self.biases,
-                                   transpose=True, group_size=128, bits=2)
+        return mx.quantized_matmul(
+            self.rotate(x, inverse=False),
+            self.weight,
+            self.scales,
+            self.biases,
+            transpose=True,
+            group_size=128,
+            bits=2,
+        )
 
 
 def _link_rotations(model):
@@ -98,14 +122,20 @@ def _link_rotations(model):
     candidates, checks = [], []
     for group in groups:
         first = group[0]
-        if not all(isinstance(p, RotatedMatrix) and not p.embedding and p.block
-                   and p.block == first.block and p.signs.shape == first.signs.shape
-                   and p.signs.dtype == first.signs.dtype for p in group):
+        if not all(
+            isinstance(p, RotatedMatrix)
+            and not p.embedding
+            and p.block
+            and p.block == first.block
+            and p.signs.shape == first.signs.shape
+            and p.signs.dtype == first.signs.dtype
+            for p in group
+        ):
             continue
         candidates.append(group)
         checks.append(mx.stack([mx.array_equal(first.signs, p.signs) for p in group[1:]]).all())
     # Resolve all comparisons together to avoid a device synchronization per projection.
-    for group, equal in zip(candidates, mx.stack(checks).tolist() if checks else ()):
+    for group, equal in zip(candidates, mx.stack(checks).tolist() if checks else (), strict=True):
         if equal:
             state = local()
             for index, projection in enumerate(group):
@@ -118,14 +148,20 @@ def load_text(directory):
     """Use the saved language tensors directly. The vision tower has no role in a text tool call."""
     directory = Path(directory)
     config = read(directory / "config.json")
-    if (config["model_type"] != "prism_hadamard_qwen35" or config["gdn_activation_layout"] != "grouped"
-            or config["tensor_namespace"] != "mlx-vlm-qwen3_5" or config["schema_version"] != 2
-            or config["quantization"] != {"group_size": 128, "bits": 2, "mode": "affine"}):
+    if (
+        config["model_type"] != "prism_hadamard_qwen35"
+        or config["gdn_activation_layout"] != "grouped"
+        or config["tensor_namespace"] != "mlx-vlm-qwen3_5"
+        or config["schema_version"] != 2
+        or config["quantization"] != {"group_size": 128, "bits": 2, "mode": "affine"}
+    ):
         raise ValueError("Unsupported Bonsai text checkpoint")
     model = TextModel(TextModelArgs.from_dict(config["text_config"]))
-    weights = {name.removeprefix("language_model."): value
-               for name, value in mx.load(str(directory / "model.safetensors")).items()
-               if name.startswith("language_model.")}
+    weights = {
+        name.removeprefix("language_model."): value
+        for name, value in mx.load(str(directory / "model.safetensors")).items()
+        if name.startswith("language_model.")
+    }
     modules = dict(model.named_modules())
     for spec in config["modules"]:
         path = spec["path"]
@@ -141,8 +177,10 @@ def load_text(directory):
 def check_first_prompt(directory, protocol):
     """Verify both worker tokenization and the publisher's raw vocabulary without loading weights."""
     from tokenizers import Tokenizer
+
     from .investigator import template_options
     from .team_memory import token_ids_sha256
+
     tokenizer = text_tokenizer(directory)
     options = template_options(protocol, "qwen")
     messages = protocol["messages"]
@@ -158,6 +196,7 @@ if __name__ == "__main__":
     import argparse
     import json
     import sys
+
     parser = argparse.ArgumentParser(description="Check a Bonsai tool prompt with the tokenizer only")
     parser.add_argument("--check-tokenizer", type=Path, required=True)
     print(check_first_prompt(parser.parse_args().check_tokenizer, json.load(sys.stdin)))

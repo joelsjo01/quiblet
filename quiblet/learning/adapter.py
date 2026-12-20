@@ -30,9 +30,9 @@ def factors(hidden, intermediate, rank, seed):
     if type(rank) is not int or rank < 1 or rank > min(hidden, intermediate):
         raise ValueError("Invalid LoRA rank")
     params = {}
-    for name, key in zip(PROJECTIONS, mx.random.split(mx.random.key(seed), 3)):
+    for name, key in zip(PROJECTIONS, mx.random.split(mx.random.key(seed), 3), strict=True):
         width, rows = (intermediate, hidden) if name == "down" else (hidden, intermediate)
-        bound = width ** -0.5
+        bound = width**-0.5
         params[name + "_a"] = mx.random.uniform(-bound, bound, (width, rank), key=key)
         params[name + "_b"] = mx.zeros((rank, rows))
     return params
@@ -45,8 +45,8 @@ def load_factors(policy, args):
     params = load_training_tensors(path)
     expected = factors(args.hidden_size, args.intermediate_size, policy["rank"], 0)
     if set(params) != set(expected) or any(
-        p.shape != expected[key].shape or p.dtype != mx.float32
-        or not mx.isfinite(p).all().item() for key, p in params.items()
+        p.shape != expected[key].shape or p.dtype != mx.float32 or not mx.isfinite(p).all().item()
+        for key, p in params.items()
     ):
         raise ValueError("Unexpected LoRA tensors")
     return params
@@ -106,6 +106,7 @@ class Tail:
     @classmethod
     def load(cls, directory):
         from ..bonsai import RotatedMatrix
+
         directory = Path(directory)
         config = read(directory / "config.json")
         args = config["text_config"]
@@ -113,8 +114,11 @@ class Tail:
         intermediate = args["intermediate_size"]
         prefix = f"model.layers.{args['num_hidden_layers'] - 1}."
         specs = {spec["path"]: spec for spec in config["modules"]}
-        weights = {k.removeprefix("language_model."): v for k, v in
-                   mx.load(str(directory / "model.safetensors")).items() if k.startswith("language_model.")}
+        weights = {
+            k.removeprefix("language_model."): v
+            for k, v in mx.load(str(directory / "model.safetensors")).items()
+            if k.startswith("language_model.")
+        }
 
         def norm(key):
             layer = nn.RMSNorm(hidden, eps=args["rms_norm_eps"])
@@ -124,12 +128,20 @@ class Tail:
         def matrix(path, width, rows):
             return RotatedMatrix(specs[path], weights, nn.Linear(width, rows, bias=False))
 
-        projections = {name: matrix(prefix + "mlp." + name + "_proj", width, rows)
-                       for name, width, rows in (("gate", hidden, intermediate),
-                                                 ("up", hidden, intermediate),
-                                                 ("down", intermediate, hidden))}
-        return cls(norm(prefix + "post_attention_layernorm"), projections, norm("model.norm"),
-                   matrix("lm_head", hidden, args["vocab_size"]))
+        projections = {
+            name: matrix(prefix + "mlp." + name + "_proj", width, rows)
+            for name, width, rows in (
+                ("gate", hidden, intermediate),
+                ("up", hidden, intermediate),
+                ("down", intermediate, hidden),
+            )
+        }
+        return cls(
+            norm(prefix + "post_attention_layernorm"),
+            projections,
+            norm("model.norm"),
+            matrix("lm_head", hidden, args["vocab_size"]),
+        )
 
     def __call__(self, params, h):
         x = self.post_norm(h)
@@ -186,7 +198,7 @@ class Recorder:
         self.rows.append(row)
 
     def save(self, path):
-        h, ids, logp = (mx.concatenate(xs) for xs in zip(*self.rows))
+        h, ids, logp = (mx.concatenate(xs) for xs in zip(*self.rows, strict=True))
         if not mx.isfinite(logp).all().item():
             raise ValueError("Non-finite behavior likelihood")
         save_training_tensors(path, {"h": h, "tokens": ids, "logp": logp})

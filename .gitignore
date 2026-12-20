@@ -3,8 +3,7 @@
 
 # Python environments, caches, and build outputs
 .venv/
-.venv-mlx/
-.venv-inspect/
+.venv-*/
 venv/
 __pycache__/
 *.py[cod]

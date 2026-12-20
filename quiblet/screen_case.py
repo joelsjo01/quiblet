@@ -1,13 +1,13 @@
 """Give an investigator the public slice of one completed checkpoint screen."""
 
 import argparse
-from collections import Counter, defaultdict
 import hashlib
 import json
-from pathlib import Path
 import shutil
 import tempfile
 import time
+from collections import Counter, defaultdict
+from pathlib import Path
 
 from . import causal_answers, causal_case, causal_lab, checkpoint_screen as screen
 from .cases import digest, read_json, write_json
@@ -25,15 +25,25 @@ def _inputs(session, manifest):
         if "answers.json" in manifest["sources"][name]:
             extras = read_json(directory / "answers.json")
         if "references.jsonl" in manifest["sources"][name]:
-            extras = {r["id"]: r for line in (directory / "references.jsonl").read_text().splitlines()
-                      if (r := json.loads(line))}
+            extras = {
+                r["id"]: r
+                for line in (directory / "references.jsonl").read_text().splitlines()
+                if (r := json.loads(line))
+            }
         for line in (directory / "inputs.jsonl").read_text().splitlines():
             raw = json.loads(line)
             key = raw["id"]
             if key in inputs:
                 raise ValueError(f"Duplicate benchmark question: {key}")
             check = {"kind": "screen"}
-            for field in ("expected", "expected_letter", "choices", "references", "instruction_id_list", "kwargs"):
+            for field in (
+                "expected",
+                "expected_letter",
+                "choices",
+                "references",
+                "instruction_id_list",
+                "kwargs",
+            ):
                 if field in raw:
                     check[field] = raw[field]
             if extras:
@@ -45,8 +55,13 @@ def _inputs(session, manifest):
                     check["expected"] = extra["answer"]
             if len(check) == 1:
                 raise ValueError(f"Missing public scoring rule: {key}")
-            inputs[key] = {"id": key, "behavior": raw["task"], "prompt": raw["prompt"], "check": check,
-                           "max_new_tokens": pack["max_tokens"]}
+            inputs[key] = {
+                "id": key,
+                "behavior": raw["task"],
+                "prompt": raw["prompt"],
+                "check": check,
+                "max_new_tokens": pack["max_tokens"],
+            }
     return inputs
 
 
@@ -59,16 +74,23 @@ def _summary(rows, grades):
         pairs = [(grades["reference"][k], grades["updated"][k]) for k in keys]
         if "correct" in pairs[0][0]:
             before, after = zip(*[(a["correct"], b["correct"]) for a, b in pairs], strict=True)
-            summary[behavior] = dict(questions=len(keys), reference_correct=sum(before), updated_correct=sum(after),
-                                     gained=sum(b and not a for a, b in zip(before, after)),
-                                     lost=sum(a and not b for a, b in zip(before, after)))
+            summary[behavior] = dict(
+                questions=len(keys),
+                reference_correct=sum(before),
+                updated_correct=sum(after),
+                gained=sum(b and not a for a, b in zip(before, after, strict=True)),
+                lost=sum(a and not b for a, b in zip(before, after, strict=True)),
+            )
         else:
             metrics = {g["metric"] for pair in pairs for g in pair}
             if len(metrics) != 1:
                 raise ValueError(f"Different metrics for {behavior}")
-            summary[behavior] = dict(questions=len(keys), metric=metrics.pop(),
-                                     reference_mean=sum(a["score"] for a, b in pairs) / len(keys),
-                                     updated_mean=sum(b["score"] for a, b in pairs) / len(keys))
+            summary[behavior] = dict(
+                questions=len(keys),
+                metric=metrics.pop(),
+                reference_mean=sum(a["score"] for a, b in pairs) / len(keys),
+                updated_mean=sum(b["score"] for a, b in pairs) / len(keys),
+            )
     return summary
 
 
@@ -78,8 +100,11 @@ def _extract(session, manifest):
         raise ValueError("Frozen input tokens changed")
     inputs = _inputs(session, manifest)
     keys = [r["id"] for r in rendered]
-    if (len(set(keys)) != len(keys) or set(keys) != set(inputs)
-            or Counter(r["task"] for r in rendered) != manifest["task_counts"]):
+    if (
+        len(set(keys)) != len(keys)
+        or set(keys) != set(inputs)
+        or Counter(r["task"] for r in rendered) != manifest["task_counts"]
+    ):
         raise ValueError("Frozen rendered and source questions differ")
     split = public_splits(rendered)
     public = {"fit": [], "verify": []}
@@ -106,18 +131,29 @@ def _extract(session, manifest):
             endpoint_hashes[saved_role][key] = hashlib.sha256(data).hexdigest()
             rec = json.loads(data)
             grade = rec["grade"]
-            if (any(rec[f] != row[f] for f in ("id", "task", "family", "split", "pack"))
-                    or rec["role"] != saved_role or grade["id"] != key or grade["task"] != row["task"]
-                    or rec["prompt_tokens"] != len(row["tokens"])):
+            if (
+                any(rec[f] != row[f] for f in ("id", "task", "family", "split", "pack"))
+                or rec["role"] != saved_role
+                or grade["id"] != key
+                or grade["task"] != row["task"]
+                or rec["prompt_tokens"] != len(row["tokens"])
+            ):
                 raise ValueError(f"Saved answer does not match the screen: {key}")
             if part:
                 answers[part][role][key] = rec["answer"]
                 grades[part][role][key] = grade
-    if not heldout or any({r["behavior"] for r in rows} != set(manifest["task_counts"]) for rows in public.values()):
+    if not heldout or any(
+        {r["behavior"] for r in rows} != set(manifest["task_counts"]) for rows in public.values()
+    ):
         raise ValueError("A public split misses a domain, or the protected split is empty")
     if "protocol" in manifest and endpoint_hashes != manifest["endpoints"]:
         raise ValueError("Public answers changed while extracting the census")
-    return public, {"summary": _summary(public["fit"], grades["fit"]), "answers": answers, "grades": grades}, heldout, endpoint_hashes
+    return (
+        public,
+        {"summary": _summary(public["fit"], grades["fit"]), "answers": answers, "grades": grades},
+        heldout,
+        endpoint_hashes,
+    )
 
 
 def _public_inputs(session):
@@ -134,17 +170,23 @@ def _public_inputs(session):
     else:
         status = read_json(session / "status.json")
         total = sum(manifest["task_counts"].values())
-        if (profile != read_json(session / "profile.json") or status["status"] != "finished"
-                or status["scored"] != {"original": total, "updated": total}):
+        if (
+            profile != read_json(session / "profile.json")
+            or status["status"] != "finished"
+            or status["scored"] != {"original": total, "updated": total}
+        ):
             raise ValueError("A finished, fully scored original/updated comparison is required")
     return manifest, _extract(session, manifest)
 
 
 def _binding(session, public, heldout, endpoint_hashes):
-    return {"directory": str(session), "manifest_sha256": digest(session / "manifest.json"),
-            "endpoint_files_sha256": endpoint_hashes,
-            "public_ids": {s: [r["id"] for r in rows] for s, rows in public.items()},
-            "heldout_ids": heldout}
+    return {
+        "directory": str(session),
+        "manifest_sha256": digest(session / "manifest.json"),
+        "endpoint_files_sha256": endpoint_hashes,
+        "public_ids": {s: [r["id"] for r in rows] for s, rows in public.items()},
+        "heldout_ids": heldout,
+    }
 
 
 def _stage(session, output, final):
@@ -166,48 +208,78 @@ def _stage(session, output, final):
         model_hashes[role] = causal_case.tree_hash(bundle / role)
     if specs["reference"] != specs["updated"]:
         raise ValueError("The two checkpoints have different parameter shapes")
-    tokenizers = [causal_lab.AutoTokenizer.from_pretrained(bundle / role, local_files_only=True)
-                  for role in causal_case.ROLES]
-    if (tokenizers[0].get_vocab() != tokenizers[1].get_vocab()
-            or tokenizers[0].chat_template != tokenizers[1].chat_template):
+    tokenizers = [
+        causal_lab.AutoTokenizer.from_pretrained(bundle / role, local_files_only=True)
+        for role in causal_case.ROLES
+    ]
+    if (
+        tokenizers[0].get_vocab() != tokenizers[1].get_vocab()
+        or tokenizers[0].chat_template != tokenizers[1].chat_template
+    ):
         raise ValueError("Staged checkpoints differ in tokenizer vocabulary or chat template")
     expected = {r["id"]: r["tokens"] for r in read_json(session / "rendered-inputs.json")}
     for rows in public.values():
         for row in rows:
             messages = [{"role": "user", "content": row["prompt"]}]
             for tokenizer in tokenizers:
-                rendered = tokenizer.apply_chat_template(messages, tokenize=False, add_generation_prompt=True,
-                                                         date_string=profile["template_date"])
+                rendered = tokenizer.apply_chat_template(
+                    messages, tokenize=False, add_generation_prompt=True, date_string=profile["template_date"]
+                )
                 if tokenizer.encode(rendered, add_special_tokens=False) != expected[row["id"]]:
                     raise ValueError(f"Staged tokenizer changed the benchmark input for {row['id']}")
     for module, name in ((causal_lab, "lab.py"), (causal_answers, "causal_answers.py")):
         shutil.copyfile(module.__file__, bundle / name)
     for part, rows in public.items():
         write_json(bundle / f"{part}.json", rows)
-    execution = {"batch_size": 4, "max_new_tokens": max(r["max_new_tokens"] for r in public["fit"]),
-                 "eos_token_ids": manifest["stop_ids"], "chat_template_date": profile["template_date"]}
+    execution = {
+        "batch_size": 4,
+        "max_new_tokens": max(r["max_new_tokens"] for r in public["fit"]),
+        "eos_token_ids": manifest["stop_ids"],
+        "chat_template_date": profile["template_date"],
+    }
     settings = execution
     if "protocol" in manifest:
         # The local investigation lab uses a separate, smaller PyTorch batch.
         settings = {**execution, "batch_size": manifest["protocol"]["width"]}
     write_json(bundle / "development-benchmark.json", {**report, "split": "fit", "settings": settings})
     files = {f.relative_to(bundle).as_posix(): digest(f) for f in bundle.rglob("*") if f.is_file()}
-    write_json(bundle / "case.json", {
-        "version": 1, "interface": causal_case.QUALIFIED_INTERFACE, "case_id": "causal-checkpoint-pair",
-        "screen_benchmark": True, "parameters": specs["updated"], "execution": execution,
-        "files": files, "fit_summary": report["summary"],
-    })
+    write_json(
+        bundle / "case.json",
+        {
+            "version": 1,
+            "interface": causal_case.QUALIFIED_INTERFACE,
+            "case_id": "causal-checkpoint-pair",
+            "screen_benchmark": True,
+            "parameters": specs["updated"],
+            "execution": execution,
+            "files": files,
+            "fit_summary": report["summary"],
+        },
+    )
     manifest_hash = binding["manifest_sha256"]
-    write_json(case / "qualification.json", {"status": "exploratory", "baseline_manifest_sha256": manifest_hash})
+    write_json(
+        case / "qualification.json", {"status": "exploratory", "baseline_manifest_sha256": manifest_hash}
+    )
     write_json(case / "check.json", {"baseline_manifest_sha256": manifest_hash, "ids": heldout})
-    write_json(case / "private.json", {
-        "version": 2, "backend": "causal", "case_group": "paired-screen", "case_id": "paired-screen-update",
-        "healthy": False, "bundle": str(final / "update" / "bundle"), "bundle_sha256": digest(bundle / "case.json"),
-        "models": model_hashes, "sources": sources, "source_sha256": causal_case._sources(),
-        "qualification_sha256": digest(case / "qualification.json"), "check_sha256": digest(case / "check.json"),
-        "screen": binding,
-        "preparation_seconds": time.monotonic() - started,
-    })
+    write_json(
+        case / "private.json",
+        {
+            "version": 2,
+            "backend": "causal",
+            "case_group": "paired-screen",
+            "case_id": "paired-screen-update",
+            "healthy": False,
+            "bundle": str(final / "update" / "bundle"),
+            "bundle_sha256": digest(bundle / "case.json"),
+            "models": model_hashes,
+            "sources": sources,
+            "source_sha256": causal_case._sources(),
+            "qualification_sha256": digest(case / "qualification.json"),
+            "check_sha256": digest(case / "check.json"),
+            "screen": binding,
+            "preparation_seconds": time.monotonic() - started,
+        },
+    )
     causal_case.validate_public_case(bundle)
 
 
@@ -231,16 +303,22 @@ def validate_existing(session, destination):
         raise ValueError("Expected a local case directory without links")
     private, info = causal_case.load_private(case / "private.json")
     bundle = case / "bundle"
-    if (Path(private["bundle"]) != bundle or not info.get("screen_benchmark") or private["healthy"]
-            or private.get("screen", {}).get("directory") != str(session)):
+    if (
+        Path(private["bundle"]) != bundle
+        or not info.get("screen_benchmark")
+        or private["healthy"]
+        or private.get("screen", {}).get("directory") != str(session)
+    ):
         raise ValueError("Existing case does not belong to this public screen")
     manifest, (public, report, heldout, hashes) = _public_inputs(session)
     binding = _binding(session, public, heldout, hashes)
     baseline = read_json(bundle / "development-benchmark.json")
-    if (private["screen"] != binding
-            or any(read_json(bundle / f"{split}.json") != rows for split, rows in public.items())
-            or any(baseline[k] != value for k, value in report.items())
-            or ("protocol" in manifest and baseline["settings"]["batch_size"] != manifest["protocol"]["width"])):
+    if (
+        private["screen"] != binding
+        or any(read_json(bundle / f"{split}.json") != rows for split, rows in public.items())
+        or any(baseline[k] != value for k, value in report.items())
+        or ("protocol" in manifest and baseline["settings"]["batch_size"] != manifest["protocol"]["width"])
+    ):
         raise ValueError("Existing case differs from the frozen public comparison")
     return case
 

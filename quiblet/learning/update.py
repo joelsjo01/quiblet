@@ -3,13 +3,13 @@
 import fcntl
 import gc
 import importlib.metadata
-from itertools import groupby
 import math
 import os
-from pathlib import Path
 import sys
 import tempfile
 import time
+from itertools import groupby
+from pathlib import Path
 from types import SimpleNamespace
 
 import mlx.core as mx
@@ -22,8 +22,16 @@ from mlx_lm.models.cache import load_prompt_cache, save_prompt_cache
 from .. import investigator as gen
 from ..prefix_cache import opening_length
 from ..supervision import fingerprint
-from .adapter import (Tail, attach, factors, load_factors, load_training_tensors, policy_logp,
-                      save_training_tensors, token_logp)
+from .adapter import (
+    Tail,
+    attach,
+    factors,
+    load_factors,
+    load_training_tensors,
+    policy_logp,
+    save_training_tensors,
+    token_logp,
+)
 from .journal import check_checkpoint
 
 
@@ -35,8 +43,7 @@ class SharedPrefill:
         self.step = step
         # A rebuild can shorten the next common prefix *behind* the current
         # restore point. Save the shared opening on the first cold pass.
-        self.opening = (min(opening_length(prompts[0], p, step) for p in prompts)
-                        if len(prompts) > 1 else 0)
+        self.opening = min(opening_length(prompts[0], p, step) for p in prompts) if len(prompts) > 1 else 0
         self.slots = {}
         self.reused = 0
 
@@ -44,13 +51,12 @@ class SharedPrefill:
         # Always recompute the position that predicts the first supervised token.
         if step != self.step:
             raise ValueError("SFT prefix chunk size changed")
-        self.boundary = min(opening_length(prompt, following, step),
-                            (len(prompt) - 1) // step * step)
+        self.boundary = min(opening_length(prompt, following, step), (len(prompt) - 1) // step * step)
         self.reused, self.loaded = 0, None
         for name in ("latest", "opening"):
             if name in self.slots:
                 tokens, checksum = self.slots[name]
-                if len(tokens) < len(prompt) and prompt[:len(tokens)] == tokens:
+                if len(tokens) < len(prompt) and prompt[: len(tokens)] == tokens:
                     path = self.directory / f"{name}.safetensors"
                     if gen.sha(path) != checksum:
                         raise ValueError("SFT prefix changed")
@@ -75,10 +81,15 @@ class SharedPrefill:
 def supervised_features(model, tap, item, config, *, prefix=None, following=()):
     """Teacher forcing. Position i - 1 predicts token i, across chunk boundaries."""
     prompt, tokens, mask = item["prompt"], item["tokens"], item["mask"]
-    if (not prompt or len(prompt) > config["team"]["max_prompt_tokens"]
-            or not tokens or len(mask) != len(tokens) or not any(mask)
-            or any(type(v) is not bool for v in mask)
-            or len(prompt) + len(tokens) > config["device_context_tokens"]):
+    if (
+        not prompt
+        or len(prompt) > config["team"]["max_prompt_tokens"]
+        or not tokens
+        or len(mask) != len(tokens)
+        or not any(mask)
+        or any(type(v) is not bool for v in mask)
+        or len(prompt) + len(tokens) > config["device_context_tokens"]
+    ):
         raise ValueError("Invalid or truncated supervised decision")
     inputs = prompt + tokens[:-1]
     if any(type(x) is not int or not 0 <= x < model.args.vocab_size for x in inputs + tokens[-1:]):
@@ -88,7 +99,7 @@ def supervised_features(model, tap, item, config, *, prefix=None, following=()):
     step = config["prefill_step_size"]
     if type(step) is not int or step <= 0:
         raise ValueError("Expected a positive prefill chunk size")
-    cache, offset = (prefix.start(prompt, following, step, model) if prefix else (model.make_cache(), 0))
+    cache, offset = prefix.start(prompt, following, step, model) if prefix else (model.make_cache(), 0)
     kv = gen.long_turn_cache_options(config)
     start = offset
     while start < len(inputs):
@@ -125,13 +136,23 @@ def extract(job, output):
             prefix = SharedPrefill(temp, prompts, job["config"]["prefill_step_size"])
             for i, example in enumerate(examples):
                 following = prompts[i + 1] if i + 1 < len(prompts) else ()
-                data = supervised_features(model, tap, example, job["config"], prefix=prefix, following=following)
+                data = supervised_features(
+                    model, tap, example, job["config"], prefix=prefix, following=following
+                )
                 path = output / f"supervised-{len(items):05d}.safetensors"
                 save_training_tensors(path, data)
-                labels = [x for x, kept in zip(example["tokens"], example["mask"]) if kept]
-                items.append({"file": str(path), "sha256": gen.sha(path), "tokens": labels,
-                              "reused": prefix.reused, "slot": prefix.loaded, "example_sha256": fingerprint(example),
-                              "weight": example["weight"] / len(labels)})
+                labels = [x for x, kept in zip(example["tokens"], example["mask"], strict=True) if kept]
+                items.append(
+                    {
+                        "file": str(path),
+                        "sha256": gen.sha(path),
+                        "tokens": labels,
+                        "reused": prefix.reused,
+                        "slot": prefix.loaded,
+                        "example_sha256": fingerprint(example),
+                        "weight": example["weight"] / len(labels),
+                    }
+                )
                 tap.last = None
     return items
 
@@ -143,20 +164,30 @@ def feature_rows(item, hidden, vocabulary, online):
     data = load_training_tensors(path)
     count = len(item["tokens"])
     expected = {"h", "tokens", "logp"} if online else {"h", "tokens"}
-    if (not count or set(data) != expected
-            or any(type(t) is not int or not 0 <= t < vocabulary for t in item["tokens"])
-            or data["tokens"].dtype not in (mx.int32, mx.uint32) or data["tokens"].tolist() != item["tokens"]
-            or data["h"].shape != (count, hidden) or data["h"].dtype != mx.float32
-            or not mx.isfinite(data["h"]).all().item()
-            or online and (data["logp"].shape != (count,) or data["logp"].dtype != mx.float32
-                           or not mx.isfinite(data["logp"]).all().item() or (data["logp"] > 0).any().item())):
+    if (
+        not count
+        or set(data) != expected
+        or any(type(t) is not int or not 0 <= t < vocabulary for t in item["tokens"])
+        or data["tokens"].dtype not in (mx.int32, mx.uint32)
+        or data["tokens"].tolist() != item["tokens"]
+        or data["h"].shape != (count, hidden)
+        or data["h"].dtype != mx.float32
+        or not mx.isfinite(data["h"]).all().item()
+        or online
+        and (
+            data["logp"].shape != (count,)
+            or data["logp"].dtype != mx.float32
+            or not mx.isfinite(data["logp"]).all().item()
+            or (data["logp"] > 0).any().item()
+        )
+    ):
         raise ValueError("Features do not match decision")
     return data
 
 
 def objective(params, tail, h, ids, weight, *, sampling, suppressed, reference, penalty):
     logits = tail(params, h)
-    kl = mx.array(0.)
+    kl = mx.array(0.0)
     if sampling is None:
         logp = token_logp(logits, ids)
     else:
@@ -179,7 +210,7 @@ def step(tail, params, optimizer, items, job, reference, hidden):
     sampling = job["config"]["models"]["qwen"]["sampling"] if online else None
     # Match the single-position decode kernels exactly for on-policy likelihoods.
     chunk = 1 if online else cfg["chunk"]
-    coefficient = cfg["kl"] / job["divisor"] if online else 0.
+    coefficient = cfg["kl"] / job["divisor"] if online else 0.0
     gradient = mx.value_and_grad(objective)
     gradients = {k: mx.zeros_like(p) for k, p in params.items()}
     cost, drift, nll = mx.zeros(3)
@@ -192,8 +223,16 @@ def step(tail, params, optimizer, items, job, reference, hidden):
         for start in range(offset, len(item["tokens"]), chunk):
             sl = slice(start, start + chunk)
             (loss, logp, kl), part = gradient(
-                params, tail, data["h"][sl], data["tokens"][sl], item["weight"],
-                sampling=sampling, suppressed=job["suppressed"], reference=reference, penalty=coefficient)
+                params,
+                tail,
+                data["h"][sl],
+                data["tokens"][sl],
+                item["weight"],
+                sampling=sampling,
+                suppressed=job["suppressed"],
+                reference=reference,
+                penalty=coefficient,
+            )
             if online and not mx.array_equal(logp, data["logp"][sl]).item():
                 raise ValueError("Recomputed action likelihood differs from sampling. Discard this batch")
             gradients = {k: v + part[k] for k, v in gradients.items()}
@@ -201,8 +240,13 @@ def step(tail, params, optimizer, items, job, reference, hidden):
             count += logp.size
             mx.eval(gradients, cost, drift, nll)
     grads, norm = optim.clip_grad_norm(gradients, cfg["clip"])
-    metrics = {"tokens": count, "objective": cost.item(), "kl_per_token": drift.item() / count,
-               "nll": nll.item() / count, "gradient_norm": norm.item()}
+    metrics = {
+        "tokens": count,
+        "objective": cost.item(),
+        "kl_per_token": drift.item() / count,
+        "nll": nll.item() / count,
+        "gradient_norm": norm.item(),
+    }
     if not all(math.isfinite(v) for v in metrics.values()) or metrics["gradient_norm"] == 0:
         raise ValueError(f"No usable gradient: {metrics}")
     new = optimizer.apply_gradients(grads, params)
@@ -230,10 +274,12 @@ def run(path, expected):
         committed = path.parent / "checkpoint.json"
         if committed.exists():
             saved = gen.read(committed)
-            if (saved["job_sha256"] != expected
-                    or saved["policy"]["base"] != base
-                    or saved["policy"]["adapter"] != str(path.parent / "adapter.safetensors")
-                    or saved["optimizer"]["file"] != str(path.parent / "optimizer.safetensors")):
+            if (
+                saved["job_sha256"] != expected
+                or saved["policy"]["base"] != base
+                or saved["policy"]["adapter"] != str(path.parent / "adapter.safetensors")
+                or saved["optimizer"]["file"] != str(path.parent / "optimizer.safetensors")
+            ):
                 raise ValueError("Invalid checkpoint at update destination")
             check_checkpoint(saved)
             return
@@ -265,8 +311,11 @@ def _fit(path, expected, job, started):
     gc.collect()
     mx.clear_cache()
     preparation = time.monotonic() - started
-    params = (load_factors(policy, args) if policy["adapter"] else
-              factors(args.hidden_size, args.intermediate_size, policy["rank"], cfg["seed"]))
+    params = (
+        load_factors(policy, args)
+        if policy["adapter"]
+        else factors(args.hidden_size, args.intermediate_size, policy["rank"], cfg["seed"])
+    )
     reference = load_factors(job["reference"], args) if online else None
     optimizer = _optimizer(job)
     tail = Tail.load(directory)
@@ -289,16 +338,32 @@ def _fit(path, expected, job, started):
         raise ValueError("Adapter failed reload verification")
     if gen.sha(path) != expected:
         raise ValueError("Job changed during the update")
-    gen.write(output / "checkpoint.json", {
-        "mode": job["mode"], "policy": updated, "parent": policy["sha256"],
-        "job_sha256": expected, "history": history,
-        "optimizer": {"file": str(state), "sha256": gen.sha(state)},
-        "features": [{"sha256": item["sha256"], "count": len(item["tokens"]) - item.get("offset", 0),
-                      "reused_prompt": item.get("reused", 0), "slot": item.get("slot")} for item in items],
-        "parameters": sum(v.size for v in params.values()), "mlx_peak_bytes": mx.get_peak_memory(),
-        "versions": {p: importlib.metadata.version(p) for p in ("mlx", "mlx-metal", "mlx-lm")},
-        "device": mx.device_info(), "preparation_seconds": preparation,
-        "worker_seconds": time.monotonic() - started})
+    gen.write(
+        output / "checkpoint.json",
+        {
+            "mode": job["mode"],
+            "policy": updated,
+            "parent": policy["sha256"],
+            "job_sha256": expected,
+            "history": history,
+            "optimizer": {"file": str(state), "sha256": gen.sha(state)},
+            "features": [
+                {
+                    "sha256": item["sha256"],
+                    "count": len(item["tokens"]) - item.get("offset", 0),
+                    "reused_prompt": item.get("reused", 0),
+                    "slot": item.get("slot"),
+                }
+                for item in items
+            ],
+            "parameters": sum(v.size for v in params.values()),
+            "mlx_peak_bytes": mx.get_peak_memory(),
+            "versions": {p: importlib.metadata.version(p) for p in ("mlx", "mlx-metal", "mlx-lm")},
+            "device": mx.device_info(),
+            "preparation_seconds": preparation,
+            "worker_seconds": time.monotonic() - started,
+        },
+    )
 
 
 if __name__ == "__main__":

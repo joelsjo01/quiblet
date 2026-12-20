@@ -9,7 +9,7 @@ def test_repair_report_shows_collateral_damage_on_unseen_questions(tmp_path):
         for split in ("development", "heldout"):
             row = {"id": task + split, "task": task, "family": task + split, "split": split}
             rows.append(row)
-            for role, grade in zip(("original", "updated", "repaired"), grades):
+            for role, grade in zip(("original", "updated", "repaired"), grades, strict=True):
                 path = answerfile(candidate if role == "repaired" else tmp_path, role, row)
                 path.parent.mkdir(exist_ok=True)
                 save(path, {**row, "grade": {"correct": grade}, "finish": "stop"})
@@ -26,14 +26,14 @@ def test_text_metrics_and_zero_observed_losses_keep_their_meaning(tmp_path):
         for i in range(5):
             row = {"id": f"{task}/{i}", "task": task, "family": str(i), "split": "heldout"}
             rows.append(row)
-            for role, score in (("original", .37), ("updated", .42)):
+            for role, score in (("original", 0.37), ("updated", 0.42)):
                 grade = {"metric": "chrF++", "score": score} if task == "translation" else {"correct": True}
                 path = answerfile(tmp_path, role, row)
                 path.parent.mkdir(exist_ok=True)
                 save(path, {**row, "grade": grade, "finish": "stop"})
     summarize(tmp_path, tmp_path, ("original", "updated"), rows, final=True)
     tasks = read(tmp_path / "status.json")["tasks"]
-    assert abs(tasks["translation"]["difference"] - .05) < 1e-9
+    assert abs(tasks["translation"]["difference"] - 0.05) < 1e-9
     assert "newly_wrong" not in tasks["translation"]
     assert tasks["reading"]["newly_wrong"] == 0
-    assert tasks["reading"]["newly_wrong_fraction_upper_95"] > .4
+    assert tasks["reading"]["newly_wrong_fraction_upper_95"] > 0.4

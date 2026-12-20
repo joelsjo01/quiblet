@@ -1,9 +1,9 @@
 """Read-only, content-free progress from the local queue. No model or teacher access."""
 
-from collections import Counter
 import fcntl
-from pathlib import Path
 import time
+from collections import Counter
+from pathlib import Path
 
 from .. import investigator as gen
 
@@ -65,8 +65,9 @@ def status(root):
         path = root / "jobs" / job["id"]
         intent = path / "intent.json"
         if not intent.exists():
-            if ((path / "result.json").exists()
-                    or any((root / "jobs" / later["id"]).exists() for later in jobs[index+1:])):
+            if (path / "result.json").exists() or any(
+                (root / "jobs" / later["id"]).exists() for later in jobs[index + 1 :]
+            ):
                 raise ValueError(f"Missing intent for {job['id']}")
             break
         row = {"id": job["id"], "kind": job["kind"]}
@@ -76,8 +77,11 @@ def status(root):
                 record = gen.read(session)
                 if "learning" in record:
                     _episode(record, totals)
-                    row["last_episode"] = {"phase": record["phase"], "turns": len(record["turns"]),
-                                           "termination": record.get("termination")}
+                    row["last_episode"] = {
+                        "phase": record["phase"],
+                        "turns": len(record["turns"]),
+                        "termination": record.get("termination"),
+                    }
             receipt = directory / "grade/assessment.json"
             if receipt.exists():
                 grade = gen.read(receipt)
@@ -108,8 +112,13 @@ def status(root):
     if expected > completed:
         raise ValueError("Committed jobs missing from study history")
     totals["uncached_tokens"] = totals["prompt_tokens"] - totals["cached_tokens"]
-    return {"running": _in_use(root / "LOCK"), "stop_requested": (root / "STOP").exists(),
-            "pause_requested": (root / "PAUSE").exists(), "jobs": len(jobs),
-            "completed": completed,
-            "timeline": timeline, "totals": dict(totals),
-            "scope": "Recorded attempts only. Elapsed job times include pauses. Use the teacher ledger for billing."}
+    return {
+        "running": _in_use(root / "LOCK"),
+        "stop_requested": (root / "STOP").exists(),
+        "pause_requested": (root / "PAUSE").exists(),
+        "jobs": len(jobs),
+        "completed": completed,
+        "timeline": timeline,
+        "totals": dict(totals),
+        "scope": "Recorded attempts only. Elapsed job times include pauses. Use the teacher ledger for billing.",
+    }

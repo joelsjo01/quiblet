@@ -3,21 +3,21 @@
 import hashlib
 import json
 import os
-from pathlib import Path
 import platform
 import shutil
 import signal
 import threading
 import time
+from pathlib import Path
 
 import pytest
 
 from quiblet import research_workspace as workspace
 from quiblet.supervision import CycleDetector, ExecutionControl, canonical_action
 
-
-requires_seatbelt = pytest.mark.skipif(platform.system() != "Darwin" or not shutil.which("sandbox-exec"),
-                                      reason="macOS Seatbelt integration")
+requires_seatbelt = pytest.mark.skipif(
+    platform.system() != "Darwin" or not shutil.which("sandbox-exec"), reason="macOS Seatbelt integration"
+)
 
 
 def test_stop_is_persistent_and_operation_interrupt_is_consumed_once(tmp_path):
@@ -38,14 +38,14 @@ def test_stop_is_persistent_and_operation_interrupt_is_consumed_once(tmp_path):
 
 
 def test_deadline_is_monotonic_and_is_not_inferred_from_silence(monkeypatch):
-    clocks = {"wall": 1000., "mono": 20.}
+    clocks = {"wall": 1000.0, "mono": 20.0}
     monkeypatch.setattr(time, "time", lambda: clocks["wall"])
     monkeypatch.setattr(time, "monotonic", lambda: clocks["mono"])
-    bounded = ExecutionControl(deadline_unix_seconds=1010.)
+    bounded = ExecutionControl(deadline_unix_seconds=1010.0)
     unbounded = ExecutionControl()
-    clocks.update(wall=500., mono=29.)
+    clocks.update(wall=500.0, mono=29.0)
     assert bounded.poll() is None
-    clocks["mono"] = 30.
+    clocks["mono"] = 30.0
     assert bounded.poll()["reason"] == "session_deadline"
     assert unbounded.poll() is None
 
@@ -95,7 +95,8 @@ def request_when_running(receipt, request, reason, *, marker=None):
             if state.get("status") == "running" and (marker is None or marker.exists()):
                 request.write_text(reason)
                 return
-            time.sleep(.01)
+            time.sleep(0.01)
+
     thread = threading.Thread(target=request_control, daemon=True)
     thread.start()
     return thread
@@ -106,12 +107,18 @@ def request_when_running(receipt, request, reason, *, marker=None):
 def test_interrupt_kills_hung_tool_and_next_command_can_recover(tmp_path, code):
     run, interrupt = tmp_path / "run", tmp_path / "INTERRUPT"
     control = ExecutionControl(interrupt_path=interrupt)
-    sender = request_when_running(run / "execution.json", interrupt, "cancel only this calculation",
-                                  marker=tmp_path / "workspace/READY")
+    sender = request_when_running(
+        run / "execution.json", interrupt, "cancel only this calculation", marker=tmp_path / "workspace/READY"
+    )
     started = time.monotonic()
-    result = workspace.execute("from pathlib import Path\nPath('READY').write_text('started')\n" + code,
-                               tmp_path / "workspace", readonly=[], output=run,
-                               seconds=5, control=control)
+    result = workspace.execute(
+        "from pathlib import Path\nPath('READY').write_text('started')\n" + code,
+        tmp_path / "workspace",
+        readonly=[],
+        output=run,
+        seconds=5,
+        control=control,
+    )
     sender.join(timeout=1)
     assert result["status"] == "host_interrupt", result
     assert result["returncode"] == -signal.SIGKILL
@@ -120,8 +127,13 @@ def test_interrupt_kills_hung_tool_and_next_command_can_recover(tmp_path, code):
     assert result["output_complete"] is True
     with pytest.raises(ProcessLookupError):
         os.kill(result["pid"], 0)
-    next_result = workspace.execute("print('revised experiment')", tmp_path / "workspace", readonly=[],
-                                    output=tmp_path / "revised", control=control)
+    next_result = workspace.execute(
+        "print('revised experiment')",
+        tmp_path / "workspace",
+        readonly=[],
+        output=tmp_path / "revised",
+        control=control,
+    )
     assert next_result["status"] == "ok"
     assert Path(next_result["stdout"]["path"]).read_text().strip() == "revised experiment"
 
@@ -130,18 +142,35 @@ def test_interrupt_kills_hung_tool_and_next_command_can_recover(tmp_path, code):
 def test_stop_while_tool_waits_and_shared_session_deadline_prevent_forever_runs(tmp_path):
     run, stop = tmp_path / "run", tmp_path / "STOP"
     control = ExecutionControl(stop_path=stop)
-    sender = request_when_running(run / "execution.json", stop, "stop the whole investigation",
-                                  marker=tmp_path / "workspace/READY")
-    result = workspace.execute("from pathlib import Path\nPath('READY').write_text('started')\nimport time; time.sleep(1000)", tmp_path / "workspace", readonly=[],
-                               output=run, seconds=5, control=control)
+    sender = request_when_running(
+        run / "execution.json", stop, "stop the whole investigation", marker=tmp_path / "workspace/READY"
+    )
+    result = workspace.execute(
+        "from pathlib import Path\nPath('READY').write_text('started')\nimport time; time.sleep(1000)",
+        tmp_path / "workspace",
+        readonly=[],
+        output=run,
+        seconds=5,
+        control=control,
+    )
     sender.join(timeout=1)
     assert result["status"] == "host_stop" and result["supervision"]["scope"] == "session"
-    refused = workspace.execute("raise AssertionError('must not run')", tmp_path / "workspace", readonly=[],
-                                output=tmp_path / "refused", control=control)
+    refused = workspace.execute(
+        "raise AssertionError('must not run')",
+        tmp_path / "workspace",
+        readonly=[],
+        output=tmp_path / "refused",
+        control=control,
+    )
     assert refused["status"] == "host_stop" and "pid" not in refused
-    deadline = ExecutionControl(deadline_unix_seconds=time.time() + .5)
-    result = workspace.execute("while True: pass", tmp_path / "workspace", readonly=[],
-                               output=tmp_path / "deadline", control=deadline)
+    deadline = ExecutionControl(deadline_unix_seconds=time.time() + 0.5)
+    result = workspace.execute(
+        "while True: pass",
+        tmp_path / "workspace",
+        readonly=[],
+        output=tmp_path / "deadline",
+        control=deadline,
+    )
     assert result["status"] == "session_deadline"
     assert result["supervision"]["scope"] == "session"
 
@@ -152,9 +181,15 @@ def test_host_can_cancel_even_a_hung_interpreter_probe(tmp_path):
     launcher = tmp_path / "hung-python"
     launcher.write_text("#!/bin/sh\nexec /bin/sleep 1000\n")
     launcher.chmod(0o700)
-    control = ExecutionControl(deadline_unix_seconds=time.time() + .15)
-    result = workspace.execute("pass", tmp_path / "workspace", readonly=[], output=tmp_path / "run",
-                               interpreter=launcher, control=control)
+    control = ExecutionControl(deadline_unix_seconds=time.time() + 0.15)
+    result = workspace.execute(
+        "pass",
+        tmp_path / "workspace",
+        readonly=[],
+        output=tmp_path / "run",
+        interpreter=launcher,
+        control=control,
+    )
     assert result["status"] == "session_deadline"
     assert result["wall_seconds"] < 2
     assert result["output_complete"] is True

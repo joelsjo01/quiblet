@@ -1,33 +1,9 @@
 """Public patch checks resume at the next canonical generation batch."""
 
-import json
-
 import pytest
 from safetensors.torch import save_file
 
 from quiblet.causal_lab import ResearchCase
-from test_causal_evaluation import released_checkpoint, suite_data
-
-
-@pytest.fixture
-def public_case(tmp_path, monkeypatch):
-    monkeypatch.chdir(tmp_path)
-    bundle = tmp_path / "case"
-    bundle.mkdir()
-    for role in ("reference", "updated"):
-        target = released_checkpoint(bundle / role, updated=(role == "updated"))
-        # The public lab uses the index only for direct tensor inspection.
-        (target / "model.safetensors.index.json").write_text(json.dumps({"weight_map": {"lm_head.weight": "model.safetensors"}}))
-    (bundle / "case.json").write_text(json.dumps({"execution": {"batch_size": 4, "max_new_tokens": 1, "eos_token_ids": [2]}}))
-    parts = suite_data()["parts"]
-    answers = {}
-    for part in ("fit", "verify"):
-        rows = parts[part][:6] + parts[part][-6:]
-        (bundle / f"{part}.json").write_text(json.dumps(rows))
-        answers[part] = {role: {r["id"]: str(int((r["behavior"] == "gain") == (role == "updated"))) for r in rows}
-                         for role in ("updated", "reference")}
-    (bundle / "development-benchmark.json").write_text(json.dumps({"answers": answers}))
-    return ResearchCase(bundle)
 
 
 def test_patch_cache_expansion_and_immutability(public_case, tmp_path):
@@ -61,7 +37,13 @@ def test_patch_cache_expansion_and_immutability(public_case, tmp_path):
     changed = case.benchmark(patch=patch)
     assert changed["patch_sha256"] != full["patch_sha256"]
     assert changed["generated_questions"] == 12
-    assert changed["comparison"] == {"regressions": 6, "recovered": 6, "gains": 6, "gains_kept": 0, "newly_wrong": 6}
+    assert changed["comparison"] == {
+        "regressions": 6,
+        "recovered": 6,
+        "gains": 6,
+        "gains_kept": 0,
+        "newly_wrong": 6,
+    }
 
 
 def test_patch_cache_partial_failure_and_public_boundary(public_case, tmp_path, monkeypatch):

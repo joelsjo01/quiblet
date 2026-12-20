@@ -7,10 +7,24 @@ from quiblet.harness_metrics import paired_report, trace_metrics
 
 def _session(*steps):
     return {
-        "turns": [{"turn": i, "elapsed_seconds": 10 * (i + 1), "actions": [a for a, _ in calls],
-                   "observations": [o for _, o in calls]} for i, calls in enumerate(steps)],
-        "generations": [{"total_seconds": 5, "generation_tokens": 2, "prompt_tokens": 20,
-                         "prefix_cache": {"cached_tokens": 7}} for _ in steps],
+        "turns": [
+            {
+                "turn": i,
+                "elapsed_seconds": 10 * (i + 1),
+                "actions": [a for a, _ in calls],
+                "observations": [o for _, o in calls],
+            }
+            for i, calls in enumerate(steps)
+        ],
+        "generations": [
+            {
+                "total_seconds": 5,
+                "generation_tokens": 2,
+                "prompt_tokens": 20,
+                "prefix_cache": {"cached_tokens": 7},
+            }
+            for _ in steps
+        ],
         "wall_seconds": 10 * len(steps),
     }
 
@@ -20,8 +34,14 @@ def test_read_repeats_match_content_identity_and_position_including_mixed_turns(
     page = {"text": "same text", "offset": 0, "sha256": "a"}
     first = read, page
     fail = {"action": "python"}, {"status": "memory_exceeded"}
-    run = _session([first], [(read, dict(page, offset=10)), (read, dict(page, sha256="b"))],
-                   [(dict(read, path="case:verify.json"), page)], [first, fail], [first, first], [])
+    run = _session(
+        [first],
+        [(read, dict(page, offset=10)), (read, dict(page, sha256="b"))],
+        [(dict(read, path="case:verify.json"), page)],
+        [first, fail],
+        [first, first],
+        [],
+    )
     run["turns"][-1]["observations"] = [{"type": "action_error", "executed_calls": 0}]
     run["generations"].append({"status": "error", "total_seconds": 4, "generation_tokens": 1})
     result = trace_metrics(run)
@@ -33,16 +53,23 @@ def test_read_repeats_match_content_identity_and_position_including_mixed_turns(
 
 
 def test_milestones_distinguish_rejected_tests_measurements_and_committed_selection():
-    valid = {"strategy": "repair.py", "files": {"repair.py": "a", "helper.py": "b"}, "patch_sha256": "p",
-             "execution": {"status": "ok"}, "valid": True}
+    valid = {
+        "strategy": "repair.py",
+        "files": {"repair.py": "a", "helper.py": "b"},
+        "patch_sha256": "p",
+        "execution": {"status": "ok"},
+        "valid": True,
+    }
     test = {"action": "test", "strategy": "repair.py"}
-    run = _session([({"action": "python"}, {"status": "ok"})],
-                   [(test, {"type": "action_error"})],
-                   [({"action": "benchmark"}, {"result": 2, "patch_sha256": "p"})],
-                   [(dict(test, limit=1), {"test": 0, "valid": True})],
-                   [(test, {"test": 1, "valid": True})],
-                   [({"action": "finish"}, {"type": "action_error"})],
-                   [({"action": "finish"}, {"status": "finished", "selected_test": 1})])
+    run = _session(
+        [({"action": "python"}, {"status": "ok"})],
+        [(test, {"type": "action_error"})],
+        [({"action": "benchmark"}, {"result": 2, "patch_sha256": "p"})],
+        [(dict(test, limit=1), {"test": 0, "valid": True})],
+        [(test, {"test": 1, "valid": True})],
+        [({"action": "finish"}, {"type": "action_error"})],
+        [({"action": "finish"}, {"status": "finished", "selected_test": 1})],
+    )
     run["turns"][0]["python_sources"] = {"repair.py": "a"}
     run["turns"][1]["python_sources"] = valid["files"]
     run["turns"][0]["patch_changes"] = [{"after": "unattributed", "call": None}, {"after": None, "call": 0}]
@@ -66,10 +93,22 @@ def _attempt(arm, seed, *, scope="public", submission=False):
     run = _session([({"action": "finish"}, {"status": "finished", "selected_test": 0})]) if submission else {}
     run["termination"] = "model_finish" if submission else "session_deadline"
     status = ("replayed" if scope == "public" else "graded") if submission else "failed"
-    outcome = {"scope": scope, "status": status, "success": None if scope == "public" else submission,
-               "replayed": submission, "submitted": submission, "case_sha256": "case", "arm_seed": seed}
-    return {"arm": arm, "seed": seed, "metrics": trace_metrics(run), "outcome": outcome,
-            "elapsed_seconds": 60 if submission else 120}
+    outcome = {
+        "scope": scope,
+        "status": status,
+        "success": None if scope == "public" else submission,
+        "replayed": submission,
+        "submitted": submission,
+        "case_sha256": "case",
+        "arm_seed": seed,
+    }
+    return {
+        "arm": arm,
+        "seed": seed,
+        "metrics": trace_metrics(run),
+        "outcome": outcome,
+        "elapsed_seconds": 60 if submission else 120,
+    }
 
 
 def _compare(rows, seeds=(1,)):
@@ -93,8 +132,9 @@ def test_public_replay_is_never_an_independent_success_or_zero_second_comparison
 
 def test_common_turn_cutoff_censors_late_evidence_for_an_early_source():
     rows = [_attempt(name, 1) for name in ("current", "opening")]
-    run = _session([({"action": "write"}, {"status": "saved"})],
-                   [({"action": "test"}, {"test": 0, "valid": True})])
+    run = _session(
+        [({"action": "write"}, {"status": "saved"})], [({"action": "test"}, {"test": 0, "valid": True})]
+    )
     files = {"repair.py": "a"}
     run["turns"][0]["python_sources"] = files
     run["tests"] = [{"strategy": "repair.py", "files": files, "patch_sha256": "p", "execution": {}}]
@@ -108,12 +148,15 @@ def test_common_turn_cutoff_censors_late_evidence_for_an_early_source():
 
 @pytest.mark.parametrize("scope", ["independent", "healthy"])
 def test_failed_attempts_stay_in_denominator_and_grades_cannot_be_assisted(scope):
-    rows = [_attempt(arm, seed, scope=scope, submission=(seed == 2 and arm == "opening"))
-            for arm in ("current", "opening") for seed in (2, 1)]
+    rows = [
+        _attempt(arm, seed, scope=scope, submission=(seed == 2 and arm == "opening"))
+        for arm in ("current", "opening")
+        for seed in (2, 1)
+    ]
     rows[0]["outcome"]["status"] = "infra_error"
     report = _compare(rows, [1, 2])
     assert not report["assisted"] and report["infra_error"]
-    assert report["arms"]["opening"]["success_rate"] == .5
+    assert report["arms"]["opening"]["success_rate"] == 0.5
     assert report["arms"]["current"]["elapsed_seconds"] == 240
     assert [p["success_delta"] for p in report["pairs"]] == [0, 1]
     rows[0]["assisted"] = True
@@ -123,11 +166,21 @@ def test_failed_attempts_stay_in_denominator_and_grades_cannot_be_assisted(scope
 
 def test_assisted_starts_exclude_prefix_costs_and_milestones_but_keep_test_indices():
     test = {"action": "test", "strategy": "repair.py"}
-    run = _session([(test, {"test": 0, "valid": True})], [(test, {"test": 1, "valid": True})],
-                   [({"action": "finish"}, {"status": "finished", "selected_test": 0})])
+    run = _session(
+        [(test, {"test": 0, "valid": True})],
+        [(test, {"test": 1, "valid": True})],
+        [({"action": "finish"}, {"status": "finished", "selected_test": 0})],
+    )
     files = {"repair.py": "inherited"}
-    run["tests"] = [{"strategy": "repair.py", "files": files, "patch_sha256": str(i),
-                     "execution": {"peak_rss_bytes_observed": 50 - i}} for i in range(2)]
+    run["tests"] = [
+        {
+            "strategy": "repair.py",
+            "files": files,
+            "patch_sha256": str(i),
+            "execution": {"peak_rss_bytes_observed": 50 - i},
+        }
+        for i in range(2)
+    ]
     run["learning"] = {"start_turn": 1}
     for i, t in enumerate(run["turns"]):
         t.update(python_sources=files, briefing=i // 2, elapsed_seconds=i * 10)

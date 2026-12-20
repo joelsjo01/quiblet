@@ -1,0 +1,272 @@
+{
+  "sources": {
+    "emotion": {
+      "files": {
+        "config.json": {
+          "bytes": 732,
+          "sha256": "b93cd49fd099d9673ea6c7f416dc92cb4710b95d0fa6d9da976e2f65b8c45099"
+        },
+        "generation_config.json": {
+          "bytes": 156,
+          "sha256": "e6e011ce970d53df8f72d2cbe12e5b09d0ccb494599f3c503f2f33bca6ee7b81"
+        },
+        "model.safetensors": {
+          "bytes": 538090408,
+          "sha256": "02c20def4b263734c4db2d34d35d85d67db4ca813b8a3a57a097751fcd168a68"
+        },
+        "special_tokens_map.json": {
+          "bytes": 541,
+          "sha256": "ee401f04cd924936b3a0449cfb4af6f70bc413635dfcf6a0687902db7f1abb82"
+        },
+        "tokenizer.json": {
+          "bytes": 2104556,
+          "sha256": "9ca9acddb6525a194ec8ac7a87f24fbba7232a9a15ffa1af0c1224fcd888e47c"
+        },
+        "tokenizer_config.json": {
+          "bytes": 3616,
+          "sha256": "91811d388f57a8113f6cbca27335a1495b82c412ef1436615045859af81a71b1"
+        }
+      },
+      "revision": "2cc282f09d72a0517f3a2580130f35ec480cc09d",
+      "source": "empathielabs/SmolLM-135M-Instruct-B-finetune"
+    },
+    "gsm": {
+      "files": {
+        "chat_template.jinja": {
+          "bytes": 368,
+          "sha256": "872be49dbb638044ad01b60388f48d469ff2980e5f0dccdc22ec907db54d0788"
+        },
+        "config.json": {
+          "bytes": 906,
+          "sha256": "e291f7e01a07c383f020190d1edf51838fbe30655e66933ad395f121d28bf1de"
+        },
+        "generation_config.json": {
+          "bytes": 131,
+          "sha256": "7f8f3bcefe50f0b0f69e62a733497ce7e393599cab172571899debbfde6b4186"
+        },
+        "model.safetensors": {
+          "bytes": 269060552,
+          "sha256": "82f447a455940a896048f8b2f115d2933867c50f0980b8429722b502e2ce9fde"
+        },
+        "tokenizer.json": {
+          "bytes": 3523307,
+          "sha256": "4f2e690812cebf9b0bcce2eb58458454eff7001ead0f1df7bab8245c46312a60"
+        },
+        "tokenizer_config.json": {
+          "bytes": 405,
+          "sha256": "d1290081b0e09b93332dd9a86d01a62d50492fe7049460f5f11ce7d0f83b456a"
+        }
+      },
+      "revision": "386148a7fc31a5ce6051f77fec4342cfff54e5d9",
+      "source": "MihaiPopa-1/SmolLM2-135M-Math"
+    },
+    "judge": {
+      "files": {
+        "config.json": {
+          "bytes": 731,
+          "sha256": "ed3d170d389b0cd1c0666613464de674f6be7210da97e9d97fb39182c1042974"
+        },
+        "generation_config.json": {
+          "bytes": 156,
+          "sha256": "e6e011ce970d53df8f72d2cbe12e5b09d0ccb494599f3c503f2f33bca6ee7b81"
+        },
+        "model.safetensors": {
+          "bytes": 538090408,
+          "sha256": "99f80dfa9318e32ba73255302a8e5f02d568097c10af22cf6bdb232c15d1ae12"
+        },
+        "special_tokens_map.json": {
+          "bytes": 541,
+          "sha256": "ee401f04cd924936b3a0449cfb4af6f70bc413635dfcf6a0687902db7f1abb82"
+        },
+        "tokenizer.json": {
+          "bytes": 2104556,
+          "sha256": "9ca9acddb6525a194ec8ac7a87f24fbba7232a9a15ffa1af0c1224fcd888e47c"
+        },
+        "tokenizer_config.json": {
+          "bytes": 3616,
+          "sha256": "91811d388f57a8113f6cbca27335a1495b82c412ef1436615045859af81a71b1"
+        }
+      },
+      "revision": "4c08b26ef7c5275f411c7c8bb8d0158b1c13d336",
+      "source": "empathielabs/SmolLM-135M-Instruct-A"
+    },
+    "mail": {
+      "files": {
+        "added_tokens.json": {
+          "bytes": 707,
+          "sha256": "c0284b582e14987fbd3d5a2cb2bd139084371ed9acbae488829a1c900833c680"
+        },
+        "chat_template.jinja": {
+          "bytes": 4168,
+          "sha256": "a55ee1b1660128b7098723e0abcd92caa0788061051c62d51cbe87d9cf1974d8"
+        },
+        "config.json": {
+          "bytes": 1424,
+          "sha256": "2f365f7f22b17bed24f798f440e55632183b18ae717268bd2dd6f371477c749f"
+        },
+        "generation_config.json": {
+          "bytes": 214,
+          "sha256": "427565fe9c01ac08f4a0baaeb536322779193d8d28ba723831b49ed5ae778587"
+        },
+        "model.safetensors": {
+          "bytes": 1192135096,
+          "sha256": "4ee220168cc593d01caaea8c0908e68e7e7501ba6c6c00b3896cd6c3c7585747"
+        },
+        "special_tokens_map.json": {
+          "bytes": 759,
+          "sha256": "07dbf112f6e57a05221e8f8c372aa243c6c980593011d1f4de3b64303c5da355"
+        },
+        "tokenizer.json": {
+          "bytes": 11422923,
+          "sha256": "fbd5dd30a62db2f0ead71513492e40939dca4240dd5141e0a525212e2a45ff74"
+        },
+        "tokenizer_config.json": {
+          "bytes": 5441,
+          "sha256": "70a400fad700864a8e1e9ed9e7214fce4db18a16b593a7222c25b1fa93846ce0"
+        }
+      },
+      "revision": "4a6502a92b1a67f8549bb892dd533617d25e589a",
+      "source": "distil-labs/distil-email-classifier"
+    },
+    "retention": {
+      "files": {
+        "config.json": {
+          "bytes": 732,
+          "sha256": "b93cd49fd099d9673ea6c7f416dc92cb4710b95d0fa6d9da976e2f65b8c45099"
+        },
+        "generation_config.json": {
+          "bytes": 156,
+          "sha256": "e6e011ce970d53df8f72d2cbe12e5b09d0ccb494599f3c503f2f33bca6ee7b81"
+        },
+        "model.safetensors": {
+          "bytes": 538090408,
+          "sha256": "ff6eac1462c9b70975214e40cc28ad34555704f6a671ba98f8fcf5e5610b77bc"
+        },
+        "special_tokens_map.json": {
+          "bytes": 541,
+          "sha256": "ee401f04cd924936b3a0449cfb4af6f70bc413635dfcf6a0687902db7f1abb82"
+        },
+        "tokenizer.json": {
+          "bytes": 2104556,
+          "sha256": "9ca9acddb6525a194ec8ac7a87f24fbba7232a9a15ffa1af0c1224fcd888e47c"
+        },
+        "tokenizer_config.json": {
+          "bytes": 3616,
+          "sha256": "91811d388f57a8113f6cbca27335a1495b82c412ef1436615045859af81a71b1"
+        }
+      },
+      "revision": "1fb6837194458bf71a5e708f93086b791337b7c6",
+      "source": "empathielabs/SmolLM-135M-Instruct-B-contlearn"
+    },
+    "shisa": {
+      "files": {
+        "chat_template.jinja": {
+          "bytes": 1379,
+          "sha256": "cef187400d62a59507aab3a642ea9a8d2a2ef263562bc3430560e116945273cf"
+        },
+        "config.json": {
+          "bytes": 1222,
+          "sha256": "af21a3eb2bc56eeb95c87a9b219e5d18c939859c50e6ccc4552cd648ef1399c1"
+        },
+        "generation_config.json": {
+          "bytes": 163,
+          "sha256": "2dbbfb6d486b9c2271ccba2521d6b445092622df8388d2da482488488da56aea"
+        },
+        "model.safetensors": {
+          "bytes": 708984464,
+          "sha256": "ff7f2cf167a214f38f6c48c3174951dcc3d8ebf04f2728551dbc735e25238dc8"
+        },
+        "special_tokens_map.json": {
+          "bytes": 434,
+          "sha256": "742aefe2b7dec496e8caffdba03a75d0c1a9925d53bd3f3e0d388c96b591b6f4"
+        },
+        "tokenizer.json": {
+          "bytes": 4732426,
+          "sha256": "98cff83b4f6d7e9d8929bebc62b07e92cf1b3f99c80d16bafe8b84a75448f40b"
+        },
+        "tokenizer_config.json": {
+          "bytes": 91577,
+          "sha256": "ceffb645ed82973bdfa5fa663de6f83d2ce6f18df8bf16a6315cc62b93e7c382"
+        }
+      },
+      "revision": "a902123e67f297bfce7e1961104ebb4fee2ba538",
+      "source": "shisa-ai/shisa-v2.1c-lfm2-350m"
+    },
+    "spanish": {
+      "files": {
+        "chat_template.jinja": {
+          "bytes": 196,
+          "sha256": "153280e3ff55d19da1398bdb3914ee2a51b80429bfaedde11d7d216c39db80f3"
+        },
+        "config.json": {
+          "bytes": 686,
+          "sha256": "7d75be814831e0ce62fb8675d05d52109289e97859b7e5c4771bb11cb4a103ba"
+        },
+        "generation_config.json": {
+          "bytes": 166,
+          "sha256": "4865e3b8da9d40035f4852ed21733f34643af20f3b3b0db97f7ef020e9aeff30"
+        },
+        "model.safetensors": {
+          "bytes": 538090408,
+          "sha256": "d652a5789568a32d2d73447764f114d609d62ef485da5cf42aa764ff5237b2a7"
+        },
+        "special_tokens_map.json": {
+          "bytes": 655,
+          "sha256": "2b7379f3ae813529281a5c602bc5a11c1d4e0a99107aaa597fe936c1e813ca52"
+        },
+        "tokenizer.json": {
+          "bytes": 3522656,
+          "sha256": "7d27c493c729a66ecefc837280b05d948b1ed50d130eebdbf911b1b36cf38ed7"
+        },
+        "tokenizer_config.json": {
+          "bytes": 3398,
+          "sha256": "20d140c17331d1d6ba4debab72c4a9220f4234b4cdcc3d67c94a1c8027ec5022"
+        }
+      },
+      "revision": "403cd37ad503e4abfecbc7b525d56f6c9b26f94e",
+      "source": "mferraretto/SmolLM-135M-Instruct-en_es-fft"
+    },
+    "tiny": {
+      "files": {
+        "config.json": {
+          "bytes": 723,
+          "sha256": "d89dd5a56c63ac3d2f6cea098ad8aebd94e5fc4e4060fb61cd7e0e8bd0b678bb"
+        },
+        "generation_config.json": {
+          "bytes": 186,
+          "sha256": "4170e608b2f3a437a8620bcb815ca8e0fcf932812c4681a2e0b199a377cd804e"
+        },
+        "model.safetensors": {
+          "bytes": 269060552,
+          "sha256": "c1464c9ebccc6fb497aa4ccc8d74d29b33f9a9eddc4638a4575719357f532f2d"
+        },
+        "special_tokens_map.json": {
+          "bytes": 565,
+          "sha256": "33725cb94317e674e9dad3007c35cedecf5928a4d3c9533598d9d3add76838a8"
+        },
+        "tokenizer.json": {
+          "bytes": 2104556,
+          "sha256": "9ca9acddb6525a194ec8ac7a87f24fbba7232a9a15ffa1af0c1224fcd888e47c"
+        },
+        "tokenizer_config.json": {
+          "bytes": 3590,
+          "sha256": "75668bda11eb0d5ece137b4eb3fb2ad679f847fd19846b726369a26d92f9f28e"
+        }
+      },
+      "revision": "b5f4b394abe60fe0e4d666139e57bfce520302a9",
+      "source": "HuggingFaceTB/SmolLM-135M-Instruct"
+    }
+  },
+  "staged": {
+    "135": "f512a865f9facbf6010c21ebe5e83f54eb1d2d33b76d45387139b8bab85c1f07",
+    "emotion": "d1d0db80bff11bfa9194ea09134aa9adf380d00a40a0c9f01481dd4ca39f9d43",
+    "gsm": "2d185dfde7208ea6de7b2e8b0e5c5908e1a950b673ef54475706ffb79553ce82",
+    "judge": "37b7b620ff2fe90fb8661b90ed1a5a9318b16ea2ffd9e82565f1bba3f498ae06",
+    "mail": "df9d9ef5e95304f94bdb3b23b6730370412b7267dfc9c8d5f7cc229752674ab3",
+    "qwen": "ce7ad6a701b0bfe74c806777cbd0715a367286bf38c572b34899fe6278b6627a",
+    "retention": "aa043dc7685cf7595fcac1a615aba308eb07c5baa8cc9050cd8e6fa752461871",
+    "shisa": "417dbab37e90d3f2a4abc0bb6312802f2b4f790db542e0a74dc43694bb609c1b",
+    "spanish": "dcb8bd8752988e22e0e9464299a7419b4f42401c9abd469d7fe11f5b46d7f83c",
+    "tiny": "980ab6dc0cbb7f3d89d04fd7f614f967ede865645027ad37c8aed32d6b292a29"
+  }
+}

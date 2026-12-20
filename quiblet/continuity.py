@@ -1,8 +1,8 @@
 """Small public projections. Never infer a historical file version from today's workspace."""
 
 import json
-from pathlib import Path
 import re
+from pathlib import Path
 
 from . import investigator as gen
 
@@ -11,9 +11,11 @@ WRITERS = {"python", "run", "terminal", "write", "edit", "research"}
 
 def changes(before, after, call):
     """Bind each changed patch to the precise call that created, replaced or deleted it."""
-    return [{"path": name, "before": before.get(name), "after": after.get(name), "call": call}
-            for name in sorted(before.keys() | after.keys())
-            if name.endswith(".safetensors") and before.get(name) != after.get(name)]
+    return [
+        {"path": name, "before": before.get(name), "after": after.get(name), "call": call}
+        for name in sorted(before.keys() | after.keys())
+        if name.endswith(".safetensors") and before.get(name) != after.get(name)
+    ]
 
 
 def _source(action, observation, directory):
@@ -40,9 +42,13 @@ def _origin(turns, path, digest, directory, historical):
         if historical:
             # Old sessions have no per-call file hashes. A mentioned filename
             # is useful for lookup but cannot establish which bytes were measured.
-            for action, obs in reversed(list(zip(row["actions"], row["observations"]))):
-                if (action["action"] == "python" and path in action["code"]
-                        and "save" in action["code"] and obs.get("status") == "ok"):
+            for action, obs in reversed(list(zip(row["actions"], row["observations"], strict=False))):
+                if (
+                    action["action"] == "python"
+                    and path in action["code"]
+                    and "save" in action["code"]
+                    and obs.get("status") == "ok"
+                ):
                     return {"possible_source_unverified": _source(action, obs, directory)}
         else:
             for delta in reversed(row["patch_changes"]):
@@ -52,8 +58,10 @@ def _origin(turns, path, digest, directory, historical):
                     i = delta["call"]
                     if i is None:
                         return {}
-                    return {"written_at_turn": row["turn"], **_source(
-                        row["actions"][i], row["observations"][i], directory)}
+                    return {
+                        "written_at_turn": row["turn"],
+                        **_source(row["actions"][i], row["observations"][i], directory),
+                    }
     return {}
 
 
@@ -71,10 +79,15 @@ def measurement(directory, turns, action, observation, *, historical=False):
     if rows_file.is_symlink():
         raise ValueError("Published patch score rows changed")
     rows = gen.read(rows_file)
-    result = {"result": number, "file": path, "sha256": observation["patch_sha256"],
-              "split": observation["split"], "questions": len(rows),
-              "sample": "selected IDs" if "ids" in request else "benchmark selection",
-              "rows": observation["rows_file"]}
+    result = {
+        "result": number,
+        "file": path,
+        "sha256": observation["patch_sha256"],
+        "split": observation["split"],
+        "questions": len(rows),
+        "sample": "selected IDs" if "ids" in request else "benchmark selection",
+        "rows": observation["rows_file"],
+    }
     if "split_questions" in observation:
         result.update(split_questions=observation["split_questions"], coverage=observation["coverage"])
         if "ids" not in request:
@@ -93,9 +106,11 @@ def measurement(directory, turns, action, observation, *, historical=False):
         losses = [r for r in binary if r["reference_correct"] and not r["updated_correct"]]
         gains = [r for r in binary if not r["reference_correct"] and r["updated_correct"]]
         stable = [r for r in binary if r["reference_correct"] and r["updated_correct"]]
-        result.update(recovered=[sum(r["candidate_correct"] for r in losses), len(losses)],
-                      gains_kept=[sum(r["candidate_correct"] for r in gains), len(gains)],
-                      stable_broken=[sum(not r["candidate_correct"] for r in stable), len(stable)])
+        result.update(
+            recovered=[sum(r["candidate_correct"] for r in losses), len(losses)],
+            gains_kept=[sum(r["candidate_correct"] for r in gains), len(gains)],
+            stable_broken=[sum(not r["candidate_correct"] for r in stable), len(stable)],
+        )
         for label, group in (("unrecovered", losses), ("lost_gain", gains), ("new_damage", stable)):
             ids = [r["id"] for r in group if not r["candidate_correct"]]
             if ids:
@@ -105,8 +120,15 @@ def measurement(directory, turns, action, observation, *, historical=False):
 
 def _file_status(sample, versions):
     current = versions.get(sample["file"]) if versions is not None else None
-    return ("unrecorded" if versions is None else "missing" if current is None
-            else "matches" if current == sample["sha256"] else "replaced")
+    return (
+        "unrecorded"
+        if versions is None
+        else "missing"
+        if current is None
+        else "matches"
+        if current == sample["sha256"]
+        else "replaced"
+    )
 
 
 def summarize(sample, versions):
@@ -156,12 +178,19 @@ def _test_counts(counts):
     else:
         losses = None  # Continuous-only scores have no binary controls.
     if losses is not None:
-        row.update(recovered=[counts["recovered"], losses], gains_kept=[gains - lost_gains, gains],
-                   stable_broken=[newly_wrong - lost_gains, counts["updated_correct"] - gains])
+        row.update(
+            recovered=[counts["recovered"], losses],
+            gains_kept=[gains - lost_gains, gains],
+            stable_broken=[newly_wrong - lost_gains, counts["updated_correct"] - gains],
+        )
     if metrics := counts.get("continuous_metrics"):
         row["metric_delta_vs_updated"] = {
-            name: {"questions": values["questions"], "delta": values["candidate_mean"] - values["updated_mean"]}
-            for name, values in metrics.items()}
+            name: {
+                "questions": values["questions"],
+                "delta": values["candidate_mean"] - values["updated_mean"],
+            }
+            for name, values in metrics.items()
+        }
     return row
 
 
@@ -182,8 +211,9 @@ def _test_memory(observation, *, detailed):
             if len(groups) > 4:
                 row["more_behaviors"] = len(groups) - 4
             if changes := scores.get("changed_ids"):
-                row["changed_id_examples"] = {kind: [key[:80] for key in ids[:3]]
-                                              for kind, ids in changes.items()}
+                row["changed_id_examples"] = {
+                    kind: [key[:80] for key in ids[:3]] for kind, ids in changes.items()
+                }
         memory[split] = row
     return memory
 
@@ -203,28 +233,38 @@ def _workspace(briefing, turns, tests):
             break
         recent.add(i)
     briefing["tested_candidates"] = [
-        {"test": i, "strategy": tests[i]["strategy"][:160], "valid": tests[i]["valid"]} for i in sorted(recent)]
+        {"test": i, "strategy": tests[i]["strategy"][:160], "valid": tests[i]["valid"]}
+        for i in sorted(recent)
+    ]
     for candidate in briefing["tested_candidates"]:
         if not candidate["valid"]:
             continue
         test = tests[candidate["test"]]
         files = test["files"]
         tested = {name: digest for name, digest in files.items() if name.endswith(".py")}
-        candidate.update(strategy_sha256_prefix=files[test["strategy"]][:12],
-                         patch_sha256_prefix=test["patch_sha256"][:12],
-                         strategy_matches=sources.get(test["strategy"]) == files[test["strategy"]],
-                         python_files_match=tested == sources)
+        candidate.update(
+            strategy_sha256_prefix=files[test["strategy"]][:12],
+            patch_sha256_prefix=test["patch_sha256"][:12],
+            strategy_matches=sources.get(test["strategy"]) == files[test["strategy"]],
+            python_files_match=tested == sources,
+        )
 
 
-def compact_briefing(briefing, turns, versions, *, track_patches, test_memory="current", workspace_tests=None):
+def compact_briefing(
+    briefing, turns, versions, *, track_patches, test_memory="current", workspace_tests=None
+):
     """Keep immutable IDs in the archive and use command/result numbers in the live window."""
     briefing["activity"] = [[r["turn"], r["action"]] for r in briefing["activity"][-4:]]
     briefing["command_index"] = [{k: r[k] for k in ("command", "status")} for r in briefing["command_index"]]
     briefing["public_artifact_index_page"] = {
-        "retrieval": "search(query) finds older evidence. recall(id) pages an archived result."}
+        "retrieval": "search(query) finds older evidence. recall(id) pages an archived result."
+    }
     if note := briefing["memory"]:
-        briefing["memory"] = {"excerpt": note["excerpt"], "status": note["status"],
-                              "recall": note["artifact"]["id"]}
+        briefing["memory"] = {
+            "excerpt": note["excerpt"],
+            "status": note["status"],
+            "recall": note["artifact"]["id"],
+        }
     for test in briefing["tested_candidates"]:
         test.pop("evidence")
     if workspace_tests is not None:
@@ -258,12 +298,12 @@ def history_view(history, turns, policy, now, deadline, *, max_turns=None, works
     has_valid_test = reminded = False
     for i, exchange in enumerate(history):
         row = turns[i]
-        stamp = now if i + 1 == len(turns) else turns[i+1]["context"]["presented_at"]
+        stamp = now if i + 1 == len(turns) else turns[i + 1]["context"]["presented_at"]
         update = {"turn": i + 1, "seconds_left": max(0, int(deadline - stamp))}
         if max_turns is not None:
             update["turns_left"] = max_turns - i - 1
         if workspace:
-            before = turns[i-1]["python_sources"] if i else {}
+            before = turns[i - 1]["python_sources"] if i else {}
             after = row["python_sources"]
             if before != after:
                 changed = sorted(k for k in before.keys() | after.keys() if before.get(k) != after.get(k))
@@ -271,7 +311,9 @@ def history_view(history, turns, policy, now, deadline, *, max_turns=None, works
                 if len(changed) > 8:
                     update["more_changes"] = len(changed) - 8
                 if has_valid_test:
-                    update["version_note"] = "Earlier tests still select their frozen files. Test revisions separately."
+                    update["version_note"] = (
+                        "Earlier tests still select their frozen files. Test revisions separately."
+                    )
             if result := _test_result(row):
                 has_valid_test = has_valid_test or result["valid"]
         if policy["track_patches"]:
@@ -287,12 +329,21 @@ def history_view(history, turns, policy, now, deadline, *, max_turns=None, works
                 if "split_questions" in sample:
                     # The adjacent tool response already shows the scores. Keep provenance
                     # and failure IDs here. A fresh briefing restores the complete summary.
-                    for key in ("split", "questions", "coverage", "split_questions", "correct",
-                                "recovered", "gains_kept", "stable_broken", "metric_delta_vs_updated"):
+                    for key in (
+                        "split",
+                        "questions",
+                        "coverage",
+                        "split_questions",
+                        "correct",
+                        "recovered",
+                        "gains_kept",
+                        "stable_broken",
+                        "metric_delta_vs_updated",
+                    ):
                         sample.pop(key, None)
                 update["public_experiment"] = sample
         repeated = []
-        for j, (action, obs) in enumerate(zip(row["actions"], row["observations"])):
+        for j, (action, obs) in enumerate(zip(row["actions"], row["observations"], strict=False)):
             if action["action"] == "read" and "text" in obs:
                 # Match bytes as well as coordinates, so a revised file is always fresh.
                 key = (action["path"], action["offset"], obs.get("sha256"), obs["text"])
@@ -300,11 +351,20 @@ def history_view(history, turns, policy, now, deadline, *, max_turns=None, works
                     repeated.append(j)
                 seen.add(key)
         if workspace and repeated and not reminded and not has_valid_test and row["python_sources"]:
-            update["reminder"] = ("You revisited an unchanged page. No valid strategy test yet. "
-                                  "Use test on a saved investigate function when ready.")
+            update["reminder"] = (
+                "You revisited an unchanged page. No valid strategy test yet. "
+                "Use test on a saved investigate function when ready."
+            )
             reminded = True
-        rendered.append({**exchange, "update": update, "keep_reasoning": policy["keep_reasoning"], "workspace": workspace,
-                         "repeated_reads": repeated})
+        rendered.append(
+            {
+                **exchange,
+                "update": update,
+                "keep_reasoning": policy["keep_reasoning"],
+                "workspace": workspace,
+                "repeated_reads": repeated,
+            }
+        )
     return rendered
 
 
@@ -323,16 +383,27 @@ def compact_result(message, *, repeated, workspace=False):
         # Preserve both splits, support and metric deltas. The saved observation
         # still contains every behavior, and scores can page through the rows.
         development = page["development"]
-        development["scores"] = {split: _test_counts(result["totals"])
-                                 for split, result in development["scores"].items()}
+        development["scores"] = {
+            split: _test_counts(result["totals"]) for split, result in development["scores"].items()
+        }
         page["details"] = f'Use scores(test={page["test"]}, split="fit") or split="verify" for details.'
     if message.get("name") == "benchmark" and "split_questions" in page:
         # The full receipt is recallable. Keep one set of paired effects in view.
         page.pop("report_sha256", None)
         page.pop("comparison", None)
         if totals := page.pop("totals", None):
-            page["totals"] = {key: totals[key] for key in ("binary_questions", "reference_correct",
-                              "updated_correct", "candidate_correct", "fixes", "newly_wrong") if key in totals}
+            page["totals"] = {
+                key: totals[key]
+                for key in (
+                    "binary_questions",
+                    "reference_correct",
+                    "updated_correct",
+                    "candidate_correct",
+                    "fixes",
+                    "newly_wrong",
+                )
+                if key in totals
+            }
     if "command" in page:
         for key in ("stdout", "stderr", "stdout_tail", "stderr_tail"):
             if isinstance(page.get(key), dict):
@@ -344,13 +415,24 @@ def compact_result(message, *, repeated, workspace=False):
             error = stream.get("text", stream.get("excerpt_end", "")).rstrip().splitlines()
             last = error[-1] if error else ""
             if last.startswith("FileNotFoundError:"):
-                page["path_help"] = ('In Python use CASE_DIR / "case.json" for inputs. The working directory '
-                                     'is already WORKSPACE_DIR. Use "file.py" for a workspace file.')
-            elif any(key in last for key in ("builtins.safe_open", "builtins.PySafeSlice", "SafetensorError:")):
-                page["weight_help"] = ('For checkpoint tensors use case = ResearchCase(CASE_DIR) from lab. '
-                                       'Iterate names in case.indices["updated"] and call case.weight(name, "updated").')
+                page["path_help"] = (
+                    'In Python use CASE_DIR / "case.json" for inputs. The working directory '
+                    'is already WORKSPACE_DIR. Use "file.py" for a workspace file.'
+                )
+            elif any(
+                key in last for key in ("builtins.safe_open", "builtins.PySafeSlice", "SafetensorError:")
+            ):
+                page["weight_help"] = (
+                    "For checkpoint tensors use case = ResearchCase(CASE_DIR) from lab. "
+                    'Iterate names in case.indices["updated"] and call case.weight(name, "updated").'
+                )
     if repeated and len(page.get("text", "")) > 1600:
         text = page.pop("text")
-        page.update(repeated_page=True, excerpt_start=text[:800], excerpt_end=text[-800:],
-                    omitted_characters=len(text)-1600, retrieve_full_observation=reference)
+        page.update(
+            repeated_page=True,
+            excerpt_start=text[:800],
+            excerpt_end=text[-800:],
+            omitted_characters=len(text) - 1600,
+            retrieve_full_observation=reference,
+        )
     message["content"] = json.dumps(page, separators=(",", ":"), ensure_ascii=False)

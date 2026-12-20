@@ -1,8 +1,9 @@
 """Verify sampling on synthetic projections without requiring local benchmark data."""
-from hashlib import sha256
-from itertools import product
+
 import json
 import random
+from hashlib import sha256
+from itertools import product
 
 import pytest
 
@@ -16,8 +17,12 @@ def _row(page, offset, *, first=None):
     position = page % 4
     label, number = cells[position].split(" | ")
     ask = f'What is the Score for "{label}"? Reply with only the integer.'
-    return dict(family=f"family-{page}", prompt="\n".join(["Player | Score", *cells, ask]), expected=int(number),
-                source=dict(page_id=str(page), table_id=f"1-{page}-0", row=f"page {page}", position=position))
+    return dict(
+        family=f"family-{page}",
+        prompt="\n".join(["Player | Score", *cells, ask]),
+        expected=int(number),
+        source=dict(page_id=str(page), table_id=f"1-{page}-0", row=f"page {page}", position=position),
+    )
 
 
 def _history(monkeypatch):
@@ -58,7 +63,7 @@ def test_pilot_prompt_shuffle_balance_and_no_shared_cells(monkeypatch):
     assert len(data) >= 608 and len({r["source"]["page_id"] for r in data}) == len(data)
     accepted = {r["source"]["page_id"]: r for r in fresh[::2]}
     for start in range(0, len(data), 16):
-        slots = {(r["source"]["position"], r["source"]["rank"]) for r in data[start:start + 16]}
+        slots = {(r["source"]["position"], r["source"]["rank"]) for r in data[start : start + 16]}
         assert slots == set(product(range(4), repeat=2))
     for row in data:
         source = row["source"]
@@ -66,7 +71,10 @@ def test_pilot_prompt_shuffle_balance_and_no_shared_cells(monkeypatch):
         assert source["table_id"] == original["source"]["table_id"]
         header, *cells, prompt = original["prompt"].splitlines()
         random.Random(original["family"]).shuffle(cells)
-        ask = prompt.split("?")[0] + '? Return a JSON object with the key "value" and an integer value. A single json code block is allowed.'
+        ask = (
+            prompt.split("?")[0]
+            + '? Return a JSON object with the key "value" and an integer value. A single json code block is allowed.'
+        )
         assert row["prompt"] == "\n".join([header, *cells, ask])
         assert row["task"] == "lookup" and row["expected"] == {"value": original["expected"]}
         values = [int(c.split(" | ")[1]) for c in cells]

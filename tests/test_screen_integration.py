@@ -7,13 +7,20 @@ import numpy as np
 import pytest
 from safetensors.numpy import save_file
 
-from quiblet import checkpoint_screen as screen, screen_case, screen_engine, screen_protocol, screen_run, screen_selection
+from quiblet import (
+    checkpoint_screen as screen,
+    screen_case,
+    screen_engine,
+    screen_protocol,
+    screen_run,
+    screen_selection,
+)
 from quiblet.cases import digest, read_json, write_json
 from quiblet.learning.assessment import _catalog
 from quiblet.learning.cases import prepare_panel, require_screen_qualification
 from quiblet.supervision import fingerprint
-from test_causal_evaluation import released_checkpoint, suite_data
-from test_learning_screen import synthetic_screen
+from quiblet_fixtures.checkpoints import released_checkpoint, suite_data
+from quiblet_fixtures.screens import synthetic_screen
 
 
 def _census(folder, models, independent=False):
@@ -34,17 +41,25 @@ def _census(folder, models, independent=False):
         "    req = json.loads(line)\n"
         "    i = int(req['id'][-7:], 2)\n"
         "    task = 'gain' if i < 24 else 'regression' if i < 48 else 'stable'\n"
-        "    print(json.dumps(dict(id=req['id'], task=task, correct=req['answer'] == '1')))\n")
+        "    print(json.dumps(dict(id=req['id'], task=task, correct=req['answer'] == '1')))\n"
+    )
     manifest["sources"]["test"]["grading.py"] = digest(grader)
     manifest["profile"]["packs"]["test"]["interpreter"] = sys.executable
     write_json(folder / "profile.json", manifest["profile"])
-    manifest.update(protocol=screen_protocol.protocol(manifest, rows),
-                    cohorts={k: fingerprint(g) for k, g in screen_protocol.cohorts(manifest, rows).items()},
-                    endpoints=screen_protocol.endpoint_hashes(folder, rows, manifest["profile"]["packs"]))
+    manifest.update(
+        protocol=screen_protocol.protocol(manifest, rows),
+        cohorts={k: fingerprint(g) for k, g in screen_protocol.cohorts(manifest, rows).items()},
+        endpoints=screen_protocol.endpoint_hashes(folder, rows, manifest["profile"]["packs"]),
+    )
     write_json(folder / "manifest.json", manifest)
-    write_json(folder / "status.json", {"status": "development_complete",
-               "manifest_sha256": digest(folder / "manifest.json"),
-               "scored": {role: len(hashes) for role, hashes in manifest["endpoints"].items()}})
+    write_json(
+        folder / "status.json",
+        {
+            "status": "development_complete",
+            "manifest_sha256": digest(folder / "manifest.json"),
+            "scored": {role: len(hashes) for role, hashes in manifest["endpoints"].items()},
+        },
+    )
     return rows
 
 
@@ -52,7 +67,9 @@ def _census(folder, models, independent=False):
 def public(tmp_path):
     old = released_checkpoint(tmp_path / "old", updated=False)
     new = released_checkpoint(tmp_path / "new", updated=True)
-    write_json(old / "quiblet-download.json", {"files": {p.name: {"sha256": digest(p)} for p in old.iterdir()}})
+    write_json(
+        old / "quiblet-download.json", {"files": {p.name: {"sha256": digest(p)} for p in old.iterdir()}}
+    )
     models = {"original": str(old), "updated": str(new)}
     directory = tmp_path / "public"
     return directory, _census(directory, models), models
@@ -81,9 +98,19 @@ def test_census_publication_and_independent_qualification(public, tmp_path, monk
     with pytest.raises(ValueError, match="independent"):
         screen_run.registered_screen(independent, complete=True)
     contract = suite_data()["contract"]
-    contract["behaviors"]["stable"] = {**contract["behaviors"]["regression"], "role": "guard", "min_recovery": 0.}
-    entry = prepare_panel(case, tmp_path / "panel.json", screen=independent, contract=contract,
-                          split="train", max_stable_damage=0.)
+    contract["behaviors"]["stable"] = {
+        **contract["behaviors"]["regression"],
+        "role": "guard",
+        "min_recovery": 0.0,
+    }
+    entry = prepare_panel(
+        case,
+        tmp_path / "panel.json",
+        screen=independent,
+        contract=contract,
+        split="train",
+        max_stable_damage=0.0,
+    )
     entry.update(id="catalog", kind="constructed", family="tiny", lineage="synthetic", mechanism="head")
     assert len(require_screen_qualification(entry)) == 64
     patch = tmp_path / "edit.safetensors"
@@ -132,8 +159,14 @@ def test_learning_screen_requires_same_completion_policy(public, tmp_path):
     write_json(independent / "manifest.json", manifest)
     write_json(independent / "profile.json", manifest["profile"])
     with pytest.raises(ValueError, match="separate, completed screen"):
-        prepare_panel(case, tmp_path / "panel.json", screen=independent, contract=suite_data()["contract"],
-                      split="train", max_stable_damage=0.)
+        prepare_panel(
+            case,
+            tmp_path / "panel.json",
+            screen=independent,
+            contract=suite_data()["contract"],
+            split="train",
+            max_stable_damage=0.0,
+        )
 
 
 def test_case_resume_verifies_destination_and_census_binding(public, tmp_path):
@@ -143,8 +176,12 @@ def test_case_resume_verifies_destination_and_census_binding(public, tmp_path):
     identity = digest(case / "private.json")
     with pytest.raises(FileExistsError):
         screen_case.prepare(directory, root)
-    result = subprocess.run([sys.executable, "-B", "-m", "quiblet.screen_case", str(directory), str(root)],
-                            check=True, text=True, capture_output=True)
+    result = subprocess.run(
+        [sys.executable, "-B", "-m", "quiblet.screen_case", str(directory), str(root)],
+        check=True,
+        text=True,
+        capture_output=True,
+    )
     assert result.stdout.strip() == str(case)
     assert digest(case / "private.json") == identity
     with pytest.raises(ValueError, match="does not belong"):
@@ -158,22 +195,36 @@ def test_case_resume_verifies_destination_and_census_binding(public, tmp_path):
 
 def _answer(row, role):
     correct = role != "updated"
-    return {**row, "role": role, "tokens": [5 + correct], "answer": str(int(correct)),
-            "finish": "length", "prompt_tokens": len(row["tokens"])}
+    return {
+        **row,
+        "role": role,
+        "tokens": [5 + correct],
+        "answer": str(int(correct)),
+        "finish": "length",
+        "prompt_tokens": len(row["tokens"]),
+    }
 
 
-@pytest.mark.parametrize("grade", [{"score": .9, "metric": "different"}, {"correct": True},
-                                   {"score": .9, "metric": "accuracy", "correct": False},
-                                   {"score": 1.1, "metric": "accuracy"}])
+@pytest.mark.parametrize(
+    "grade",
+    [
+        {"score": 0.9, "metric": "different"},
+        {"correct": True},
+        {"score": 0.9, "metric": "accuracy", "correct": False},
+        {"score": 1.1, "metric": "accuracy"},
+    ],
+)
 def test_reserved_grades_need_one_coherent_schema(public, tmp_path, monkeypatch, grade):
     directory, rows, _ = public
     row = rows[-1]
     arms = {}
     for role in ("original", "updated", "repaired"):
-        value = grade if role == "repaired" else {"score": .1, "metric": "accuracy"}
-        arms[role] = {row["id"]: {**_answer(row, role), "grade": {"id": row["id"], "task": row["task"], **value}}}
+        value = grade if role == "repaired" else {"score": 0.1, "metric": "accuracy"}
+        arms[role] = {
+            row["id"]: {**_answer(row, role), "grade": {"id": row["id"], "task": row["task"], **value}}
+        }
     monkeypatch.setattr(screen_selection, "measure_reserved", lambda *args: arms)
-    with pytest.raises(ValueError, match="metric|grade"):
+    with pytest.raises(ValueError, match=r"metric|grade"):
         screen_run._reserved(directory, tmp_path / "patch", tmp_path, {row["id"]})
 
 
@@ -184,8 +235,11 @@ def test_failed_strategy_replay_keeps_reserves_sealed(tmp_path, monkeypatch):
     write_json(tmp_path / "freeze.json", frozen)
     monkeypatch.setattr(screen_run, "freeze_selection", lambda *args: frozen)
     monkeypatch.setattr(screen_run, "replay_strategy", lambda *args: {"exact_weights": False})
-    monkeypatch.setattr(research_investigator, "controlled_process",
-                        lambda *args, **kwargs: pytest.fail("Reserved worker launched after failed replay"))
+    monkeypatch.setattr(
+        research_investigator,
+        "controlled_process",
+        lambda *args, **kwargs: pytest.fail("Reserved worker launched after failed replay"),
+    )
     result = screen_run.grade(None, None, tmp_path, None, None)
     assert result == read_json(tmp_path / "summary.json")
     assert not result["strategy_replay"]["exact_weights"] and not result["screens"]
@@ -211,8 +265,15 @@ def test_only_frozen_submission_measures_reserved_cohort(public, tmp_path, monke
 
     monkeypatch.setattr(screen_engine, "worker", worker)
     registered, heldout = screen_run.registered_screen(directory, complete=True)
-    write_json(out / "freeze.json", {"screens": [registered], "patch": str(patch),
-               "patch_sha256": digest(patch), "validation": {"empty": empty}})
+    write_json(
+        out / "freeze.json",
+        {
+            "screens": [registered],
+            "patch": str(patch),
+            "patch_sha256": digest(patch),
+            "validation": {"empty": empty},
+        },
+    )
     sha = digest(out / "freeze.json")
     with pytest.raises(ValueError, match="freeze changed"):
         screen_run.measure(out, 0, "0" * 64)

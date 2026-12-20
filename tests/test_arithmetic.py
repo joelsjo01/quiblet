@@ -1,7 +1,8 @@
 """Public arithmetic discovery must isolate operands, prompts and grading."""
-from collections import Counter
+
 import json
 import operator
+from collections import Counter
 
 import pytest
 
@@ -46,18 +47,21 @@ def test_public_source_fails_closed(tmp_path, monkeypatch):
         arithmetic.exclusions(tmp_path)
 
 
-@pytest.mark.parametrize("text,boxed,direct,sensitivity", [
-    (r"Work. \boxed{ -123 }", True, False, True),
-    ("  -123\n", False, True, False),
-    (r"\boxed{-123} as requested in \boxed{}", False, False, True),
-    (r"\boxed{} \boxed{-123}", False, False, True),
-    (r"\boxed{123} \boxed{-123}", False, False, True),
-    (r"\boxed{-123} \boxed{123}", False, False, False),
-    (r"\boxed{-123.0}", False, False, False),
-    (r"\boxed{-123} \boxed{", False, False, True),
-    ("The answer is -123", False, False, False),
-    ("-123 and 1", False, False, False),
-])
+@pytest.mark.parametrize(
+    "text,boxed,direct,sensitivity",
+    [
+        (r"Work. \boxed{ -123 }", True, False, True),
+        ("  -123\n", False, True, False),
+        (r"\boxed{-123} as requested in \boxed{}", False, False, True),
+        (r"\boxed{} \boxed{-123}", False, False, True),
+        (r"\boxed{123} \boxed{-123}", False, False, True),
+        (r"\boxed{-123} \boxed{123}", False, False, False),
+        (r"\boxed{-123.0}", False, False, False),
+        (r"\boxed{-123} \boxed{", False, False, True),
+        ("The answer is -123", False, False, False),
+        ("-123 and 1", False, False, False),
+    ],
+)
 def test_separate_math_format_and_finish(text, boxed, direct, sensitivity):
     for style, expected in (("boxed", boxed), ("direct", direct)):
         row = dict(style=style, expected=-123)
@@ -71,13 +75,15 @@ def test_separate_math_format_and_finish(text, boxed, direct, sensitivity):
 
 def test_transition_reasons_keep_wrong_integer_separate_from_format_and_cutoff():
     row = dict(task="subtract", style="direct", expected=-3)
+
     def grade(text, finish="stop"):
         return arithmetic.grade(row, dict(answer=text, finish=finish))
 
     success = grade("-3")
     failures = [grade("3"), grade(r"\boxed{-3}"), grade("-3", "length")]
-    report = arithmetic.summarize([(row, success, failure) for failure in failures]
-                                  + [(row, grade("0"), success)])["subtract/direct"]
+    report = arithmetic.summarize(
+        [(row, success, failure) for failure in failures] + [(row, grade("0"), success)]
+    )["subtract/direct"]
     assert report["correct"] == dict(original=3, updated=1, gains=1, losses=3)
     assert report["loss_reasons"] == dict(invalid_format=1, truncated=1, wrong_integer=1)
     assert report["gain_reasons"] == dict(invalid_format=0, truncated=0, wrong_integer=1)
@@ -104,8 +110,11 @@ def test_render_and_public_boundary(tmp_path):
         runner._render(pair, msg, "date", old=old[:-1])
     with pytest.raises(ValueError, match="Mismatched"):
         runner._render([pair[0], Encoder(1)], msg, "date")
-    groups = {"fit": [dict(id="p", split="development", tokens=old, pack="x")],
-              "verify": [], "heldout": [{"id": "reserved"}]}
+    groups = {
+        "fit": [dict(id="p", split="development", tokens=old, pack="x")],
+        "verify": [],
+        "heldout": [{"id": "reserved"}],
+    }
     manifest = {"profile": {"packs": {"x": {"path": str(tmp_path)}}, "template_date": "date"}}
     (tmp_path / "inputs.jsonl").write_text('{"id":"reserved"}\n{"id":"p","prompt":"Q"}\n')
     result = runner._public_groups(manifest, groups, pair)

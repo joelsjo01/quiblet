@@ -1,22 +1,22 @@
 """Public HTTPS transport and source parsing for the investigator research tool."""
 
 import argparse
-from dataclasses import dataclass
 import hashlib
-from html.parser import HTMLParser
 import http.client
 import ipaddress
 import json
 import math
-import os
-from pathlib import Path
 import re
 import socket
 import ssl
 import threading
 import time
+from dataclasses import dataclass
+from html.parser import HTMLParser
+from pathlib import Path
 from urllib.parse import quote, urljoin, urlsplit, urlunsplit
 
+from .cases import atomic_json
 
 USER_AGENT = "Quiblet-public-research/1.0 (+https://github.com/joelsjo01/quiblet)"
 PAGE_CHARACTERS = 16000
@@ -40,8 +40,13 @@ def public_url(url):
         parts = urlsplit(url)
         host = parts.hostname
         port = parts.port
-        if (parts.scheme.lower() != "https" or not host or parts.username is not None
-                or parts.password is not None or port not in (None, 443)):
+        if (
+            parts.scheme.lower() != "https"
+            or not host
+            or parts.username is not None
+            or parts.password is not None
+            or port not in (None, 443)
+        ):
             raise ResearchError("Use a public HTTPS URL without credentials on port 443")
         if "%" in host or "\\" in url:
             raise ResearchError("Escaped hosts and backslashes are forbidden")
@@ -66,11 +71,16 @@ def public_url(url):
 
 
 def is_public(address):
-    return (address.is_global and not address.is_multicast and not address.is_unspecified
-            and not address.is_reserved and not address.is_loopback
-            and not address.is_link_local and not address.is_private
-            and not (getattr(address, "ipv4_mapped", None)
-                     and not is_public(address.ipv4_mapped)))
+    return (
+        address.is_global
+        and not address.is_multicast
+        and not address.is_unspecified
+        and not address.is_reserved
+        and not address.is_loopback
+        and not address.is_link_local
+        and not address.is_private
+        and not (getattr(address, "ipv4_mapped", None) and not is_public(address.ipv4_mapped))
+    )
 
 
 def public_addresses(host, resolver=socket.getaddrinfo):
@@ -93,11 +103,24 @@ class HTTPResult:
 class PublicHTTP:
     """Pinned public-address TLS requests; no proxies, cookies, auth or blind redirects."""
 
-    def __init__(self, *, timeout=20., max_bytes=MAX_BODY_BYTES, max_redirects=5,
-                 resolver=socket.getaddrinfo, policy=None):
-        if (type(timeout) not in (int, float) or not math.isfinite(timeout) or timeout <= 0
-                or type(max_bytes) is not int or max_bytes < 1
-                or type(max_redirects) is not int or max_redirects < 0):
+    def __init__(
+        self,
+        *,
+        timeout=20.0,
+        max_bytes=MAX_BODY_BYTES,
+        max_redirects=5,
+        resolver=socket.getaddrinfo,
+        policy=None,
+    ):
+        if (
+            type(timeout) not in (int, float)
+            or not math.isfinite(timeout)
+            or timeout <= 0
+            or type(max_bytes) is not int
+            or max_bytes < 1
+            or type(max_redirects) is not int
+            or max_redirects < 0
+        ):
             raise ValueError("Invalid network resource safeguards")
         if policy not in (None, "open_workspace"):
             raise ValueError("Unknown public research source policy")
@@ -119,11 +142,15 @@ class PublicHTTP:
         try:
             connection.sock = context.wrap_socket(raw, server_hostname=host, do_handshake_on_connect=False)
             secured = connection.sock
+            expired = threading.Event()
+
             def interrupt():
+                expired.set()
                 try:
                     secured.shutdown(socket.SHUT_RDWR)
                 except OSError:
                     pass
+
             # A slow peer must not renew a read timeout one byte at a time.
             timer = threading.Timer(self.timeout, interrupt)
             timer.daemon = True
@@ -133,19 +160,36 @@ class PublicHTTP:
             if ipaddress.ip_address(peer) != ipaddress.ip_address(address):
                 raise ResearchError("Connected peer differs from checked address")
             parts = urlsplit(url)
-            connection.request("GET", parts.path + ("?" + parts.query if parts.query else ""),
-                headers={"User-Agent": USER_AGENT, "Accept-Encoding": "identity",
-                         "Accept": "text/html,text/plain,application/json,application/xml;q=0.9,*/*;q=0.1"})
+            connection.request(
+                "GET",
+                parts.path + ("?" + parts.query if parts.query else ""),
+                headers={
+                    "User-Agent": USER_AGENT,
+                    "Accept-Encoding": "identity",
+                    "Accept": "text/html,text/plain,application/json,application/xml;q=0.9,*/*;q=0.1",
+                },
+            )
             response = connection.getresponse()
             headers = {key.lower(): value for key, value in response.getheaders()}
             if headers.get("content-encoding", "identity").lower() not in ("", "identity"):
                 raise ResearchError("Unexpected compressed body; requested identity encoding")
-            if int(headers.get("content-length", "0")) > self.max_bytes:
+            length = headers.get("content-length")
+            if length is not None and not re.fullmatch(r"[0-9]+", length):
+                raise ResearchError("Invalid public response length")
+            if length is not None and int(length) > self.max_bytes:
                 raise ResearchError("Response exceeds configured download byte safeguard")
             body = self._read_body(response)
+            # A socket shutdown can look like EOF on an unframed response.
+            if expired.is_set():
+                if isinstance(body, Path):
+                    body.unlink(missing_ok=True)
+                raise ResearchError("Public response timed out")
+            if isinstance(body, bytes) and length is not None and len(body) != int(length):
+                raise ResearchError("Public response ended before its declared length")
             return HTTPResult(url, response.status, headers, body, peer)
         finally:
-            if timer is not None: timer.cancel()
+            if timer is not None:
+                timer.cancel()
             connection.close()
             raw.close()
 
@@ -165,6 +209,7 @@ class PublicHTTP:
             if self.policy is not None:
                 try:
                     from .web_workspace import permitted_source
+
                     permitted_source(url)
                 except ResearchError as error:
                     self.policy_denials.append({"url": url, "error": str(error)})
@@ -205,26 +250,32 @@ class PageText(HTMLParser):
         if tag in ("script", "style", "noscript", "svg"):
             self.hidden.append(tag)
         if not self.hidden:
-            if tag == "title": self.in_title = True
+            if tag == "title":
+                self.in_title = True
             if tag in ("p", "br", "div", "li", "pre", "h1", "h2", "h3", "tr"):
                 self.parts.append("\n")
 
     def handle_endtag(self, tag):
         if self.hidden:
-            if tag == self.hidden[-1]: self.hidden.pop()
+            if tag == self.hidden[-1]:
+                self.hidden.pop()
             return
-        if tag == "title": self.in_title = False
+        if tag == "title":
+            self.in_title = False
         if tag in ("p", "div", "li", "pre", "h1", "h2", "h3", "tr"):
             self.parts.append("\n")
 
     def handle_data(self, data):
         if not self.hidden:
             self.parts.append(data)
-            if self.in_title: self.title.append(data)
+            if self.in_title:
+                self.title.append(data)
 
     def result(self):
-        return (" ".join("".join(self.title).split()),
-                re.sub(r"\n[ \t]*\n+", "\n\n", "".join(self.parts)).strip())
+        return (
+            " ".join("".join(self.title).split()),
+            re.sub(r"\n[ \t]*\n+", "\n\n", "".join(self.parts)).strip(),
+        )
 
 
 def html_text(value):
@@ -236,10 +287,20 @@ def html_text(value):
 
 def decode_page(result, *, html_decoder=html_text):
     mime = result.headers.get("content-type", "").split(";", 1)[0].strip().lower()
-    if mime not in ("text/html", "application/xhtml+xml", "text/plain", "text/markdown",
-                    "application/json", "application/xml", "text/xml"):
-        raise ResearchError("Unsupported source type: " + (mime or "unspecified")
-                            + "; request an HTML or plain-text version (PDF is not parsed)")
+    if mime not in (
+        "text/html",
+        "application/xhtml+xml",
+        "text/plain",
+        "text/markdown",
+        "application/json",
+        "application/xml",
+        "text/xml",
+    ):
+        raise ResearchError(
+            "Unsupported source type: "
+            + (mime or "unspecified")
+            + "; request an HTML or plain-text version (PDF is not parsed)"
+        )
     charset = re.search(r"charset=([\w-]+)", result.headers.get("content-type", ""), re.I)
     try:
         text = result.body.decode(charset.group(1) if charset else "utf-8", errors="replace")
@@ -250,7 +311,9 @@ def decode_page(result, *, html_decoder=html_text):
 
 def _direct_request(query):
     # Explicit read syntax provides paging without silently discarding source text.
-    match = re.fullmatch(r"(?:read\s+|open\s+)?(https?://\S+?)(?:\s+offset=(\d+))?(?:\s+length=(\d+))?", query.strip(), re.I)
+    match = re.fullmatch(
+        r"(?:read\s+|open\s+)?(https?://\S+?)(?:\s+offset=(\d+))?(?:\s+length=(\d+))?", query.strip(), re.I
+    )
     if match:
         url, offset, length = match.groups()
         length = int(length or PAGE_CHARACTERS)
@@ -265,45 +328,56 @@ def _direct_request(query):
 def _search_sources(result):
     try:
         data = json.loads(result.body)
-        if (not isinstance(data, dict) or data.get("status") != "ok"
-                or not isinstance(data.get("message"), dict)
-                or not isinstance(data["message"].get("items"), list)):
+        if (
+            not isinstance(data, dict)
+            or data.get("status") != "ok"
+            or not isinstance(data.get("message"), dict)
+            or not isinstance(data["message"].get("items"), list)
+        ):
             raise ValueError("Missing Crossref works response")
         sources = []
         for row in data["message"]["items"]:
-            if (not isinstance(row, dict) or not isinstance(row.get("title", []), list)
-                    or any(not isinstance(t, str) for t in row.get("title", []))):
+            if (
+                not isinstance(row, dict)
+                or not isinstance(row.get("title", []), list)
+                or any(not isinstance(t, str) for t in row.get("title", []))
+            ):
                 raise ValueError("Invalid Crossref title")
             title = " ".join(row.get("title") or [])
             doi = row.get("DOI")
-            if not title or not isinstance(doi, str): continue
+            if not title or not isinstance(doi, str):
+                continue
             url = "https://doi.org/" + quote(doi, safe="/()")
             abstract = html_text(row.get("abstract", ""))[1]
             text = "Publisher-deposited Crossref metadata. Full text has not been retrieved.\n"
             text += "Title: " + title + "\nDOI: " + doi
-            if row.get("publisher"): text += "\nPublisher: " + row["publisher"]
-            if abstract: text += "\nAbstract: " + abstract
-            sources.append({"url": url, "title": title, "text": text[:PAGE_CHARACTERS],
-                "metadata_url": "https://api.crossref.org/works/" + quote(doi, safe=""),
-                "truncated": len(text) > PAGE_CHARACTERS,
-                "retrieval_kind": "scholarly_metadata", "provider": "crossref"})
+            if row.get("publisher"):
+                text += "\nPublisher: " + row["publisher"]
+            if abstract:
+                text += "\nAbstract: " + abstract
+            sources.append(
+                {
+                    "url": url,
+                    "title": title,
+                    "text": text[:PAGE_CHARACTERS],
+                    "metadata_url": "https://api.crossref.org/works/" + quote(doi, safe=""),
+                    "truncated": len(text) > PAGE_CHARACTERS,
+                    "retrieval_kind": "scholarly_metadata",
+                    "provider": "crossref",
+                }
+            )
         return sources
     except (ValueError, TypeError, KeyError) as error:
         raise ResearchError("Malformed Crossref metadata response") from error
 
 
 def _write(path, value):
-    temporary = path.with_name(path.name + ".tmp")
-    with temporary.open("x") as stream:
-        json.dump(value, stream, indent=2, ensure_ascii=False, allow_nan=False)
-        stream.write("\n")
-        stream.flush()
-        os.fsync(stream.fileno())
-    os.replace(temporary, path)
+    atomic_json(path, value, ensure_ascii=False)
 
 
 def fulfill(request_path, *, workspace, client=None, policy="open_workspace"):
     from .web_workspace import fulfill as workspace_research
+
     if policy != "open_workspace":
         raise ValueError("Unknown public research policy")
     return workspace_research(request_path, workspace=workspace, client=client)

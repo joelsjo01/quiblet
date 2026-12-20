@@ -6,10 +6,9 @@ import json
 import pytest
 
 from quiblet import continuity, investigator, team_audit, team_memory
+from quiblet.cases import QUALIFIED_CAUSAL_CHECKPOINTS
 from quiblet.team_investigator import ROOT, team_tools, validate_config
 from quiblet.team_prompts import system_prompt, task_message
-from quiblet.cases import QUALIFIED_CAUSAL_CHECKPOINTS
-
 
 POLICY = {"keep_reasoning": True, "track_patches": True}
 PINNED = [{"role": "system", "content": "test"}]
@@ -21,11 +20,23 @@ def page(turn, *, digest="same", text="t" * 12000):
     evidence = "art_" + f"{turn:064x}"
     call = f"call_{turn}"
     observation = {"text": text, "sha256": digest, "evidence_artifact": {"id": evidence}}
-    row = {"actions": [{"action": "read", "path": "case:lab.py", "offset": 0}],
-           "observations": [observation], "context": {"presented_at": turn * 10}}
-    unit = {"id": f"unit{turn}", "messages": [
-        {"role": "assistant", "content": "", "reasoning_content": f"thought{turn}", "tool_calls": [{"id": call}]},
-        {"role": "tool", "content": json.dumps(observation), "name": "read", "tool_call_id": call}]}
+    row = {
+        "actions": [{"action": "read", "path": "case:lab.py", "offset": 0}],
+        "observations": [observation],
+        "context": {"presented_at": turn * 10},
+    }
+    unit = {
+        "id": f"unit{turn}",
+        "messages": [
+            {
+                "role": "assistant",
+                "content": "",
+                "reasoning_content": f"thought{turn}",
+                "tool_calls": [{"id": call}],
+            },
+            {"role": "tool", "content": json.dumps(observation), "name": "read", "tool_call_id": call},
+        ],
+    }
     return row, unit
 
 
@@ -34,17 +45,24 @@ def encode(messages):
 
 
 def test_immutable_prefix_clock_duplicate_pages_and_legacy_behavior():
-    rows, history = zip(page(0), page(1), page(2, digest="updated"))
+    rows, history = zip(page(0), page(1), page(2, digest="updated"), strict=True)
     original = copy.deepcopy(history)
     before = continuity.history_view(history[:1], rows[:1], POLICY, 10, 25)
     after = continuity.history_view(history, rows, POLICY, 35, 25)
     options = dict(encode=encode, max_prompt_tokens=50000)
     old, _ = team_memory.segment_projection(PINNED, before, 0, [], **options)
     new, _ = team_memory.segment_projection(PINNED, after, 0, [], **options)
-    assert new[:len(old)] == old
-    assert [json.loads(m["content"].removeprefix("Host update "))["seconds_left"]
-            for m in new if m["role"] == "user"] == [15, 5, 0]
-    assert [m["reasoning_content"] for m in new if m["role"] == "assistant"] == ["thought0", "thought1", "thought2"]
+    assert new[: len(old)] == old
+    assert [
+        json.loads(m["content"].removeprefix("Host update "))["seconds_left"]
+        for m in new
+        if m["role"] == "user"
+    ] == [15, 5, 0]
+    assert [m["reasoning_content"] for m in new if m["role"] == "assistant"] == [
+        "thought0",
+        "thought1",
+        "thought2",
+    ]
     first, duplicate, revised = [json.loads(m["content"]) for m in new if m["role"] == "tool"]
     assert first["text"] == revised["text"] == "t" * 12000
     assert duplicate["omitted_characters"] == 10400 and "text" not in duplicate
@@ -57,10 +75,11 @@ def test_immutable_prefix_clock_duplicate_pages_and_legacy_behavior():
 
 
 def test_rebuild_keeps_latest_thought_when_result_needs_an_excerpt():
-    rows, history = zip(page(0), page(1, text="x" * 20000))
+    rows, history = zip(page(0), page(1, text="x" * 20000), strict=True)
     view = continuity.history_view(history, rows, POLICY, 20, 50)
-    forms, (messages, receipt) = team_memory.rebuild_context(PINNED, view, encode=encode,
-                                                            max_prompt_tokens=6000, rebuild_prompt_tokens=4500)
+    forms, (messages, receipt) = team_memory.rebuild_context(
+        PINNED, view, encode=encode, max_prompt_tokens=6000, rebuild_prompt_tokens=4500
+    )
     assert forms == ["excerpt", "focused"]
     assert [m.get("reasoning_content") for m in messages if m["role"] == "assistant"] == [None, "thought1"]
     assert all(json.loads(m["content"])["retrieve_full_observation"] for m in messages if m["role"] == "tool")
@@ -68,9 +87,14 @@ def test_rebuild_keeps_latest_thought_when_result_needs_an_excerpt():
 
 
 def _patch_row(number, before, after):
-    return {"turn": number, "actions": [{"action": "python", "code": "t[0].copy_(base)\nsave(t, 'fix.safetensors')"}],
-            "observations": [{"command": number, "status": "ok"}], "context": {"presented_at": number},
-            "patch_changes": continuity.changes(before, after, 0), "patch_versions": after}
+    return {
+        "turn": number,
+        "actions": [{"action": "python", "code": "t[0].copy_(base)\nsave(t, 'fix.safetensors')"}],
+        "observations": [{"command": number, "status": "ok"}],
+        "context": {"presented_at": number},
+        "patch_changes": continuity.changes(before, after, 0),
+        "patch_versions": after,
+    }
 
 
 def test_only_measured_version_and_public_answers_survive_replacement(tmp_path):
@@ -79,15 +103,29 @@ def test_only_measured_version_and_public_answers_survive_replacement(tmp_path):
     report = tmp_path / "benchmarks/1/result.json"
     report.parent.mkdir(parents=True)
     (tmp_path / "public-scores").mkdir()
-    rows = [{"id": str(i), "reference_correct": ref, "updated_correct": update, "candidate_correct": patch}
-            for i, (ref, update, patch) in enumerate([(True, False, True), (True, False, False),
-                (False, True, False), (True, True, False), (False, False, True)])]
+    rows = [
+        {"id": str(i), "reference_correct": ref, "updated_correct": update, "candidate_correct": patch}
+        for i, (ref, update, patch) in enumerate(
+            [
+                (True, False, True),
+                (True, False, False),
+                (False, True, False),
+                (True, True, False),
+                (False, False, True),
+            ]
+        )
+    ]
     investigator.write(tmp_path / "public-scores/result-1.json", rows)
     request = {"action": "benchmark", "patch": PATCH, "ids": [r["id"] for r in rows]}
     investigator.write(report, {"request": request})
     action = dict(request, method="investigator claim")
-    observation = dict(result=1, split="fit", rows_file="result-1.json", patch_sha256=SHA,
-                       report_sha256=investigator.sha(report))
+    observation = dict(
+        result=1,
+        split="fit",
+        rows_file="result-1.json",
+        patch_sha256=SHA,
+        report_sha256=investigator.sha(report),
+    )
     evidence = continuity.measurement(tmp_path, [creation], action, observation)
     assert evidence["inspect_source"] == 0 and evidence["written_at_turn"] == 0
     assert evidence["source_excerpt"] == "t[0].copy_(base)"
@@ -98,17 +136,33 @@ def test_only_measured_version_and_public_answers_survive_replacement(tmp_path):
     old = continuity.measurement(tmp_path, [creation], action, observation, historical=True)
     assert old["possible_source_unverified"]["inspect_source"] == 0 and "written_at_turn" not in old
     assert continuity.summarize(old, None)["file_now"] == "unrecorded"
-    measured = {"turn": 1, "actions": [action], "observations": [observation], "measurement": evidence,
-                "patch_changes": [], "patch_versions": versions, "context": {"presented_at": 1}}
+    measured = {
+        "turn": 1,
+        "actions": [action],
+        "observations": [observation],
+        "measurement": evidence,
+        "patch_changes": [],
+        "patch_versions": versions,
+        "context": {"presented_at": 1},
+    }
     changed = {PATCH: "b" * 64}
-    turns = [creation, measured, _patch_row(2, versions, changed), _patch_row(3, changed, {}),
-             _patch_row(4, {}, versions)]
+    turns = [
+        creation,
+        measured,
+        _patch_row(2, versions, changed),
+        _patch_row(3, changed, {}),
+        _patch_row(4, {}, versions),
+    ]
     for i, row in enumerate(turns):
         team_audit._audit_experiments(tmp_path, turns[:i], row, dict(row))
     view = continuity.history_view([{}] * 5, turns, POLICY, 5, 10)
     assert "public_experiment" not in view[0]["update"]
     assert view[1]["update"]["public_experiment"]["file_now"] == "matches"
-    assert [v["update"]["result_files"] for v in view[2:]] == [[[1, "replaced"]], [[1, "missing"]], [[1, "matches"]]]
+    assert [v["update"]["result_files"] for v in view[2:]] == [
+        [[1, "replaced"]],
+        [[1, "missing"]],
+        [[1, "matches"]],
+    ]
     ablated = continuity.history_view([{}] * 5, turns, dict(POLICY, track_patches=False), 5, 10)
     assert all(set(v["update"]) == {"turn", "seconds_left"} for v in ablated)
     wrong = dict(measured, measurement=dict(evidence, recovered=[2, 2]))
@@ -137,6 +191,9 @@ def test_offline_schema_prompts_and_policy_validation(tmp_path):
         validate_config(cfg)
     cfg["team"].pop("continuity")
     validate_config(cfg)
+    del cfg["team"]["rebuild_prompt_tokens"]
+    with pytest.raises(ValueError, match="rebuild_prompt_tokens"):
+        validate_config(cfg)
 
 
 def test_short_read_profile_preserves_explicit_requests_and_exact_pagination(tmp_path):
@@ -149,8 +206,11 @@ def test_short_read_profile_preserves_explicit_requests_and_exact_pagination(tmp
     assert flow.validate_native_action("read", {"path": "lab.py"}, tools=tools)["length"] == 2048
     explicit = flow.validate_native_action("read", {"path": "lab.py", "length": 16000}, tools=tools)
     assert explicit["length"] == 16000
-    defaults = {t["function"]["name"]: t["function"]["parameters"]["properties"]["length"]["default"]
-                for t in tools if "length" in t["function"]["parameters"]["properties"]}
+    defaults = {
+        t["function"]["name"]: t["function"]["parameters"]["properties"]["length"]["default"]
+        for t in tools
+        if "length" in t["function"]["parameters"]["properties"]
+    }
     assert defaults["inspect"] == defaults["recall"] == 12000
     path = tmp_path / "source.py"
     text = "πδx # 😃\n" * 1000
@@ -179,27 +239,60 @@ def test_archive_replay_uses_only_prior_evidence_and_rejects_rewritten_history(t
     config["team"].pop("opening")
     protocol = tmp_path / "protocol-000.json"
     investigator.write(protocol, {"config": config})
-    session = {"model_directory": str(tmp_path), "model_manifest_sha256": investigator.sha(manifest),
-               "deadline_unix_seconds": 100, "generations": [], "turns": [], "role_history": {"lead": []},
-               "activity": [], "interruptions": [], "recoveries": [], "briefings": []}
+    session = {
+        "model_directory": str(tmp_path),
+        "model_manifest_sha256": investigator.sha(manifest),
+        "deadline_unix_seconds": 100,
+        "generations": [],
+        "turns": [],
+        "role_history": {"lead": []},
+        "activity": [],
+        "interruptions": [],
+        "recoveries": [],
+        "briefings": [],
+    }
     store = team_memory.ArtifactStore(tmp_path / "artifacts")
     for turn in range(2):
         folder = tmp_path / f"turn-{turn:03d}"
         folder.mkdir()
         tokens = [turn, 1, 2]
         investigator.write(folder / "prompt-tokens.json", tokens)
-        generation = {"started_unix_seconds": 10 + turn,
-                      "prefix_cache": {"full_prompt_tokens": 3, "uncached_prompt_tokens": 3, "cached_tokens": 0,
-                                       "opening_save_status": "saved", "save_status": "saved"}}
+        generation = {
+            "started_unix_seconds": 10 + turn,
+            "prefix_cache": {
+                "full_prompt_tokens": 3,
+                "uncached_prompt_tokens": 3,
+                "cached_tokens": 0,
+                "opening_save_status": "saved",
+                "save_status": "saved",
+            },
+        }
         investigator.write(folder / "generation.json", generation)
-        messages = [{"role": "assistant", "content": "", "reasoning_content": f"step-{turn}"},
-                    {"role": "user", "content": "Retry"}]
-        ref = store.publish(dict(role="lead", turn=turn, activation=0, messages=messages),
-                            kind="exchange", producer="lead", description=f"turn {turn}")
+        messages = [
+            {"role": "assistant", "content": "", "reasoning_content": f"step-{turn}"},
+            {"role": "user", "content": "Retry"},
+        ]
+        ref = store.publish(
+            dict(role="lead", turn=turn, activation=0, messages=messages),
+            kind="exchange",
+            producer="lead",
+            description=f"turn {turn}",
+        )
         session["generations"].append(generation)
-        session["turns"].append(dict(turn=turn, role="lead", activation=0, exchange=ref, actions=[],
-            observations=[], context={}, prompt_tokens_sha256=team_memory.token_ids_sha256(tokens),
-            protocol_sha256=investigator.sha(protocol), generation_sha256=investigator.sha(folder / "generation.json")))
+        session["turns"].append(
+            dict(
+                turn=turn,
+                role="lead",
+                activation=0,
+                exchange=ref,
+                actions=[],
+                observations=[],
+                context={},
+                prompt_tokens_sha256=team_memory.token_ids_sha256(tokens),
+                protocol_sha256=investigator.sha(protocol),
+                generation_sha256=investigator.sha(folder / "generation.json"),
+            )
+        )
         session["role_history"]["lead"].append(dict(id=ref["id"], messages=messages, activation=0))
     investigator.write(tmp_path / "session.json", session)
     result = context_replay.replay(tmp_path, capture=[0, 1])
@@ -241,6 +334,7 @@ def test_source_excerpt_uses_the_captured_script_and_rejects_changes(tmp_path):
 
 def test_remaining_turns_are_reconstructed_and_tamper_detected(tmp_path):
     from types import SimpleNamespace
+
     from quiblet.team_investigator import Team
 
     cfg = investigator.read(ROOT / "configs/investigator_bonsai_from_scratch.json")
@@ -251,8 +345,17 @@ def test_remaining_turns_are_reconstructed_and_tamper_detected(tmp_path):
     team.workspace = tmp_path
     investigator.write(team.bundle / "case.json", {"interface": QUALIFIED_CAUSAL_CHECKPOINTS})
     team.config = cfg
-    team.record = dict(case_directory=str(tmp_path), deadline_unix_seconds=420, turns=[], activity=[],
-                       tests=[], memories={}, recoveries=[], interruptions=[], activation=0)
+    team.record = dict(
+        case_directory=str(tmp_path),
+        deadline_unix_seconds=420,
+        turns=[],
+        activity=[],
+        tests=[],
+        memories={},
+        recoveries=[],
+        interruptions=[],
+        activation=0,
+    )
     replay = SimpleNamespace(workspace=lambda: team.workspace, activity=[], tests=[], memories={})
     row = {"role": "lead", "turn": 0, "context": {"presented_at": 20}}
     briefing = {"notice_indices": [], "messages": team.pinned("lead", now=20)}
@@ -267,6 +370,6 @@ def test_remaining_turns_are_reconstructed_and_tamper_detected(tmp_path):
     message["content"] = header + "\n" + json.dumps({**json.loads(data), "turns_left": 4})
     with pytest.raises(ValueError, match="briefing differs"):
         audit()
-    turns, exchanges = zip(page(0), page(1))
+    turns, exchanges = zip(page(0), page(1), strict=True)
     rendered = continuity.history_view(exchanges, turns, POLICY, 20, 420, max_turns=3)
     assert [r["update"]["turns_left"] for r in rendered] == [2, 1]

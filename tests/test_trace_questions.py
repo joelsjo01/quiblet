@@ -1,18 +1,24 @@
 """Reconstruct the synthetic trace study from the actual prompts, without model inputs."""
-from collections import Counter, defaultdict
-from hashlib import sha256
-from itertools import product
+
 import json
 import random
 import re
+from collections import Counter, defaultdict
+from hashlib import sha256
+from itertools import product
 
 from quiblet.screen_protocol import public_splits
 from tools import trace_questions as q
 
-
-_CATEGORIES = dict(AttributeError="null_attribute", KeyError="missing_key", TypeError="type_mismatch",
-                   IndexError="bad_index", ValueError="bad_value", ImportError="import_error",
-                   ZeroDivisionError="arithmetic")
+_CATEGORIES = dict(
+    AttributeError="null_attribute",
+    KeyError="missing_key",
+    TypeError="type_mismatch",
+    IndexError="bad_index",
+    ValueError="bad_value",
+    ImportError="import_error",
+    ZeroDivisionError="arithmetic",
+)
 _ROOTS = ("/home/user/project/", "/workspace/app/")
 _FRAME = re.compile(r'^  File "([^"]+)", line (\d+), in (\w+)\n    (.+)$', re.MULTILINE)
 
@@ -53,7 +59,11 @@ def _location(row):
     assert row["expected"] == dict(path=path, line=line, category=_CATEGORIES[exception])
     source = row["source"]
     assert (source["root"], source["depth"], source["trailing"], source["group"]) == (
-        root, len(own), trailing, exception)
+        root,
+        len(own),
+        trailing,
+        exception,
+    )
     return own
 
 
@@ -70,7 +80,8 @@ def test_fresh_traces_and_copy_types_across_all_splits():
         for part, group in _parts(panel).items():
             size = 28 if part == "heldout" else 70
             assert Counter(r["task"] for r in group) == dict(
-                locate=size, quote=size, numeric=size, arithmetic=24 if part == "heldout" else 96)
+                locate=size, quote=size, numeric=size, arithmetic=24 if part == "heldout" else 96
+            )
             classes = Counter()
             factors = defaultdict(Counter)
             for row in group:
@@ -104,8 +115,10 @@ def test_fresh_traces_and_copy_types_across_all_splits():
                     assert sorted(factors[exc, field].values()) == [size // 14] * 2
         assert combinations == dict.fromkeys(product(_CATEGORIES, _ROOTS, (2, 3)), 5)
     assert len(projects) == 1008 and len(lines) == len(paths) == 1512
-    assert projects.isdisjoint("scipy sklearn setuptools huggingface_hub atlas orion falcon picklebox "
-                               "monsoon zenith saturn garnet".split())
+    assert projects.isdisjoint(
+        "scipy sklearn setuptools huggingface_hub atlas orion falcon picklebox "
+        "monsoon zenith saturn garnet".split()
+    )
     assert lines.isdisjoint({1096, 1193, 1252, 1282, 1335, 1375, 1408, 1930, 1982, 2026, 2152, 2669})
 
 
@@ -121,8 +134,11 @@ def test_arithmetic_has_no_prior_pairs_or_shared_first_operands_between_partitio
             for row in group:
                 if row["task"] != "arithmetic":
                     continue
-                match = re.fullmatch(r"What is (\d{2}) ([+-]) ([2-9])\? Reply with only the result or the "
-                                     r"completed equation\.", row["prompt"])
+                match = re.fullmatch(
+                    r"What is (\d{2}) ([+-]) ([2-9])\? Reply with only the result or the "
+                    r"completed equation\.",
+                    row["prompt"],
+                )
                 a, op, b = int(match[1]), match[2], int(match[3])
                 assert row["expected"] == dict(a=a, b=b, op=op)
                 assert row["source"]["group"] == ("add" if op == "+" else "subtract")
@@ -141,8 +157,12 @@ def test_table_supplement_skips_order_rows_and_stays_disjoint(monkeypatch):
 
     def fake_tables():
         for i in range(1100):
-            yield dict(task="lookup", prompt=f"Table {i}? Return a JSON object with the key",
-                       expected={"value": i}, source=dict(position=i % 4, page_id=i))
+            yield dict(
+                task="lookup",
+                prompt=f"Table {i}? Return a JSON object with the key",
+                expected={"value": i},
+                source=dict(position=i % 4, page_id=i),
+            )
 
     monkeypatch.setattr(study.order_tables, "rows", fake_tables)
     seen = set()
@@ -151,13 +171,17 @@ def test_table_supplement_skips_order_rows_and_stays_disjoint(monkeypatch):
         for part, group in parts.items():
             sizes = study.RESERVE if part == "heldout" else study.SIZES
             assert Counter(row["task"] for row in group) == {
-                k: v if part == "heldout" else v // 2 for k, v in sizes.items()}
+                k: v if part == "heldout" else v // 2 for k, v in sizes.items()
+            }
             for row in group:
                 if row["task"] != "lookup":
                     continue
                 page = row["source"]["page_id"]
                 assert page >= 608 and page not in seen
                 assert row["expected"] == {"value": page}
-                assert row["prompt"] == f'Table {page}? Return only JSON with the key "value" and an integer value.'
+                assert (
+                    row["prompt"]
+                    == f'Table {page}? Return only JSON with the key "value" and an integer value.'
+                )
                 seen.add(page)
     assert seen == set(range(608, 1056))

@@ -1,0 +1,60 @@
+{
+  "sources": {
+    "fewnerd": {
+      "files": {
+        "adapter_config.json": {
+          "bytes": 1310,
+          "sha256": "7f1c3b341fd47e265e65fe828c33b600ff9aee5b35c24d379546929efd7cf534"
+        },
+        "adapter_model.safetensors": {
+          "bytes": 40422168,
+          "sha256": "660054f1e959c7305f633d05d11702aa929133125e3aa00f87aa52c5bf95ef1b"
+        },
+        "chat_template.jinja": {
+          "bytes": 4905,
+          "sha256": "5da44855ab7e0641774d5ed0ff0b4f89671d01df7d316e54d06557a962211cb4"
+        },
+        "tokenizer.json": {
+          "bytes": 11422924,
+          "sha256": "476870a1f2fb6f6a2759a6ede2383bf9d5d738f17844563b65c91965b722ae09"
+        },
+        "tokenizer_config.json": {
+          "bytes": 5131,
+          "sha256": "28321d689527f5809873fdfcdfd2561a0c8e7c61e8f3bf8af9aa831ca2810ca1"
+        }
+      },
+      "revision": "4c303982a4ec681d1234fae7493e209d1211f67e",
+      "source": "mikan-research/fewnerd-qwen3-0.6b-grpo-lora"
+    },
+    "massive": {
+      "files": {
+        "adapter_config.json": {
+          "bytes": 1310,
+          "sha256": "859afd38a1cd3617d31f53c55ff74be16f28ef42a26da9da416509445dde0635"
+        },
+        "adapter_model.safetensors": {
+          "bytes": 40422168,
+          "sha256": "b968ae944a192ae16b4f428770f93ac7f6073ba8ed4c829fe20f546aaaef2f2d"
+        },
+        "chat_template.jinja": {
+          "bytes": 4905,
+          "sha256": "5da44855ab7e0641774d5ed0ff0b4f89671d01df7d316e54d06557a962211cb4"
+        },
+        "tokenizer.json": {
+          "bytes": 11422924,
+          "sha256": "476870a1f2fb6f6a2759a6ede2383bf9d5d738f17844563b65c91965b722ae09"
+        },
+        "tokenizer_config.json": {
+          "bytes": 5131,
+          "sha256": "28321d689527f5809873fdfcdfd2561a0c8e7c61e8f3bf8af9aa831ca2810ca1"
+        }
+      },
+      "revision": "3f92c2ac03e4a988a617af6d6c97dd986c9503ab",
+      "source": "mikan-research/massive-qwen3-0.6b-grpo-lora"
+    }
+  },
+  "staged": {
+    "fewnerd": "3b72fcf3e9cc9faada77348ed504e42dcec8215753d12380a8f9c2fa0dac1ddb",
+    "massive": "b770296a4f285d839a04fcebf9770cd8a48fe51c004eb139df3db2d4981cdf73"
+  }
+}

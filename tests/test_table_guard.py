@@ -1,9 +1,10 @@
 """Use tiny local archives. No downloads or private evaluation fixtures."""
-from collections import Counter
+
 import hashlib
 import io
 import json
 import tarfile
+from collections import Counter
 
 import pytest
 
@@ -11,9 +12,13 @@ from tools import table_guard as guard
 
 
 def _table(page, *, title=None, phase=1, number=1, offset=0):
-    return {"id": f"{phase}-{page}-{number}", "page_title": title or f"Event {page}",
-            "header": ["Player", "Points"], "types": ["text", "real"],
-            "rows": [[name, str(offset + i)] for i, name in enumerate(("Ann", "Bob", "Cam", "Dan"), 1)]}
+    return {
+        "id": f"{phase}-{page}-{number}",
+        "page_title": title or f"Event {page}",
+        "header": ["Player", "Points"],
+        "types": ["text", "real"],
+        "rows": [[name, str(offset + i)] for i, name in enumerate(("Ann", "Bob", "Cam", "Dan"), 1)],
+    }
 
 
 def _pin(tmp_path, monkeypatch, tables, titles=(), *, omit_train=False):
@@ -48,12 +53,17 @@ def test_positions_and_lookup_values_are_reproducible_after_excluding_pilot(tmp_
 
 def test_page_title_and_projected_relation_disjointness(tmp_path, monkeypatch):
     tables = [
-        _table(1), _table(1, phase=2, offset=5), _table(1, number=2, offset=10),
+        _table(1),
+        _table(1, phase=2, offset=5),
+        _table(1, number=2, offset=10),
         _table(2, title="Event_1", offset=15),
         _table(3, title="blocked%20title", offset=20),
-        _table(4, title="Earlier_Pilot", offset=25), _table(101196, title="earlier pilot", offset=30),
-        _table(101196, phase=2, offset=35), _table(5, offset=40),
-        _table(6, offset=40), _table(7, offset=45),
+        _table(4, title="Earlier_Pilot", offset=25),
+        _table(101196, title="earlier pilot", offset=30),
+        _table(101196, phase=2, offset=35),
+        _table(5, offset=40),
+        _table(6, offset=40),
+        _table(7, offset=45),
     ]
     tables[-2]["rows"].reverse()
     del tables[-1]["page_title"]
@@ -63,12 +73,18 @@ def test_page_title_and_projected_relation_disjointness(tmp_path, monkeypatch):
     assert sum(r["source"]["page_id"] in {"5", "6"} for r in rows) == 1
 
 
-@pytest.mark.parametrize("change", [
-    {"header": ["Player", "PLAYER"]}, {"types": ["real", "text"]},
-    {"header": ["Player | Team", "Score"]},
-    *({"rows": [["Ann", "1"], ["Bob", "2"], ["Cam", "3"], last]}
-      for last in [["ann ", "4"], ["Dan", 1], ["Dan", "1.5"], ["Dan", "0004"], ["Dan", "100000"]]),
-])
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"header": ["Player", "PLAYER"]},
+        {"types": ["real", "text"]},
+        {"header": ["Player | Team", "Score"]},
+        *(
+            {"rows": [["Ann", "1"], ["Bob", "2"], ["Cam", "3"], last]}
+            for last in [["ann ", "4"], ["Dan", 1], ["Dan", "1.5"], ["Dan", "0004"], ["Dan", "100000"]]
+        ),
+    ],
+)
 def test_reject_short_ambiguous_or_malformed_tables(tmp_path, monkeypatch, change):
     assert not list(guard.rows(*_pin(tmp_path, monkeypatch, [{**_table(1), **change}])))
 

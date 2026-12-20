@@ -1,9 +1,9 @@
 """Check projection sharing on CPU. The MLX replay checks numerical equivalence."""
 
-from concurrent.futures import ThreadPoolExecutor
 import importlib.util
-from pathlib import Path
 import sys
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
@@ -29,8 +29,12 @@ def projections(monkeypatch):
 
     def matrix():
         layout = {"path": "p", "block": 512, "embedding": False, "dtype": "float16"}
-        weights = {"p.weight": np.zeros((1, 64), np.uint32), "p.signs": np.ones(1024),
-                   "p.scales": np.ones((1, 8)), "p.biases": np.zeros((1, 8))}
+        weights = {
+            "p.weight": np.zeros((1, 64), np.uint32),
+            "p.signs": np.ones(1024),
+            "p.scales": np.ones((1, 8)),
+            "p.biases": np.zeros((1, 8)),
+        }
         return bonsai.RotatedMatrix(layout, weights, SimpleNamespace(weight=np.empty((1, 1024))))
 
     # Each fresh computation gets a distinct object, even for equal-valued inputs.
@@ -41,10 +45,16 @@ def projections(monkeypatch):
     q, k, v, gate, up, qkv, z = (matrix() for _ in range(7))
     attention = SimpleNamespace(q_proj=q, k_proj=k, v_proj=v)
     linear = SimpleNamespace(in_proj_qkv=qkv, in_proj_z=z)
-    model = SimpleNamespace(layers=[
-        SimpleNamespace(is_linear=False, self_attn=attention, mlp=SimpleNamespace(gate_proj=gate, up_proj=up)),
-        SimpleNamespace(is_linear=True, linear_attn=linear, mlp=SimpleNamespace(gate_proj=matrix(), up_proj=matrix())),
-    ])
+    model = SimpleNamespace(
+        layers=[
+            SimpleNamespace(
+                is_linear=False, self_attn=attention, mlp=SimpleNamespace(gate_proj=gate, up_proj=up)
+            ),
+            SimpleNamespace(
+                is_linear=True, linear_attn=linear, mlp=SimpleNamespace(gate_proj=matrix(), up_proj=matrix())
+            ),
+        ]
+    )
     return bonsai, model, (q, k, v), (gate, up), (qkv, z)
 
 
@@ -54,7 +64,7 @@ def test_ordered_groups_reuse_once_and_remain_independent(projections):
     x = np.arange(1024)
     groups = (attention, mlp, linear)
     pending = [group[0].rotate(x, inverse=False) for group in groups]
-    for (head, *rest), result in zip(groups, pending):
+    for (head, *rest), result in zip(groups, pending, strict=True):
         assert result.source is head
         assert all(p.rotate(x, inverse=False) is result for p in rest)
         assert rest[-1].rotate(x, inverse=False) is not result

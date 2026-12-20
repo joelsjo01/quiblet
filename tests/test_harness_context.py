@@ -22,11 +22,22 @@ def team(tmp_path):
     app.config["team"].pop("opening")
     app.config["team"]["continuity"].pop("test_memory")
     app.config.update(learning_offline=True, learning_max_turns=8)
-    app.record = dict(case_directory=str(tmp_path), deadline_unix_seconds=420, turns=[], activity=[],
-                      tests=[], memories={}, recoveries=[], interruptions=[], activation=0, briefings=[],
-                      test_evidence={}, role_history={"lead": []})
+    app.record = dict(
+        case_directory=str(tmp_path),
+        deadline_unix_seconds=420,
+        turns=[],
+        activity=[],
+        tests=[],
+        memories={},
+        recoveries=[],
+        interruptions=[],
+        activation=0,
+        briefings=[],
+        test_evidence={},
+        role_history={"lead": []},
+    )
     app.context_time = lambda: 10
-    app.encoders = {"lead": lambda messages: list(json.dumps(messages).encode())}
+    app.encoder = lambda messages: list(json.dumps(messages).encode())
     return app
 
 
@@ -60,15 +71,34 @@ def test_reject_unknown_harness_settings(team):
 
 
 def _result():
-    totals = dict(questions=4, regressed_in_update=1, recovered=1, gained_in_update=1,
-                  gains_lost_by_patch=1, previously_correct_lost_by_patch=2, updated_correct=2)
-    fit = dict(totals=totals, by_behavior={"math": totals},
-               changed_ids=dict(newly_wrong=["a", "b"], newly_correct=["c"]))
-    verify = screen_summary([
-        dict(behavior="math", reference_correct=True, updated_correct=False, candidate_correct=False),
-        dict(behavior="text", metric="rouge", reference_score=.6, updated_score=.5, candidate_score=.25)])
-    return dict(test=0, valid=True, evidence_artifact={"id": "test-outcome"},
-                development=dict(public_limit_per_split=4, scores=dict(fit=fit, verify=verify)))
+    totals = dict(
+        questions=4,
+        regressed_in_update=1,
+        recovered=1,
+        gained_in_update=1,
+        gains_lost_by_patch=1,
+        previously_correct_lost_by_patch=2,
+        updated_correct=2,
+    )
+    fit = dict(
+        totals=totals,
+        by_behavior={"math": totals},
+        changed_ids=dict(newly_wrong=["a", "b"], newly_correct=["c"]),
+    )
+    verify = screen_summary(
+        [
+            dict(behavior="math", reference_correct=True, updated_correct=False, candidate_correct=False),
+            dict(
+                behavior="text", metric="rouge", reference_score=0.6, updated_score=0.5, candidate_score=0.25
+            ),
+        ]
+    )
+    return dict(
+        test=0,
+        valid=True,
+        evidence_artifact={"id": "test-outcome"},
+        development=dict(public_limit_per_split=4, scores=dict(fit=fit, verify=verify)),
+    )
 
 
 def test_workspace_keeps_valid_snapshots_after_failures_and_helper_edits(team):
@@ -77,14 +107,27 @@ def test_workspace_keeps_valid_snapshots_after_failures_and_helper_edits(team):
     record = team.record
     files = {"method.py": "a" * 64, "helper.py": "b" * 64}
     for i in range(16):
-        test = dict(strategy="method.py", valid=i < 2, files={**files, "notes.txt": "not code"},
-                    patch_sha256=f"{i}" * 64, private="sealed")
+        test = dict(
+            strategy="method.py",
+            valid=i < 2,
+            files={**files, "notes.txt": "not code"},
+            patch_sha256=f"{i}" * 64,
+            private="sealed",
+        )
         obs = dict(_result(), test=i)
         if not test["valid"]:
             obs = dict(test=i, valid=False, error="bad tensor", evidence_artifact={"id": "error"})
         record["tests"].append(test)
-        record["turns"].append(dict(turn=i, actions=[dict(action="test", strategy="method.py")],
-                                    observations=[obs], python_sources=files, exchange=f"version{i}"))
+        record["turns"].append(
+            dict(
+                turn=i,
+                actions=[dict(action="test", strategy="method.py")],
+                observations=[obs],
+                python_sources=files,
+                exchange=f"version{i}",
+            )
+        )
+
     def snapshot():
         pinned = team.pinned("lead")
         assert "sealed" not in json.dumps(pinned)
@@ -98,8 +141,15 @@ def test_workspace_keeps_valid_snapshots_after_failures_and_helper_edits(team):
     assert all(t["python_files_match"] and t["fit"]["stable_broken"] == [1, 1] for t in candidates[:2])
     assert candidates[0]["patch_sha256_prefix"] != candidates[1]["patch_sha256_prefix"]
     assert original["python_files"] == ["helper.py", "method.py"]
-    record["turns"].append(dict(turn=16, actions=[], observations=[], exchange="edit",
-                                python_sources={**files, "helper.py": "c" * 64}))
+    record["turns"].append(
+        dict(
+            turn=16,
+            actions=[],
+            observations=[],
+            exchange="edit",
+            python_sources={**files, "helper.py": "c" * 64},
+        )
+    )
     revised = snapshot()["tested_candidates"]
     assert not revised[0]["python_files_match"] and not revised[1]["python_files_match"]
     assert revised[0]["strategy_matches"]
@@ -110,17 +160,27 @@ def test_workspace_keeps_valid_snapshots_after_failures_and_helper_edits(team):
 
 def test_file_change_notice_uses_only_preceding_successful_tests():
     history = [{}] * 4
-    rows = [dict(actions=[], observations=[], context={"presented_at": i},
-                 python_sources={"one.py": "1" if i < 3 else "2"}) for i in range(4)]
+    rows = [
+        dict(
+            actions=[],
+            observations=[],
+            context={"presented_at": i},
+            python_sources={"one.py": "1" if i < 3 else "2"},
+        )
+        for i in range(4)
+    ]
     for i in (1, 2):
-        rows[i].update(actions=[{"action": "test"}], observations=[{"test": i-1, "valid": i == 2}])
+        rows[i].update(actions=[{"action": "test"}], observations=[{"test": i - 1, "valid": i == 2}])
     policy = {"track_patches": True, "keep_reasoning": True}
     visible = continuity.history_view(history, rows, policy, 4, 50, workspace=True)
     assert all("version_note" not in item["update"] for item in visible[:3])
     assert "version_note" in visible[-1]["update"]
     assert visible[-1]["update"]["python_files_changed"] == ["one.py"]
     rows[2]["observations"][0]["valid"] = False
-    assert "version_note" not in continuity.history_view(history, rows, policy, 4, 50, workspace=True)[-1]["update"]
+    assert (
+        "version_note"
+        not in continuity.history_view(history, rows, policy, 4, 50, workspace=True)[-1]["update"]
+    )
 
 
 def test_workspace_feedback_keeps_support_and_a_route_to_complete_results():
@@ -133,15 +193,19 @@ def test_workspace_feedback_keeps_support_and_a_route_to_complete_results():
     scores = compact["development"]["scores"]
     assert scores["fit"]["stable_broken"] == [1, 1]
     assert scores["verify"]["gains_kept"] == [0, 0]
-    assert scores["verify"]["metric_delta_vs_updated"]["rouge"]["delta"] == -.25
+    assert scores["verify"]["metric_delta_vs_updated"]["rouge"]["delta"] == -0.25
     assert "by_behavior" not in scores["fit"] and "by_behavior" in observation["development"]["scores"]["fit"]
 
 
 @pytest.mark.parametrize("stream", ["stderr", "stderr_tail"])
-@pytest.mark.parametrize(("error", "hint"), [
-    ("FileNotFoundError: case/fit.json", "path_help"),
-    ("TypeError: 'builtins.safe_open' object is not subscriptable", "weight_help"),
-    ("ValueError: an unrelated diagnostic", None)])
+@pytest.mark.parametrize(
+    ("error", "hint"),
+    [
+        ("FileNotFoundError: case/fit.json", "path_help"),
+        ("TypeError: 'builtins.safe_open' object is not subscriptable", "weight_help"),
+        ("ValueError: an unrelated diagnostic", None),
+    ],
+)
 def test_failed_command_guidance_survives_excerpts(stream, error, hint):
     for field in ("text", "excerpt_end"):
         page = dict(command=0, status="execution_error", evidence_artifact={"id": "command"})
@@ -155,12 +219,24 @@ def test_failed_command_guidance_survives_excerpts(stream, error, hint):
 
 def test_unchanged_read_reminds_once_only_with_source_and_no_valid_test():
     read = dict(action="read", path="case:lab.py", offset=0)
-    rows = [dict(actions=[read], observations=[{"text": "lab", "sha256": "same"}],
-                 context={"presented_at": i}, python_sources={"x.py": "a"} if i > 1 else {}) for i in range(5)]
+    rows = [
+        dict(
+            actions=[read],
+            observations=[{"text": "lab", "sha256": "same"}],
+            context={"presented_at": i},
+            python_sources={"x.py": "a"} if i > 1 else {},
+        )
+        for i in range(5)
+    ]
     policy = {"track_patches": True, "keep_reasoning": True}
+
     def reminders():
-        return [i for i, t in enumerate(continuity.history_view([{}] * 5, rows, policy, 6, 50, workspace=True))
-                if "reminder" in t["update"]]
+        return [
+            i
+            for i, t in enumerate(continuity.history_view([{}] * 5, rows, policy, 6, 50, workspace=True))
+            if "reminder" in t["update"]
+        ]
+
     assert reminders() == [2]
     rows[1].update(actions=[{"action": "test"}], observations=[{"test": 0, "valid": True}])
     assert not reminders()
@@ -177,12 +253,24 @@ def test_refresh_and_reconstruct_public_test_only(team, mode):
     original = copy.deepcopy(observation)
     record = team.record
     record["tests"].append(dict(strategy="idea.py", valid=True, private="sealed"))
-    record["turns"].append(dict(turn=0, actions=[dict(action="test", strategy="idea.py")],
-                                observations=[observation], exchange="exchange"))
+    record["turns"].append(
+        dict(
+            turn=0,
+            actions=[dict(action="test", strategy="idea.py")],
+            observations=[observation],
+            exchange="exchange",
+        )
+    )
     history = record["role_history"]["lead"]
-    history.append(dict(id="exchange", messages=[
-        dict(role="assistant", content="", tool_calls=[dict(id="call")]),
-        dict(role="tool", content=json.dumps(observation), name="test", tool_call_id="call")]))
+    history.append(
+        dict(
+            id="exchange",
+            messages=[
+                dict(role="assistant", content="", tool_calls=[dict(id="call")]),
+                dict(role="tool", content=json.dumps(observation), name="test", tool_call_id="call"),
+            ],
+        )
+    )
     messages, projection = team.context("lead")
     assert team.current_briefing == 1 and observation == original
     assert "sealed" not in json.dumps(messages)
@@ -190,14 +278,14 @@ def test_refresh_and_reconstruct_public_test_only(team, mode):
     contents = briefing["messages"][-1]
     header, data = contents["content"].split("\n", 1)
     parsed = json.loads(data)
-    result, = parsed["tested_candidates"]
+    (result,) = parsed["tested_candidates"]
     if mode == "current":
         assert result == dict(test=0, valid=True, strategy="idea.py")
     else:
         assert result["recall"] == "test-outcome" and result["public_limit_per_split"] == 4
         assert result["fit"]["recovered"] == [1, 1] and result["fit"]["gains_kept"] == [0, 1]
         assert result["fit"]["stable_broken"] == [1, 1] and result["verify"]["stable_broken"] == [0, 0]
-        assert result["verify"]["metric_delta_vs_updated"]["rouge"]["delta"] == -.25
+        assert result["verify"]["metric_delta_vs_updated"]["rouge"]["delta"] == -0.25
         assert ("by_behavior" in result["fit"]) == (mode == "detailed")
         if mode == "detailed":
             assert result["fit"]["changed_id_examples"]["newly_wrong"] == ["a", "b"]
@@ -205,10 +293,22 @@ def test_refresh_and_reconstruct_public_test_only(team, mode):
 
     row = dict(role="lead", activation=0, turn=1, context=projection, briefing=1)
     previous = continuity.history_view(history, record["turns"], policy, 10, 420, max_turns=8)
-    team_audit._briefing(row, record["briefings"], [0], {0: record["briefings"][0]}, previous,
-                         team.encoders["lead"], options["max_prompt_tokens"], [], None,
-                         rebuild_prompt_tokens=options["rebuild_prompt_tokens"], force_refresh=True)
-    replay = SimpleNamespace(workspace=lambda: team.workspace, activity=[], tests=[0], memories={}, test_evidence={})
+    team_audit._briefing(
+        row,
+        record["briefings"],
+        [0],
+        {0: record["briefings"][0]},
+        previous,
+        team.encoder,
+        options["max_prompt_tokens"],
+        [],
+        None,
+        rebuild_prompt_tokens=options["rebuild_prompt_tokens"],
+        force_refresh=True,
+    )
+    replay = SimpleNamespace(
+        workspace=lambda: team.workspace, activity=[], tests=[0], memories={}, test_evidence={}
+    )
     team_audit._briefing_contents(team.workspace, record, row, briefing, replay, team.config, None)
     result["fit"] = {"recovered": [100, 100]}
     contents["content"] = header + "\n" + json.dumps(parsed)

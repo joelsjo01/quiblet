@@ -1,11 +1,11 @@
 """Fresh four-row lookups from WikiSQL train (source and license in table_guard)."""
-from hashlib import sha256
-from itertools import islice, product
+
 import json
 import random
+from hashlib import sha256
+from itertools import islice, product
 
 from tools import path_questions as paths, table_guard
-
 
 _BLOCKED_SHA256 = "243738c4f9795126fffc82f11b71e0566508b275af8c39a53f98286189792932"
 
@@ -55,13 +55,22 @@ def rows():
         answer = row["expected"]
         position = [n for _, n in cells].index(answer)
         rank = numbers.index(answer)
-        ask = question.split("?")[0] + '? Return a JSON object with the key "value" and an integer value. A single json code block is allowed.'
+        ask = (
+            question.split("?")[0]
+            + '? Return a JSON object with the key "value" and an integer value. A single json code block is allowed.'
+        )
         lines = [head, *(f"{label} | {n}" for label, n in cells), ask]
-        buckets[position, rank].append(dict(task="lookup", prompt="\n".join(lines), expected={"value": answer},
-                                            source=dict(row["source"], position=position, rank=rank)))
+        buckets[position, rank].append(
+            dict(
+                task="lookup",
+                prompt="\n".join(lines),
+                expected={"value": answer},
+                source=dict(row["source"], position=position, rank=rank),
+            )
+        )
 
     rng = random.Random("quiblet-order-tables-v1")
-    for block in zip(*buckets.values()):
+    for block in zip(*buckets.values(), strict=False):
         batch = list(block)
         rng.shuffle(batch)
         yield from batch

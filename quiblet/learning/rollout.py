@@ -1,11 +1,10 @@
 """One investigation, with a single actor, through the normal tool loop and audit."""
 
-from pathlib import Path
 import tempfile
 import time
+from pathlib import Path
 
-from .. import investigator as gen
-from .. import research_investigator as flow
+from .. import investigator as gen, research_investigator as flow
 from ..supervision import ExecutionControl, fingerprint
 from ..team_investigator import Team
 from .cases import load_panel, require_screen_qualification
@@ -19,11 +18,18 @@ def _teacher_turn(team, protocol_path, turn, folder, seed):
     protocol = gen.read(protocol_path)
     folder.mkdir()
     manifest = team.model / "quiblet-manifest.json"
-    request = {"protocol": protocol, "protocol_sha256": gen.sha(protocol_path),
-               "model_directory": str(team.model), "model_manifest": gen.read(manifest),
-               "model_manifest_sha256": gen.sha(manifest), "kind": "qwen",
-               "generator_sha256": gen.sha(gen.__file__), "seed": team.seed,
-               "sampling_seed": seed, "actor": "teacher"}
+    request = {
+        "protocol": protocol,
+        "protocol_sha256": gen.sha(protocol_path),
+        "model_directory": str(team.model),
+        "model_manifest": gen.read(manifest),
+        "model_manifest_sha256": gen.sha(manifest),
+        "kind": "qwen",
+        "generator_sha256": gen.sha(gen.__file__),
+        "seed": team.seed,
+        "sampling_seed": seed,
+        "actor": "teacher",
+    }
     gen.write(folder / "request.json", request)
     answer = team.teacher.respond(protocol, turn=turn)
     receipt = team.teacher.last_receipt
@@ -38,17 +44,26 @@ def _teacher_turn(team, protocol_path, turn, folder, seed):
     (folder / "raw-response.txt").write_text(raw)
     (folder / "final-response.txt").write_text(final)
     (folder / "reasoning-response.txt").write_text(reasoning)
-    generation = {"status": "response_ready", "finish_reason": "stop", "teacher": receipt,
-                  "request_sha256": gen.sha(folder / "request.json"), "paid_usd": receipt["paid_usd"],
-                  "final_response": final, "reasoning_content": reasoning,
-                  "prompt_tokens_sha256": gen.sha(folder / "prompt-tokens.json"),
-                  "response_tokens_sha256": gen.sha(folder / "response-tokens.json"),
-                  "prompt_tokens": len(prompt), "recorded_generation_tokens": len(tokens),
-                  "generation_tokens": len(tokens), "sampling_seed": seed, "seed": team.seed,
-                  "raw_sha256": gen.sha(folder / "raw-response.txt"),
-                  "final_response_sha256": gen.sha(folder / "final-response.txt"),
-                  "reasoning_sha256": gen.sha(folder / "reasoning-response.txt"),
-                  "total_seconds": time.monotonic() - started}
+    generation = {
+        "status": "response_ready",
+        "finish_reason": "stop",
+        "teacher": receipt,
+        "request_sha256": gen.sha(folder / "request.json"),
+        "paid_usd": receipt["paid_usd"],
+        "final_response": final,
+        "reasoning_content": reasoning,
+        "prompt_tokens_sha256": gen.sha(folder / "prompt-tokens.json"),
+        "response_tokens_sha256": gen.sha(folder / "response-tokens.json"),
+        "prompt_tokens": len(prompt),
+        "recorded_generation_tokens": len(tokens),
+        "generation_tokens": len(tokens),
+        "sampling_seed": seed,
+        "seed": team.seed,
+        "raw_sha256": gen.sha(folder / "raw-response.txt"),
+        "final_response_sha256": gen.sha(folder / "final-response.txt"),
+        "reasoning_sha256": gen.sha(folder / "reasoning-response.txt"),
+        "total_seconds": time.monotonic() - started,
+    }
     if event := team.control.poll():
         generation.update(status="error", supervision=event, termination_detail=event["reason"])
     gen.write(folder / "generation.json", generation)
@@ -58,8 +73,9 @@ def _teacher_turn(team, protocol_path, turn, folder, seed):
 def tokenizer_for(directory):
     from transformers import AutoTokenizer
 
-    return AutoTokenizer.from_pretrained(str(directory), trust_remote_code=False,
-                                         local_files_only=True, fix_mistral_regex=False)
+    return AutoTokenizer.from_pretrained(
+        str(directory), trust_remote_code=False, local_files_only=True, fix_mistral_regex=False
+    )
 
 
 class EpisodeControl(ExecutionControl):
@@ -85,8 +101,10 @@ class Episode(Team):
         entry = self.registered_case
         if exploratory or self.config.get("learning_offline") is not True:
             raise ValueError("Learning requires offline tools and a qualified case")
-        if (entry.get("split") not in ("train", "development")
-                or Path(entry["directory"]).resolve() != self.case):
+        if (
+            entry.get("split") not in ("train", "development")
+            or Path(entry["directory"]).resolve() != self.case
+        ):
             raise ValueError("Learning case differs from the registration")
         if "screen" in gen.read(self.case / "private.json"):
             self.screen_qualification = require_screen_qualification(entry)
@@ -102,13 +120,17 @@ class Episode(Team):
 
     def start(self, meta, teacher=None, *, parent=None, pause=None):
         try:
-            if (meta["case_sha256"] != fingerprint(self.registered_case)
-                    or meta["split"] != self.registered_case["split"]
-                    or self.record["private_sha256"] != self.registered_case["private_sha256"]):
+            if (
+                meta["case_sha256"] != fingerprint(self.registered_case)
+                or meta["split"] != self.registered_case["split"]
+                or self.record["private_sha256"] != self.registered_case["private_sha256"]
+            ):
                 raise ValueError("Episode belongs to another learning case")
             if self.screen_qualification is not None:
-                if (self.record.get("resume_count")
-                        and self.record.get("screen_qualification_sha256") != self.screen_qualification):
+                if (
+                    self.record.get("resume_count")
+                    and self.record.get("screen_qualification_sha256") != self.screen_qualification
+                ):
                     raise ValueError("Screen qualification changed before resume")
                 self.record["screen_qualification_sha256"] = self.screen_qualification
             taken = len(self.record["turns"]) - meta["start_turn"]
@@ -133,8 +155,11 @@ class Episode(Team):
             self.record["deadline_unix_seconds"] = meta["deadline"]
             self.remaining = meta["wall_seconds"] - self.prior_wall
             setup = time.monotonic() - self.started
-            self.control = EpisodeControl(parent, stop_path=self.output / "STOP",
-                                          deadline_unix_seconds=time.time() + self.remaining - setup)
+            self.control = EpisodeControl(
+                parent,
+                stop_path=self.output / "STOP",
+                deadline_unix_seconds=time.time() + self.remaining - setup,
+            )
             self.actions.control = self.control
             if teacher:
                 teacher.before_dispatch = self.check_dispatch
@@ -153,8 +178,7 @@ class Episode(Team):
             raise InterruptedError(event["reason"])
 
     def context_time(self):
-        elapsed = (0 if len(self.record["turns"]) == self.initial_turn
-                   else time.monotonic() - self.started)
+        elapsed = 0 if len(self.record["turns"]) == self.initial_turn else time.monotonic() - self.started
         return self.meta["deadline"] - self.remaining + elapsed
 
     def generate_turn(self, protocol, turn, role, folder, **options):
@@ -165,9 +189,17 @@ class Episode(Team):
             options["prefix_cache_directory"] = self.kv / role
         if turn == self.initial_turn:
             options["prefix_cache_parent"] = None
-        return super().generate_turn(protocol, turn, role, folder, **{
-            **options, "sampling_seed": seed,
-            "learning": {"policy": self.meta["policy"], "capture": self.meta["capture"]}})
+        return super().generate_turn(
+            protocol,
+            turn,
+            role,
+            folder,
+            **{
+                **options,
+                "sampling_seed": seed,
+                "learning": {"policy": self.meta["policy"], "capture": self.meta["capture"]},
+            },
+        )
 
     def after_turn(self):
         # Do not pay for another teacher turn or train a correction on a

@@ -1,19 +1,37 @@
 """Validate the entire local study before the first rollout or hosted request."""
 
-import math
-from pathlib import Path
 import re
+from pathlib import Path
 
 from .. import investigator as gen
 from ..team_investigator import validate_config
-from .cases import validate_plan
 from . import teacher_api, validate_sampling
+from .cases import validate_plan
 from .teacher import make_teacher
 
-
-DEFAULTS = {"rank": 8, "seed": 1, "sft_lr": 0.0001, "rl_lr": 0.00001, "clip": 1.,
-            "kl": .001, "scale": 1024., "chunk": 8, "epochs": 1}
+DEFAULTS = {
+    "rank": 8,
+    "seed": 1,
+    "sft_lr": 0.0001,
+    "rl_lr": 0.00001,
+    "clip": 1.0,
+    "kl": 0.001,
+    "scale": 1024.0,
+    "chunk": 8,
+    "epochs": 1,
+}
 MIN_INFORMATIVE_CASES = 2
+
+# Required and optional fields in addition to the job ID and kind.
+_JOB_FIELDS = {
+    "teach": ({"case", "teacher"}, {"prefix"}),
+    "prefix": ({"case", "turns", "seed"}, {"policy"}),
+    "evaluate": ({"case", "policies", "seed"}, {"baseline"}),
+    "controls": ({"case"}, set()),
+    "sft": ({"examples"}, {"policy"}),
+    "refit": ({"policy", "source"}, set()),
+    "rloo": ({"pairs", "policy"}, {"min_informative_cases"}),
+}
 
 
 def _integer(value, positive=True):
@@ -32,68 +50,101 @@ def _nonempty(items):
     return items
 
 
+def _settings(overrides):
+    _keys(overrides, (), DEFAULTS)
+    settings = {**DEFAULTS, **overrides}
+    for name in ("rank", "seed", "chunk", "epochs"):
+        _integer(settings[name], name != "seed")
+    # The worker applies coefficients in float32. Finite Python floats can
+    # silently become zero or infinity after a long, expensive rollout.
+    for name in ("sft_lr", "rl_lr", "clip", "scale", "kl"):
+        value = settings[name]
+        if type(value) not in (int, float) or not (
+            (name == "kl" and value == 0) or 2**-126 <= value <= (2 - 2**-23) * 2**127
+        ):
+            raise ValueError(f"Invalid float32 setting {name}")
+    return settings
+
+
 def _validate_jobs(study, cases, *, resume=False):
-    known = {"base": "base"}
-    parents = {}
+    prior = {"base": {"kind": "base"}}
     names = {"base"}
     registered = {(e["id"], e["split"]) for e in cases["cases"]}
     used = set()
     prefixes = set()
-    frozen = {}
+
+    def kind_of(name):
+        return prior[name]["kind"] if isinstance(name, str) and name in prior else None
+
     for job in _nonempty(study["jobs"]):
-        name, kind = job["id"], job["kind"]
-        if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,95}", name) or name.casefold() in names:
+        if (
+            not isinstance(job, dict)
+            or not isinstance(job.get("kind"), str)
+            or job["kind"] not in _JOB_FIELDS
+        ):
+            raise ValueError("Unknown job kind")
+        kind = job["kind"]
+        required, optional = _JOB_FIELDS[kind]
+        _keys(job, {"id", "kind", *required}, optional)
+        name = job["id"]
+        if (
+            not isinstance(name, str)
+            or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,95}", name)
+            or name.casefold() in names
+        ):
             raise ValueError("Job IDs must be unique simple names")
         names.add(name.casefold())
         policy = job.get("policy", "base")
-        if known.get(policy) not in ("base", "sft", "rloo"):
+        if kind_of(policy) not in ("base", "sft", "rloo"):
             raise ValueError("Expected a previously produced policy")
-        common = ("id", "kind")
-        if kind in ("teach", "prefix", "evaluate", "controls"):
-            required = {"teach": ["teacher"], "prefix": ["turns", "seed"],
-                        "evaluate": ["policies", "seed"], "controls": []}[kind]
-            optional = {"teach": ["prefix"], "prefix": ["policy"], "evaluate": ["baseline"], "controls": []}[kind]
-            _keys(job, [*common, "case", *required], optional)
+        if "seed" in job:
+            _integer(job["seed"], False)
+        if "case" in job:
             split = "development" if kind in ("evaluate", "controls") else "train"
             if (job["case"], split) not in registered:
                 raise ValueError(f"Case not registered for {split}")
-            if kind == "teach" and job["teacher"].get("provider") == "openai":
-                teacher_api.validate(job["teacher"], skip_expiry=resume)
-            elif kind == "teach":
-                make_teacher(job["teacher"], Path("unused"))
-            if kind == "evaluate":
-                refs = _nonempty(job["policies"])
-                if (len(set(refs)) != len(refs) or "base" not in refs or
-                        any(known.get(ref) not in ("base", "sft", "rloo", "refit") for ref in refs)):
-                    raise ValueError("Development evaluations require distinct policy names and base")
-                start = job["case"], job["seed"]
-                if "baseline" in job:
-                    if (len(refs) == 1 or not isinstance(job["baseline"], str)
-                            or frozen.get(job["baseline"]) != start):
-                        raise ValueError("Reuse requires an earlier base-only evaluation on the same case and seed")
-                elif refs == ["base"]:
-                    frozen[name] = start
-            if "seed" in job:
-                _integer(job["seed"], False)
-            if kind == "prefix":
-                _integer(job["turns"])
-                if job["turns"] >= study["max_turns"]:
-                    raise ValueError("Leave at least one continuation turn")
-                key = (policy, job["case"], job["seed"], job["turns"])
-                if key in prefixes:
-                    raise ValueError("Duplicate prefix. Reuse its job ID for additional continuations")
-                prefixes.add(key)
+
+        if kind == "teach":
+            teacher = job["teacher"]
+            if teacher.get("provider") == "openai":
+                teacher_api.validate(teacher, skip_expiry=resume)
+            else:
+                make_teacher(teacher, Path("unused"))
+        elif kind == "evaluate":
+            refs = _nonempty(job["policies"])
+            if (
+                len(set(refs)) != len(refs)
+                or "base" not in refs
+                or any(kind_of(ref) not in ("base", "sft", "rloo", "refit") for ref in refs)
+            ):
+                raise ValueError("Development evaluations require distinct policy names and base")
+            if "baseline" in job:
+                baseline = prior[job["baseline"]] if kind_of(job["baseline"]) == "evaluate" else {}
+                if (
+                    len(refs) == 1
+                    or baseline.get("policies") != ["base"]
+                    or baseline["case"] != job["case"]
+                    or baseline["seed"] != job["seed"]
+                ):
+                    raise ValueError(
+                        "Reuse requires an earlier base-only evaluation on the same case and seed"
+                    )
+        elif kind == "prefix":
+            _integer(job["turns"])
+            if job["turns"] >= study["max_turns"]:
+                raise ValueError("Leave at least one continuation turn")
+            key = (policy, job["case"], job["seed"], job["turns"])
+            if key in prefixes:
+                raise ValueError("Duplicate prefix. Reuse its job ID for additional continuations")
+            prefixes.add(key)
         elif kind == "sft":
-            _keys(job, [*common, "examples"], ["policy"])
-            if known[policy] == "rloo" or any(known.get(a) != "teach" for a in _nonempty(job["examples"])):
+            if kind_of(policy) == "rloo" or any(kind_of(a) != "teach" for a in _nonempty(job["examples"])):
                 raise ValueError("SFT requires teacher attempts and a base or supervised parent")
         elif kind == "refit":
-            _keys(job, [*common, "policy", "source"])
-            if known.get(job["source"]) != "rloo" or parents[job["source"]] != policy:
+            if kind_of(job["source"]) != "rloo" or prior[job["source"]]["policy"] != policy:
                 raise ValueError("Refit requires the same parent and draws as an earlier RLOO job")
         elif kind == "rloo":
-            _keys(job, [*common, "pairs", "policy"], ["min_informative_cases"])
-            if known[policy] not in ("sft", "rloo"):
+            if kind_of(policy) not in ("sft", "rloo"):
                 raise ValueError("Start RLOO from supervised Bonsai")
             minimum = job.get("min_informative_cases", MIN_INFORMATIVE_CASES)
             _integer(minimum)
@@ -111,33 +162,27 @@ def _validate_jobs(study, cases, *, resume=False):
                     used.add(key)
             if len({pair["case"] for pair in job["pairs"]}) < minimum:
                 raise ValueError(f"RLOO requires pairs on at least {minimum} distinct training cases")
-        else:
-            raise ValueError(f"Unknown kind {kind}")
-        for item in (job["pairs"] if kind == "rloo" else [job]):
-            if "prefix" in item and (known.get(item["prefix"]) != "prefix" or
-                    next(v["case"] for v in study["jobs"] if v["id"] == item["prefix"]) != item["case"]):
+        for item in job.get("pairs", (job,)):
+            if "prefix" in item and (
+                kind_of(item["prefix"]) != "prefix" or prior[item["prefix"]]["case"] != item["case"]
+            ):
                 raise ValueError("Prefix must belong to this training case")
-        known[name] = kind
-        parents[name] = policy
+        prior[name] = job
 
 
 def resolve(path, *, resume=False):
     path = Path(path).resolve()
     study = gen.read(path)
-    _keys(study, ("version", "model", "config", "cases", "wall_seconds", "max_turns", "jobs"),
-          ("settings", "read_page_characters"))
+    _keys(
+        study,
+        ("version", "model", "config", "cases", "wall_seconds", "max_turns", "jobs"),
+        ("settings", "read_page_characters"),
+    )
     if type(study["version"]) is not int or study["version"] != 1:
         raise ValueError("Expected study version 1")
     for field in ("wall_seconds", "max_turns"):
         _integer(study[field])
-    settings = {**DEFAULTS, **study.get("settings", {})}
-    _keys(settings, DEFAULTS)
-    for name in ("rank", "seed", "chunk", "epochs"):
-        _integer(settings[name], name != "seed")
-    for name in ("sft_lr", "rl_lr", "clip", "scale", "kl"):
-        v = settings[name]
-        if type(v) not in (int, float) or not math.isfinite(v) or v < 0 or (not v and name != "kl"):
-            raise ValueError(f"Invalid {name}")
+    settings = _settings(study.get("settings", {}))
     directory = (path.parent / study["model"]).resolve()
     cases = validate_plan(gen.read(path.parent / study["cases"]))
     config = gen.read(path.parent / study["config"])
@@ -145,7 +190,9 @@ def resolve(path, *, resume=False):
         config["read_page_characters"] = study["read_page_characters"]
     config.update(learning_offline=True, repair_assignment=True, learning_max_turns=study["max_turns"])
     config["supervision"]["wall_seconds"] = study["wall_seconds"]
-    config["supervision"]["rationale"] = "One matched study budget per independent investigation including setup."
+    config["supervision"]["rationale"] = (
+        "One matched study budget per independent investigation including setup."
+    )
     validate_config(config)
     _integer(config["overnight"]["evaluation_wall_seconds"])
     if config.get("study_kind") or not config.get("device_context_tokens"):
@@ -153,10 +200,13 @@ def resolve(path, *, resume=False):
     model = config["models"]["qwen"]
     validate_sampling(model["sampling"])
     args = gen.read(directory / "config.json")["text_config"]
-    if (model.get("presence_penalty") or model.get("loader") != "bonsai_text"
-            or model["sampling"]["top_k"] >= args["vocab_size"]
-            or settings["rank"] > min(args["hidden_size"], args["intermediate_size"])
-            or config["device_context_tokens"] > args["max_position_embeddings"]):
+    if (
+        model.get("presence_penalty")
+        or model.get("loader") != "bonsai_text"
+        or model["sampling"]["top_k"] >= args["vocab_size"]
+        or settings["rank"] > min(args["hidden_size"], args["intermediate_size"])
+        or config["device_context_tokens"] > args["max_position_embeddings"]
+    ):
         raise ValueError("Model, adapter or sampler outside the supported training path")
     _integer(config["prefill_step_size"])
     if 1 not in config["seeds"] or config["enable_thinking"] is not True:

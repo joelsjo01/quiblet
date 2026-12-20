@@ -20,7 +20,10 @@ def execution_failed(execution):
 def _cancelled(worker):
     # Supervision handles these separately. A broken monitor is still an error.
     reason = (worker.get("supervision") or {}).get("reason")
-    return reason in {"host_stop", "host_interrupt", "session_deadline"} and worker.get("status") in (reason, "error")
+    return reason in {"host_stop", "host_interrupt", "session_deadline"} and worker.get("status") in (
+        reason,
+        "error",
+    )
 
 
 def _benchmark_failed(record, row):
@@ -36,12 +39,19 @@ def _benchmark_failed(record, row):
     if not folder.exists():
         # Path, suffix and argument checks can reject the request before
         # dispatch. A missing worker receipt must not hide a host failure.
-        return message.startswith(("ValueError: Public benchmark failed:", "ValueError: The host ",
-                                   "FileExistsError: A public benchmark record "))
+        return message.startswith(
+            (
+                "ValueError: Public benchmark failed:",
+                "ValueError: The host ",
+                "FileExistsError: A public benchmark record ",
+            )
+        )
     process = read_json(_file(session, folder / "result.process.json"))
     if _cancelled(process):
-        return (observation.get("status") != "not_executed"
-                or observation.get("reason") != process["supervision"]["reason"])
+        return (
+            observation.get("status") != "not_executed"
+            or observation.get("reason") != process["supervision"]["reason"]
+        )
     if process["status"] != "error" or process.get("returncode") != 1 or (folder / "result.json").exists():
         return True
     error = read_json(_file(session, folder / "error.json"))
@@ -53,9 +63,12 @@ def _benchmark_failed(record, row):
     action["patch"] = _workspace_path(root / "workspace", action["patch"])
     action.pop("method", None)
     log = _file(session, folder / "result.log")
-    return (message != "ValueError: Public benchmark failed: " + error["message"]
-            or process["log"] != str(log) or process["log_sha256"] != digest(log)
-            or read_json(_file(session, folder / "request.json")) != action)
+    return (
+        message != "ValueError: Public benchmark failed: " + error["message"]
+        or process["log"] != str(log)
+        or process["log_sha256"] != digest(log)
+        or read_json(_file(session, folder / "request.json")) != action
+    )
 
 
 def require_healthy_workers(record):

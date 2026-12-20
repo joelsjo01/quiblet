@@ -1,0 +1,171 @@
+{
+  "sources": {
+    "banking": {
+      "files": {
+        "adapter_config.json": {
+          "bytes": 1310,
+          "sha256": "6b66349d243db8f247d82e2c265f3e3f8290efbd2b202ac6604422c0521a1eb8"
+        },
+        "adapter_model.safetensors": {
+          "bytes": 40422168,
+          "sha256": "a23e4961598fefdfcfeb172f8086877357f0418a7fc7002c2f8e87c5da7edb21"
+        },
+        "chat_template.jinja": {
+          "bytes": 4905,
+          "sha256": "5da44855ab7e0641774d5ed0ff0b4f89671d01df7d316e54d06557a962211cb4"
+        },
+        "tokenizer.json": {
+          "bytes": 11422924,
+          "sha256": "476870a1f2fb6f6a2759a6ede2383bf9d5d738f17844563b65c91965b722ae09"
+        },
+        "tokenizer_config.json": {
+          "bytes": 5131,
+          "sha256": "28321d689527f5809873fdfcdfd2561a0c8e7c61e8f3bf8af9aa831ca2810ca1"
+        }
+      },
+      "revision": "4737b7bf08fabb353811927ffed9387037bd2bbf",
+      "source": "mikan-research/banking77-qwen3-0.6b-lora"
+    },
+    "home-qwen": {
+      "files": {
+        "chat_template.jinja": {
+          "bytes": 4168,
+          "sha256": "a55ee1b1660128b7098723e0abcd92caa0788061051c62d51cbe87d9cf1974d8"
+        },
+        "config.json": {
+          "bytes": 1479,
+          "sha256": "b4c749de9ade0682f521ebc9187892195155f34a31660e25dc9f01095b7d1c11"
+        },
+        "generation_config.json": {
+          "bytes": 214,
+          "sha256": "8b5d33ed01e594c26263de38520e1127731eaaec0e7c35ae92287b274fb6f6ff"
+        },
+        "model.safetensors": {
+          "bytes": 1192135096,
+          "sha256": "c6e71f8a849dae3e795021c362f9e7a671a0be180c0bfbde8df68255d1ba592c"
+        },
+        "special_tokens_map.json": {
+          "bytes": 759,
+          "sha256": "07dbf112f6e57a05221e8f8c372aa243c6c980593011d1f4de3b64303c5da355"
+        },
+        "tokenizer.json": {
+          "bytes": 11422654,
+          "sha256": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4"
+        },
+        "tokenizer_config.json": {
+          "bytes": 5441,
+          "sha256": "70a400fad700864a8e1e9ed9e7214fce4db18a16b593a7222c25b1fa93846ce0"
+        }
+      },
+      "revision": "c9bfbd9501e943f5a59958e75ebf246d07d79ba2",
+      "source": "distil-labs/distil-home-assistant-qwen3"
+    },
+    "home-smol": {
+      "files": {
+        "chat_template.jinja": {
+          "bytes": 368,
+          "sha256": "872be49dbb638044ad01b60388f48d469ff2980e5f0dccdc22ec907db54d0788"
+        },
+        "config.json": {
+          "bytes": 890,
+          "sha256": "7c5da8219d92ead04984788e5644a087b093b9ed5f11a50cffd0dec682c8e843"
+        },
+        "generation_config.json": {
+          "bytes": 132,
+          "sha256": "9441f33a5b7c3c0e5ba83e68c14cdf48300d807fd873e0c2c362263eb1c26a3e"
+        },
+        "model.safetensors": {
+          "bytes": 1447317080,
+          "sha256": "d935ee13cfa8f0cfc8598bf6934c7437645e1e223e918330b890e177cd292f27"
+        },
+        "tokenizer.json": {
+          "bytes": 3522871,
+          "sha256": "bf346d64f6f0fbcefb4c1b6928a98241467dff36c6fbae5fe1785c4ff90667f4"
+        },
+        "tokenizer_config.json": {
+          "bytes": 452,
+          "sha256": "47b4a92de79d133d06b4cec56e9b8226d2be0b62936209577181d5a76444a08a"
+        }
+      },
+      "revision": "a8816ce3ce01d43904926c406ce634eb587e3a5b",
+      "source": "aitos-io/SmolLM2-360M-SmartHome-WeightEdit"
+    },
+    "sql": {
+      "files": {
+        "chat_template.jinja": {
+          "bytes": 4168,
+          "sha256": "a55ee1b1660128b7098723e0abcd92caa0788061051c62d51cbe87d9cf1974d8"
+        },
+        "config.json": {
+          "bytes": 1424,
+          "sha256": "2f365f7f22b17bed24f798f440e55632183b18ae717268bd2dd6f371477c749f"
+        },
+        "generation_config.json": {
+          "bytes": 214,
+          "sha256": "427565fe9c01ac08f4a0baaeb536322779193d8d28ba723831b49ed5ae778587"
+        },
+        "model.safetensors": {
+          "bytes": 1192135096,
+          "sha256": "3ada3be37f601e4a85310e812fde7a341551e057cd2c79e512d2d7c1e643c77a"
+        },
+        "special_tokens_map.json": {
+          "bytes": 759,
+          "sha256": "07dbf112f6e57a05221e8f8c372aa243c6c980593011d1f4de3b64303c5da355"
+        },
+        "tokenizer.json": {
+          "bytes": 11422923,
+          "sha256": "fbd5dd30a62db2f0ead71513492e40939dca4240dd5141e0a525212e2a45ff74"
+        },
+        "tokenizer_config.json": {
+          "bytes": 5441,
+          "sha256": "70a400fad700864a8e1e9ed9e7214fce4db18a16b593a7222c25b1fa93846ce0"
+        }
+      },
+      "revision": "7d03d0de546c51a2f4d01a6d870df84ed2eff8fd",
+      "source": "distil-labs/distil-qwen3-0.6b-text2sql"
+    },
+    "unsloth": {
+      "files": {
+        "chat_template.jinja": {
+          "bytes": 4905,
+          "sha256": "5da44855ab7e0641774d5ed0ff0b4f89671d01df7d316e54d06557a962211cb4"
+        },
+        "config.json": {
+          "bytes": 752,
+          "sha256": "1d7ec2a05129f0f312442fb97a672ed5a7feed05757e520b99affea703513ec3"
+        },
+        "generation_config.json": {
+          "bytes": 237,
+          "sha256": "a46f35d78158f1057ad3a43be8a3586329d01d6520b27ecb5d10c98b73a230ca"
+        },
+        "model.safetensors": {
+          "bytes": 1192135096,
+          "sha256": "e2c6471fedf92223e6bd28ac296e720f1ab91cecb531bc91c7cfe03b52daff98"
+        },
+        "special_tokens_map.json": {
+          "bytes": 614,
+          "sha256": "b5acd1507cb3a3539e63369cb4a2b675a599cf13afe62282d371518288967797"
+        },
+        "tokenizer.json": {
+          "bytes": 11422654,
+          "sha256": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4"
+        },
+        "tokenizer_config.json": {
+          "bytes": 10534,
+          "sha256": "4ef57575bc83af4d673452f3df9a22f4efb75f8d73f2090998f5ee679ccb7fab"
+        }
+      },
+      "revision": "db4e90b8359f816f09bf5c944797ce116f26da3c",
+      "source": "unsloth/Qwen3-0.6B"
+    }
+  },
+  "staged": {
+    "banking": "10494079ad3cf18b0cc549667575d359b2c8c4d0dc4082620dcc1fb43fbfe2de",
+    "home-qwen": "f83cae6dad22763ba1382842e0f621a192e8ab94f52d6ac191b7b34955f4acb5",
+    "home-smol": "bfc69cb4608b73e73759c2760155d65f7b3af97254989987f72f666743b6a48f",
+    "qwen": "ce7ad6a701b0bfe74c806777cbd0715a367286bf38c572b34899fe6278b6627a",
+    "smol": "9a084ed5263b26ee76f8c79cff31c00d481626c55fd7864915e15b32afbf5d76",
+    "sql": "2a0043025a71ba7eb3cbb2e9e8fd31bf280f7d94eaffbfcf80f1563a478ec4d8",
+    "unsloth": "6d74542819d383e3ca3dab3e90c0f0fd6dc54056636c39ead3ee1766575f5b8f"
+  }
+}

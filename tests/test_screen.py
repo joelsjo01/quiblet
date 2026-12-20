@@ -2,8 +2,8 @@
 
 import hashlib
 import json
-from pathlib import Path
 import sys
+from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
@@ -16,8 +16,10 @@ from quiblet.supervision import fingerprint
 
 def model(path, *, layers=2):
     path.mkdir()
-    io.save(path / "config.json", dict(model_type="qwen2", num_attention_heads=4, hidden_size=128,
-                                      num_hidden_layers=layers))
+    io.save(
+        path / "config.json",
+        dict(model_type="qwen2", num_attention_heads=4, hidden_size=128, num_hidden_layers=layers),
+    )
     io.save(path / "generation_config.json", {})
     (path / "model.safetensors").write_bytes(b"fixture")
     files = {f.name: {"sha256": io.digest(f)} for f in path.iterdir()}
@@ -33,21 +35,46 @@ def catalog(tmp_path, monkeypatch):
         "import sys, json\n"
         "for line in sys.stdin:\n"
         "    req = json.loads(line)\n"
-        "    print(json.dumps(dict(id=req['id'], task='test', correct=req['answer'] == 'ok')))\n")
-    profile = {"discovery": True, "models": {k: model(tmp_path / k) for k in screen.ROLES},
-               "packs": {"all": {"path": ".", "max_tokens": 64, "interpreter": sys.executable}}}
+        "    print(json.dumps(dict(id=req['id'], task='test', correct=req['answer'] == 'ok')))\n"
+    )
+    profile = {
+        "discovery": True,
+        "models": {k: model(tmp_path / k) for k in screen.ROLES},
+        "packs": {"all": {"path": ".", "max_tokens": 64, "interpreter": sys.executable}},
+    }
     io.save(source / "profile.json", profile)
-    rows = [dict(id=str(i), family=str(i//2), pack="all", task="test", tokens=[1]*(12-i),
-                 split="development" if i < 10 else "heldout") for i in range(12)]
+    rows = [
+        dict(
+            id=str(i),
+            family=str(i // 2),
+            pack="all",
+            task="test",
+            tokens=[1] * (12 - i),
+            split="development" if i < 10 else "heldout",
+        )
+        for i in range(12)
+    ]
     calls, published = [], []
 
     def freeze(folder, profile):
-        models = {k: {"path": v, "receipt_sha256": io.digest(Path(v) / "quiblet-download.json")}
-                  for k, v in profile["models"].items()}
-        io.save(folder / "manifest.json", dict(
-            models=models, profile=profile, runner_sha256=io.digest(Path(io.__file__)), versions={},
-            sources={"all": {"grading.py": io.digest(source / "grading.py")}}, dtype="float16", stop_ids=[3],
-            task_counts={"test": len(rows)}, rendered_inputs_sha256=hashlib.sha256(json.dumps(rows).encode()).hexdigest()))
+        models = {
+            k: {"path": v, "receipt_sha256": io.digest(Path(v) / "quiblet-download.json")}
+            for k, v in profile["models"].items()
+        }
+        io.save(
+            folder / "manifest.json",
+            dict(
+                models=models,
+                profile=profile,
+                runner_sha256=io.digest(Path(io.__file__)),
+                versions={},
+                sources={"all": {"grading.py": io.digest(source / "grading.py")}},
+                dtype="float16",
+                stop_ids=[3],
+                task_counts={"test": len(rows)},
+                rendered_inputs_sha256=hashlib.sha256(json.dumps(rows).encode()).hexdigest(),
+            ),
+        )
         io.save(folder / "rendered-inputs.json", rows)
         return rows
 
@@ -55,16 +82,33 @@ def catalog(tmp_path, monkeypatch):
         assert all(r["split"] == "development" for r in group)
         calls.append((role, [r["id"] for r in group]))
         for row in group:
-            io.save(io.answerfile(destination, role, row), dict(
-                row, role=role, prompt_tokens=len(row["tokens"]), tokens=[1], answer="ok" if role != "updated" else "",
-                finish="stop", peak_gpu_bytes=12))
+            io.save(
+                io.answerfile(destination, role, row),
+                dict(
+                    row,
+                    role=role,
+                    prompt_tokens=len(row["tokens"]),
+                    tokens=[1],
+                    answer="ok" if role != "updated" else "",
+                    finish="stop",
+                    peak_gpu_bytes=12,
+                ),
+            )
 
     monkeypatch.setattr(io, "freeze", freeze)
     monkeypatch.setattr(screen_engine, "worker", worker)
     monkeypatch.setattr(screen, "stage", published.append)
     monkeypatch.setattr(screen_selection, "_run_worker", screen_selection._generate)
-    return SimpleNamespace(source=source, store=store, rows=rows, calls=calls, worker=worker,
-                           published=published, profile=profile, run=lambda **kw: screen.run(source, store, **kw))
+    return SimpleNamespace(
+        source=source,
+        store=store,
+        rows=rows,
+        calls=calls,
+        worker=worker,
+        published=published,
+        profile=profile,
+        run=lambda **kw: screen.run(source, store, **kw),
+    )
 
 
 def test_census_reuses_only_complete_cohorts_and_restores_report(catalog, tmp_path, monkeypatch):
@@ -96,7 +140,9 @@ def test_census_reuses_only_complete_cohorts_and_restores_report(catalog, tmp_pa
 @pytest.mark.parametrize("filename", ["profile.json", "rendered-inputs.json", "original", "updated"])
 def test_warm_census_requires_unchanged_source_and_endpoint_files(catalog, filename):
     session = catalog.run()
-    path = (io.answerfile(session, filename, catalog.rows[0]) if filename in screen.ROLES else session / filename)
+    path = (
+        io.answerfile(session, filename, catalog.rows[0]) if filename in screen.ROLES else session / filename
+    )
     io.save(path, {"answer": "changed"})
     with pytest.raises((KeyError, ValueError)):
         catalog.run()
@@ -155,14 +201,24 @@ def test_stop_rule_applies_to_census_candidate_and_reserved_grades(catalog, tmp_
         "for line in sys.stdin:\n"
         "    req = json.loads(line)\n"
         "    assert set(req) == {'id', 'answer'}\n"
-        "    print(json.dumps(dict(id=req['id'], task='test', correct=True, valid=True, single_box=True)))\n")
+        "    print(json.dumps(dict(id=req['id'], task='test', correct=True, valid=True, single_box=True)))\n"
+    )
 
     def worker(source, out, role, group):
         for row in group:
             capped = int(row["id"]) % 2 == 0
-            io.save(io.answerfile(out, role, row), dict(
-                row, role=role, prompt_tokens=len(row["tokens"]), tokens=[1, 2] if capped else [1],
-                answer="42", finish="length" if capped else "stop", peak_gpu_bytes=12))
+            io.save(
+                io.answerfile(out, role, row),
+                dict(
+                    row,
+                    role=role,
+                    prompt_tokens=len(row["tokens"]),
+                    tokens=[1, 2] if capped else [1],
+                    answer="42",
+                    finish="length" if capped else "stop",
+                    peak_gpu_bytes=12,
+                ),
+            )
 
     monkeypatch.setattr(screen_engine, "worker", worker)
     session = catalog.run()
@@ -223,8 +279,9 @@ def test_stop_rule_rejects_nonboolean_flags_and_continuous_grades(catalog):
         catalog.run()
     assert not catalog.calls
     with pytest.raises(ValueError, match="binary"):
-        screen.check_completion({"pack": "x", "grade": {"score": 1.}, "finish": "stop"},
-                                {"x": {"require_stop": True}})
+        screen.check_completion(
+            {"pack": "x", "grade": {"score": 1.0}, "finish": "stop"}, {"x": {"require_stop": True}}
+        )
 
 
 def test_reject_bad_public_catalog_before_generation(catalog):
@@ -257,7 +314,7 @@ def test_child_checks_schedule_after_queueing(catalog, tmp_path):
     session = catalog.run()
     manifest = io.read(session / "manifest.json")
     fit = screen_protocol.cohorts(manifest, catalog.rows)["fit"]
-    manifest["protocol"]["engine_sha256"] = "0"*64
+    manifest["protocol"]["engine_sha256"] = "0" * 64
     io.save(session / "manifest.json", manifest)
     with pytest.raises(ValueError, match="worker launch"):
         screen_selection._generate(session, tmp_path, fit)

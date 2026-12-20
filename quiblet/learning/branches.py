@@ -1,15 +1,14 @@
 """Branch exclusively from a sealed, unaided state at a committed tool boundary."""
 
-from pathlib import Path
 import shutil
 import stat
+from pathlib import Path
 
 from .. import investigator as gen
 from ..research_workspace import copy_public_tree
 from ..supervision import fingerprint
 from ..team_audit import verify_session
 from .failures import require_healthy_workers
-
 
 _CARRIED = ("workspace", "public-scores", "artifacts")
 _CACHES = (".inspect-predictions", ".screen-measurements", "benchmarks/.quiblet-benchmark")
@@ -38,9 +37,11 @@ def _inventory(root):
 
 def mutable_state(session):
     """Include carried files, clocks, history, pending calls and cycle detectors."""
-    return {"session_sha256": gen.sha(session / "session.json"),
-            **{name: _inventory(session / name) for name in _CARRIED},
-            **{name: _inventory(session / name) if (session / name).exists() else None for name in _CACHES}}
+    return {
+        "session_sha256": gen.sha(session / "session.json"),
+        **{name: _inventory(session / name) for name in _CARRIED},
+        **{name: _inventory(session / name) if (session / name).exists() else None for name in _CACHES},
+    }
 
 
 def verify_pause(session):
@@ -51,12 +52,16 @@ def verify_pause(session):
 
 def branchable(record):
     """Expected sampling outcomes can preclude branching without invalidating the study."""
-    return (record["phase"] == "stopped" and record["termination"] == "turn_limit"
-            and not record["interruptions"] and bool(record["turns"])
-            and bool(record["turns"][-1]["actions"])
-            and record["generations"][-1].get("status") == "response_ready"
-            and record["generations"][-1].get("finish_reason") == "stop"
-            and int(record["learning"]["wall_seconds"] - record["active_wall_seconds"]) > 0)
+    return (
+        record["phase"] == "stopped"
+        and record["termination"] == "turn_limit"
+        and not record["interruptions"]
+        and bool(record["turns"])
+        and bool(record["turns"][-1]["actions"])
+        and record["generations"][-1].get("status") == "response_ready"
+        and record["generations"][-1].get("finish_reason") == "stop"
+        and int(record["learning"]["wall_seconds"] - record["active_wall_seconds"]) > 0
+    )
 
 
 def seal(session):
@@ -64,15 +69,28 @@ def seal(session):
     record = verify_session(session)
     require_healthy_workers(record)
     meta = record["learning"]
-    if (meta["actor"] != "student" or meta["split"] != "train" or meta["assisted"]
-            or meta["start_turn"] or record["interruptions"] or record["research"]
-            or record["selection"] is not None or not branchable(record)):
+    if (
+        meta["actor"] != "student"
+        or meta["split"] != "train"
+        or meta["assisted"]
+        or meta["start_turn"]
+        or record["interruptions"]
+        or record["research"]
+        or record["selection"] is not None
+        or not branchable(record)
+    ):
         raise ValueError("A branch needs an uninterrupted student prefix ending at a tool boundary")
     remaining = int(meta["wall_seconds"] - record["active_wall_seconds"])
-    return {"directory": str(session), **mutable_state(session),
-            "case_sha256": meta["case_sha256"], "config_sha256": record["config_sha256"],
-            "turns": len(record["turns"]), "prefix_seed": meta["arm_seed"],
-            "remaining": remaining, "deadline": meta["deadline"]}
+    return {
+        "directory": str(session),
+        **mutable_state(session),
+        "case_sha256": meta["case_sha256"],
+        "config_sha256": record["config_sha256"],
+        "turns": len(record["turns"]),
+        "prefix_seed": meta["arm_seed"],
+        "remaining": remaining,
+        "deadline": meta["deadline"],
+    }
 
 
 def _rebase(value, old, new):
@@ -83,7 +101,7 @@ def _rebase(value, old, new):
     if isinstance(value, list):
         return [_rebase(v, old, new) for v in value]
     if isinstance(value, str) and (value == old or value.startswith(old + "/")):
-        return new + value[len(old):]
+        return new + value[len(old) :]
     return value
 
 
@@ -91,8 +109,12 @@ def restore(state, destination, case, config):
     """Clone mutable files privately, discard cache state and re-audit the copy."""
     source = Path(state["directory"])
     destination = Path(destination).resolve()
-    if (destination.is_relative_to(source) or state["case_sha256"] != fingerprint(case)
-            or state["config_sha256"] != gen.sha(config) or seal(source) != state):
+    if (
+        destination.is_relative_to(source)
+        or state["case_sha256"] != fingerprint(case)
+        or state["config_sha256"] != gen.sha(config)
+        or seal(source) != state
+    ):
         raise ValueError("Branch origin or budget changed")
     _copy_verified(state, destination)
 
@@ -123,8 +145,12 @@ def _copy_verified(state, destination):
             row[key] = _rebase(row[key], old, new)
     for key in ("tests", "commands", "recoveries"):
         record[key] = _rebase(record[key], old, new)
-    for pattern in ("command-*/execution.json", "test-*/run/execution/execution.json",
-                    "test-*/test.json", "benchmarks/*/result.process.json"):
+    for pattern in (
+        "command-*/execution.json",
+        "test-*/run/execution/execution.json",
+        "test-*/test.json",
+        "benchmarks/*/result.process.json",
+    ):
         for path in destination.glob(pattern):
             gen.write(path, _rebase(gen.read(path), old, new))
     for name in (*_CARRIED, *_CACHES):
@@ -140,8 +166,11 @@ def _copy_verified(state, destination):
                 (root / relative).chmod(item["mode"])
         if _inventory(root) != state[name]:
             raise ValueError(f"Branch {name} changed during restoration")
-    record.update(phase="paused", active_wall_seconds=0, cpu={},
-                  branch_origin={"directory": old, "turns": state["turns"],
-                                 "session_sha256": state["session_sha256"]})
+    record.update(
+        phase="paused",
+        active_wall_seconds=0,
+        cpu={},
+        branch_origin={"directory": old, "turns": state["turns"], "session_sha256": state["session_sha256"]},
+    )
     gen.write(destination / "session.json", record)
     verify_session(destination)

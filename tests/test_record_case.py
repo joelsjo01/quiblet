@@ -1,7 +1,8 @@
 """Integrity checks for the follow-up on new READ payloads and article families."""
-from collections import Counter
+
 import hashlib
 import json
+from collections import Counter
 from zipfile import ZipFile
 
 import pytest
@@ -15,12 +16,20 @@ def test_pinned_source_is_parsed_without_import(tmp_path, monkeypatch):
     monkeypatch.setattr(q.paths, "wheel_path", lambda pin: wheel)
     source = b"raise RuntimeError('never import')\ndef _hidden(): pass\nclass View: pass"
     with ZipFile(wheel, "w") as archive:
-        for name in ("pkg/index.py", "pkg/../other.py", "pkg/_private.py", "pkg/test_a.py", "extra.py",
-                     "pkg//other.py", "pkg/./dup.py", "another/code.py"):
+        for name in (
+            "pkg/index.py",
+            "pkg/../other.py",
+            "pkg/_private.py",
+            "pkg/test_a.py",
+            "extra.py",
+            "pkg//other.py",
+            "pkg/./dup.py",
+            "another/code.py",
+        ):
             archive.writestr(name, source)
         archive.writestr("pkg/no.py", b"def _hidden(): pass")
     pin = dict(version="1", bytes=wheel.stat().st_size, sha256=digest(wheel))
-    (obj, meta), = q._modules("pkg", pin)
+    ((obj, meta),) = q._modules("pkg", pin)
     assert obj == {"action": "READ", "path": "pkg/index.py", "offset": 2, "limit": 40}
     assert meta["sha256"] == hashlib.sha256(source).hexdigest()
     with pytest.raises(ValueError):
@@ -31,12 +40,19 @@ def test_disjoint_packages_sources_and_positions(monkeypatch):
     def modules(package, pin):
         for i in range(2 * pin["per_task"]):
             name = f"{package}/module{i}.py"
-            yield (dict(path=name, action="READ", offset=i, limit=40),
-                   dict(package=package, row=name, sha256=hashlib.sha256(name.encode()).hexdigest()))
+            yield (
+                dict(path=name, action="READ", offset=i, limit=40),
+                dict(package=package, row=name, sha256=hashlib.sha256(name.encode()).hexdigest()),
+            )
 
     def years():
-        return tuple([dict(task="year", expected=1990, prompt=f"year {i}-{p}", source=dict(position=p))
-                      for i in range(n)] for p, n in enumerate((400, 232)))
+        return tuple(
+            [
+                dict(task="year", expected=1990, prompt=f"year {i}-{p}", source=dict(position=p))
+                for i in range(n)
+            ]
+            for p, n in enumerate((400, 232))
+        )
 
     monkeypatch.setattr(q, "_modules", modules)
     monkeypatch.setattr(q, "_years", years)
@@ -63,7 +79,7 @@ def test_disjoint_packages_sources_and_positions(monkeypatch):
             assert grade_records.grade(obj, last)["correct"] == (task == "copy")
             assert isinstance(obj["offset"], str) == isinstance(obj["limit"], str) == (task == "copy")
             if task == "repair":
-                assert json.loads(last.replace('path:', '"path":').replace(' "limit"', ', "limit"')) == obj
+                assert json.loads(last.replace("path:", '"path":').replace(' "limit"', ', "limit"')) == obj
         for active, sizes in [(True, q.SIZES), (False, q.RESERVE)]:
             assert {k: counts[active, k] for k in sizes} == sizes
             for p in (0, 1):
@@ -73,11 +89,15 @@ def test_disjoint_packages_sources_and_positions(monkeypatch):
 
 
 def test_prior_sources_and_duplicate_content_blocked(monkeypatch):
-    monkeypatch.setattr(q, "read_json", lambda p: {"wheels": {"torch": {}}} if p == q.PINS else {"wheels": {}})
+    monkeypatch.setattr(
+        q, "read_json", lambda p: {"wheels": {"torch": {}}} if p == q.PINS else {"wheels": {}}
+    )
     with pytest.raises(ValueError, match="previously used"):
         q._records()
     pin = dict(per_task=1, panel="public", split="development")
-    monkeypatch.setattr(q, "read_json", lambda p: {"wheels": {"unit": pin}} if p == q.PINS else {"wheels": {}})
+    monkeypatch.setattr(
+        q, "read_json", lambda p: {"wheels": {"unit": pin}} if p == q.PINS else {"wheels": {}}
+    )
     monkeypatch.setattr(q, "_modules", lambda *a: [({"path": "x"}, {"sha256": "abc"})] * 2)
     with pytest.raises(ValueError, match="reused"):
         q._records()
@@ -85,7 +105,8 @@ def test_prior_sources_and_duplicate_content_blocked(monkeypatch):
 
 def test_exclude_pilot_titles_and_multiple_distractors(monkeypatch):
     def row(i, text):
-        return dict(prompt=text+"\nWhen?", expected=1990, source={"question_id": str(i)})
+        return dict(prompt=text + "\nWhen?", expected=1990, source={"question_id": str(i)})
+
     data = [row(i, text) for i, text in enumerate(["1980 1990", "1990 1982", "1970 1990", "1990 1986 1980"])]
     data.extend([row(4, "1990 2010 2021"), row(5, "1990 1980 9700"), row(6, "1990 1980")])
     data[-1]["prompt"] += " After 1980?"
@@ -101,6 +122,6 @@ def test_exclude_pilot_titles_and_multiple_distractors(monkeypatch):
 def test_contract_keeps_zero_observed_copy_loss_and_reading_floor():
     behaviors = study.contract(q)["behaviors"]
     assert behaviors["copy"]["max_loss"] == 0
-    assert behaviors["year"]["min_updated_accuracy"] == .65
-    assert behaviors["year"]["max_loss"] == .15
-    assert behaviors["repair"]["min_updated_accuracy"] == .70
+    assert behaviors["year"]["min_updated_accuracy"] == 0.65
+    assert behaviors["year"]["max_loss"] == 0.15
+    assert behaviors["repair"]["min_updated_accuracy"] == 0.70

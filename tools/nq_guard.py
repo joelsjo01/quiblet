@@ -5,16 +5,16 @@ article URL and question ID for provenance. Only the response instruction is new
 https://github.com/google-research-datasets/natural-questions
 https://github.com/facebookresearch/ParlAI/blob/main/parlai/tasks/natural_questions/build_open.py
 """
+
 import gzip
 import hashlib
 import html
 import json
-from pathlib import Path
 import re
+from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 from tools import fetch_specialization as fetch, reading_guard, table_guard
-
 
 NQ_URL = "https://dl.fbaipublicfiles.com/dpr/data/nq_gold_info/nq-train_gold_info.json.gz"
 NQ_BYTES = 43_766_073
@@ -52,14 +52,24 @@ def rows(path: Path, squad: Path, wiki: Path):
             continue
         year = answers[0]
         years = set(reading_guard._YEAR.findall(context))
-        if (len(years) < 2 or year not in years or context.count(year) != 1 or year in question
-                or not re.search(r"\b(year|when|date)\b", question, re.I)):
+        if (
+            len(years) < 2
+            or year not in years
+            or context.count(year) != 1
+            or year in question
+            or not re.search(r"\b(year|when|date)\b", question, re.I)
+        ):
             continue
         title = _title(row["title"])
         url = urlsplit(html.unescape(row["doc_url"]))
         names = parse_qs(url.query).get("title", [])
-        if (not title or title in excluded or url.hostname != "en.wikipedia.org"
-                or len(names) != 1 or _title(names[0]) != title):
+        if (
+            not title
+            or title in excluded
+            or url.hostname != "en.wikipedia.org"
+            or len(names) != 1
+            or _title(names[0]) != title
+        ):
             continue
         if title not in articles or _key(key) < _key(str(articles[title]["example_id"])):
             articles[title] = row
@@ -73,7 +83,14 @@ def rows(path: Path, squad: Path, wiki: Path):
             raise ValueError("Repeated Natural Questions question or passage across articles")
         questions.add(qid)
         contexts.add(cid)
-        yield {"task": "year", "prompt": context + "\n" + question + "? Reply with only the four-digit year.",
-               "expected": int(row["short_answers"][0]),
-               "source": {"dataset": "dpr-nq/train", "row": title, "question_id": str(row["example_id"]),
-                          "doc_url": row["doc_url"]}}
+        yield {
+            "task": "year",
+            "prompt": context + "\n" + question + "? Reply with only the four-digit year.",
+            "expected": int(row["short_answers"][0]),
+            "source": {
+                "dataset": "dpr-nq/train",
+                "row": title,
+                "question_id": str(row["example_id"]),
+                "doc_url": row["doc_url"],
+            },
+        }

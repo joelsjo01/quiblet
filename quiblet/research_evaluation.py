@@ -7,12 +7,12 @@ A separate process evaluates frozen safetensors data on held-back questions.
 import argparse
 import json
 import os
-from pathlib import Path
 import resource
 import shutil
 import subprocess
 import sys
 import time
+from pathlib import Path
 
 from . import research_investigator as flow
 from .cases import digest, read_json, write_json
@@ -43,20 +43,27 @@ def _check_control(control):
 def _usage():
     own = resource.getrusage(resource.RUSAGE_SELF)
     children = resource.getrusage(resource.RUSAGE_CHILDREN)
-    return {"host_cpu_user_seconds": own.ru_utime, "host_cpu_system_seconds": own.ru_stime,
-            "child_cpu_user_seconds": children.ru_utime, "child_cpu_system_seconds": children.ru_stime,
-            "host_peak_rss_bytes_lifetime": own.ru_maxrss * (1 if sys.platform == "darwin" else 1024)}
+    return {
+        "host_cpu_user_seconds": own.ru_utime,
+        "host_cpu_system_seconds": own.ru_stime,
+        "child_cpu_user_seconds": children.ru_utime,
+        "child_cpu_system_seconds": children.ru_stime,
+        "host_peak_rss_bytes_lifetime": own.ru_maxrss * (1 if sys.platform == "darwin" else 1024),
+    }
 
 
 def _cost_since(before, started):
     after = _usage()
-    return {**{k: after[k] - before[k] for k in before if k != "host_peak_rss_bytes_lifetime"},
-            "host_peak_rss_bytes_lifetime": after["host_peak_rss_bytes_lifetime"],
-            "wall_seconds": time.monotonic() - started}
+    return {
+        **{k: after[k] - before[k] for k in before if k != "host_peak_rss_bytes_lifetime"},
+        "host_peak_rss_bytes_lifetime": after["host_peak_rss_bytes_lifetime"],
+        "wall_seconds": time.monotonic() - started,
+    }
 
 
 def _session(directory, *, control=None):
     from .team_audit import verify_session
+
     return verify_session(directory, control=control)
 
 
@@ -66,33 +73,48 @@ def _case_identity(directory):
     private, info = load_private(path)
     if Path(private["bundle"]).resolve() != directory / "bundle":
         raise ValueError("Private provenance points to another bundle")
-    return {"directory": str(directory), "private_sha256": digest(path),
-            "bundle_files": {**info["files"], "case.json": private["bundle_sha256"]}, "case_id": private["case_id"],
-            "healthy": private["healthy"], "case_group": private["case_group"],
-            "standalone_healthy": private.get("standalone_healthy", False),
-            "model_sha256": private["models"], "preparation_seconds": private["preparation_seconds"],
-            "shared_acquisition": private["sources"],
-            "starting_evidence": "public_fit_comparison" if "fit_summary" in info else "unmeasured",
-            "qualification_sha256": require_qualification(path, private)}
+    return {
+        "directory": str(directory),
+        "private_sha256": digest(path),
+        "bundle_files": {**info["files"], "case.json": private["bundle_sha256"]},
+        "case_id": private["case_id"],
+        "healthy": private["healthy"],
+        "case_group": private["case_group"],
+        "standalone_healthy": private.get("standalone_healthy", False),
+        "model_sha256": private["models"],
+        "preparation_seconds": private["preparation_seconds"],
+        "shared_acquisition": private["sources"],
+        "starting_evidence": "public_fit_comparison" if "fit_summary" in info else "unmeasured",
+        "qualification_sha256": require_qualification(path, private),
+    }
 
 
 def _case_contract(cases):
     names = ordered_cases(cases)
     if names == (SINGLE_CASE,):
         case = cases[SINGLE_CASE]
-        if (case["standalone_healthy"] is not True or case["healthy"] is not True
-                or case["model_sha256"]["reference"] == case["model_sha256"]["updated"]):
+        if (
+            case["standalone_healthy"] is not True
+            or case["healthy"] is not True
+            or case["model_sha256"]["reference"] == case["model_sha256"]["updated"]
+        ):
             raise ValueError("Expected a qualified standalone healthy update")
         return
     update_case, control = (cases[name] for name in names)
     update, healthy = update_case["model_sha256"], control["model_sha256"]
-    if (update_case["directory"] == control["directory"] or update_case["healthy"] is not False
-            or control["healthy"] is not True or update_case["standalone_healthy"] or control["standalone_healthy"]
-            or update["reference"] == update["updated"]
-            or healthy["reference"] != update["updated"]
-            or update_case["starting_evidence"] != control["starting_evidence"]
-            or update_case["case_group"] != control["case_group"]
-            or update_case["shared_acquisition"]["examples_sha256"] != control["shared_acquisition"]["examples_sha256"]):
+    if (
+        update_case["directory"] == control["directory"]
+        or update_case["healthy"] is not False
+        or control["healthy"] is not True
+        or update_case["standalone_healthy"]
+        or control["standalone_healthy"]
+        or update["reference"] == update["updated"]
+        or healthy["reference"] != update["updated"]
+        or update_case["starting_evidence"] != control["starting_evidence"]
+        or update_case["case_group"] != control["case_group"]
+        or update_case["shared_acquisition"]["examples_sha256"]
+        != control["shared_acquisition"]["examples_sha256"]
+    ):
         raise ValueError("Expected a distinct update and its declared healthy control")
 
 
@@ -126,9 +148,15 @@ def freeze(session, cases, output, *, control=None):
     if identities[primary]["directory"] != str(Path(record["case_directory"]).resolve()):
         raise ValueError("Primary case must be the original session case")
     output.mkdir(parents=True, exist_ok=False)
-    result = {"version": 1, "phase": "selecting", "session": str(session),
-              "session_sha256": digest(session / "session.json"), "cases": identities,
-              "selections": {}, "interpretation": "Development-only program reuse; no RL or protected transfer claim."}
+    result = {
+        "version": 1,
+        "phase": "selecting",
+        "session": str(session),
+        "session_sha256": digest(session / "session.json"),
+        "cases": identities,
+        "selections": {},
+        "interpretation": "Development-only program reuse; no RL or protected transfer claim.",
+    }
     if control is not None:
         result["control"] = control.describe()
     write_json(output / "freeze-attempt.json", result)
@@ -136,16 +164,23 @@ def freeze(session, cases, output, *, control=None):
         _check_control(control)
         finished = record.get("phase") == "finished" and record.get("termination") == "model_finish"
         if not finished:
-            result["selections"] = {name: {"status": "not_submitted", "reason": record.get("termination", record.get("phase"))}
-                                    for name in names}
+            result["selections"] = {
+                name: {"status": "not_submitted", "reason": record.get("termination", record.get("phase"))}
+                for name in names
+            }
             result["session_completed"] = False
         else:
             selected = record["selection"]
             files = flow.snapshot(selected["snapshot"], output / "snapshot")
             if files != selected["files"]:
                 raise ValueError("Selected snapshot changed")
-            result.update(session_completed=True, snapshot=str(output / "snapshot"),
-                          files=files, strategy=selected["strategy"], selected_test=selected["test"])
+            result.update(
+                session_completed=True,
+                snapshot=str(output / "snapshot"),
+                files=files,
+                strategy=selected["strategy"],
+                selected_test=selected["test"],
+            )
             for name in names:
                 _check_control(control)
                 row = {"status": "failed", "role": "primary" if name == primary else "reuse"}
@@ -156,10 +191,14 @@ def freeze(session, cases, output, *, control=None):
                     if name == primary:
                         run = selected
                     else:
-                        run = flow.run_strategy(output / "snapshot", selected["strategy"],
-                                                Path(identities[name]["directory"]) / "bundle", directory / "reuse",
-                                                interpreter=record.get("execution_interpreter", str(ROOT / ".venv/bin/python")),
-                                                **({"control": control} if control is not None else {}))
+                        run = flow.run_strategy(
+                            output / "snapshot",
+                            selected["strategy"],
+                            Path(identities[name]["directory"]) / "bundle",
+                            directory / "reuse",
+                            interpreter=record.get("execution_interpreter", str(ROOT / ".venv/bin/python")),
+                            **({"control": control} if control is not None else {}),
+                        )
                         row["execution"] = run.get("execution")
                         write_json(directory / "reuse.json", run)
                         if run.get("execution", {}).get("supervision"):
@@ -167,8 +206,14 @@ def freeze(session, cases, output, *, control=None):
                     _check_control(control)
                     if not run.get("patch"):
                         raise ValueError(run.get("error", "Strategy produced no valid submission"))
-                    row.update(_copy_patch(Path(identities[name]["directory"]) / "bundle", run["patch"],
-                                           directory / "patch.safetensors", run["patch_sha256"]))
+                    row.update(
+                        _copy_patch(
+                            Path(identities[name]["directory"]) / "bundle",
+                            run["patch"],
+                            directory / "patch.safetensors",
+                            run["patch_sha256"],
+                        )
+                    )
                     row["status"] = "selected"
                 except ControlledInterrupt as error:
                     row.update(error=str(error), supervision=error.evidence)
@@ -178,7 +223,10 @@ def freeze(session, cases, output, *, control=None):
                 write_json(output / "freeze-attempt.json", result)
                 if flow.tree_identity(output / "snapshot") != files:
                     raise ValueError("Frozen reusable code changed during execution")
-        if _session(session, control=control) != record or digest(session / "session.json") != result["session_sha256"]:
+        if (
+            _session(session, control=control) != record
+            or digest(session / "session.json") != result["session_sha256"]
+        ):
             raise ValueError("Session changed during selection")
         if {name: _case_identity(cases[name]) for name in names} != identities:
             raise ValueError("Research case changed during selection")
@@ -188,7 +236,11 @@ def freeze(session, cases, output, *, control=None):
         write_json(output / "freeze.receipt.json", {"freeze_sha256": digest(output / "freeze.json")})
         return result
     except BaseException as error:
-        result.update(phase="failed", error=type(error).__name__ + ": " + str(error), **_cost_since(usage_before, started))
+        result.update(
+            phase="failed",
+            error=type(error).__name__ + ": " + str(error),
+            **_cost_since(usage_before, started),
+        )
         if isinstance(error, ControlledInterrupt):
             result["supervision"] = error.evidence
         write_json(output / "freeze-failure.json", result)
@@ -215,7 +267,11 @@ def verify_freeze(output, *, control=None):
             raise ValueError("Incomplete selection")
         if row["status"] == "selected":
             patch = flow.relative_file(output, str(Path(row["patch"]).relative_to(output)))
-            if digest(patch) != row["patch_sha256"] or validate_patch(Path(frozen["cases"][name]["directory"]) / "bundle", patch) != row["validation"]:
+            if (
+                digest(patch) != row["patch_sha256"]
+                or validate_patch(Path(frozen["cases"][name]["directory"]) / "bundle", patch)
+                != row["validation"]
+            ):
                 raise ValueError("Frozen patch changed")
     if frozen["session_completed"]:
         if flow.tree_identity(frozen["snapshot"]) != frozen["files"]:
@@ -236,16 +292,24 @@ def _worker(output, name, stage):
         if row["status"] != "selected":
             raise ValueError("No valid frozen patch")
         private = Path(frozen["cases"][name]["directory"]) / "private.json"
-        return check_patch(private, row["patch"],
-                           output / name / f"{stage}.json",
-                           replay_report=output / name / "check.json" if stage == "replay" else None)
+        return check_patch(
+            private,
+            row["patch"],
+            output / name / f"{stage}.json",
+            replay_report=output / name / "check.json" if stage == "replay" else None,
+        )
     finally:
         usage = resource.getrusage(resource.RUSAGE_SELF)
-        write_json(output / name / f"{stage}-worker-cost.json", {
-            "wall_seconds": time.monotonic() - started, "cpu_user_seconds": usage.ru_utime,
-            "cpu_system_seconds": usage.ru_stime,
-            "peak_rss_bytes": usage.ru_maxrss * (1 if sys.platform == "darwin" else 1024),
-            "scope": "Trusted checker process lifetime CPU/RSS; wall begins at worker entry."})
+        write_json(
+            output / name / f"{stage}-worker-cost.json",
+            {
+                "wall_seconds": time.monotonic() - started,
+                "cpu_user_seconds": usage.ru_utime,
+                "cpu_system_seconds": usage.ru_stime,
+                "peak_rss_bytes": usage.ru_maxrss * (1 if sys.platform == "darwin" else 1024),
+                "scope": "Trusted checker process lifetime CPU/RSS; wall begins at worker entry.",
+            },
+        )
 
 
 def _run_checker(output, name, stage, *, control=None):
@@ -253,22 +317,41 @@ def _run_checker(output, name, stage, *, control=None):
     directory = output / name
     started = time.monotonic()
     before = resource.getrusage(resource.RUSAGE_CHILDREN)
-    command = [sys.executable, "-m", "quiblet.research_evaluation", "_worker", "--output", str(output),
-               "--case", name, "--stage", stage]
+    command = [
+        sys.executable,
+        "-m",
+        "quiblet.research_evaluation",
+        "_worker",
+        "--output",
+        str(output),
+        "--case",
+        name,
+        "--stage",
+        stage,
+    ]
     result = {"status": "failed", "command": command}
     if control is not None:
         result["control"] = control.describe()
     process = None
-    with (directory / f"{stage}.stdout.txt").open("xb") as stdout, (directory / f"{stage}.stderr.txt").open("xb") as stderr:
+    with (
+        (directory / f"{stage}.stdout.txt").open("xb") as stdout,
+        (directory / f"{stage}.stderr.txt").open("xb") as stderr,
+    ):
         try:
             _check_control(control)
-            process = subprocess.Popen(command, cwd=ROOT, stdin=subprocess.DEVNULL, stdout=stdout, stderr=stderr,
-                                       env=dict(os.environ, HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1"),
-                                       start_new_session=True)
+            process = subprocess.Popen(
+                command,
+                cwd=ROOT,
+                stdin=subprocess.DEVNULL,
+                stdout=stdout,
+                stderr=stderr,
+                env=dict(os.environ, HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1"),
+                start_new_session=True,
+            )
             while process.poll() is None:
                 _check_control(control)
                 try:
-                    process.wait(timeout=.05 if control is not None else None)
+                    process.wait(timeout=0.05 if control is not None else None)
                 except subprocess.TimeoutExpired:
                     continue
             _check_control(control)
@@ -276,7 +359,9 @@ def _run_checker(output, name, stage, *, control=None):
             report = directory / f"{stage}.json"
             if process.returncode == 0 and report.is_file():
                 value = read_json(report)
-                if value.get("phase") != "complete" or (stage == "replay" and value.get("replay_exact") is not True):
+                if value.get("phase") != "complete" or (
+                    stage == "replay" and value.get("replay_exact") is not True
+                ):
                     raise ValueError("Checker did not complete exact requested stage")
                 result.update(status="complete", report=str(report), report_sha256=digest(report))
             else:
@@ -294,9 +379,11 @@ def _run_checker(output, name, stage, *, control=None):
                 kill_process_group(process)
                 result["returncode"] = process.wait()
             after = resource.getrusage(resource.RUSAGE_CHILDREN)
-            result.update(wall_seconds=time.monotonic() - started,
-                          cpu_user_seconds=after.ru_utime - before.ru_utime,
-                          cpu_system_seconds=after.ru_stime - before.ru_stime)
+            result.update(
+                wall_seconds=time.monotonic() - started,
+                cpu_user_seconds=after.ru_utime - before.ru_utime,
+                cpu_system_seconds=after.ru_stime - before.ru_stime,
+            )
             cost = directory / f"{stage}-worker-cost.json"
             if cost.exists():
                 result["worker_cost"] = read_json(cost)
@@ -324,8 +411,9 @@ def run_checks(output, *, replay=False, control=None):
                 rows[name] = {"status": "not_replayed", "reason": "Original CHECK failed"}
             else:
                 verify_freeze(output, control=control)
-                rows[name] = _run_checker(output, name, stage,
-                                          **({"control": control} if control is not None else {}))
+                rows[name] = _run_checker(
+                    output, name, stage, **({"control": control} if control is not None else {})
+                )
             write_json(manifest, {"phase": "running", "attempts": rows})
             if rows[name].get("supervision"):
                 raise ControlledInterrupt(rows[name]["supervision"])
@@ -338,9 +426,12 @@ def run_checks(output, *, replay=False, control=None):
         write_json(manifest, result)
         return result
     except BaseException as error:
-        failed = {"phase": "failed", "attempts": rows,
-                  "error": type(error).__name__ + ": " + str(error),
-                  **_cost_since(usage_before, started)}
+        failed = {
+            "phase": "failed",
+            "attempts": rows,
+            "error": type(error).__name__ + ": " + str(error),
+            **_cost_since(usage_before, started),
+        }
         if isinstance(error, ControlledInterrupt):
             failed["supervision"] = error.evidence
         write_json(manifest, failed)
@@ -355,36 +446,74 @@ def summarize(output, *, control=None):
     names = ordered_cases(frozen["cases"])
     if any(r.get("phase") != "complete" or set(r["attempts"]) != set(names) for r in (checks, replays)):
         raise ValueError("Check/replay stages did not cover every frozen outcome")
-    commands = session.get("commands", []) + [t["execution"] for t in session.get("tests", []) if t.get("execution")]
+    commands = session.get("commands", []) + [
+        t["execution"] for t in session.get("tests", []) if t.get("execution")
+    ]
     generations = session.get("generations", [])
     reuse = [r["execution"] for r in frozen["selections"].values() if r.get("execution")]
     workers = [r for report in (checks, replays) for r in report["attempts"].values() if "wall_seconds" in r]
-    costs = {"session_wall_seconds_inclusive": session.get("wall_seconds", 0),
-             "generation_wall_seconds_nested": sum(r.get("total_seconds", 0) for r in generations),
-             "development_worker_wall_seconds_nested": sum(r.get("wall_seconds", 0) for r in commands),
-             "development_evaluation_wall_seconds_nested": sum(t.get("development", {}).get("wall_seconds", 0) for t in session.get("tests", [])),
-             "freeze_and_reuse_wall_seconds_inclusive": frozen["wall_seconds"],
-             "reuse_worker_wall_seconds_nested": sum(r.get("wall_seconds", 0) for r in reuse),
-             "check_and_replay_wall_seconds": sum(r["wall_seconds"] for r in workers),
-             "check_and_replay_stage_wall_seconds_inclusive": checks["wall_seconds"] + replays["wall_seconds"],
-             "recorded_generation_tokens": sum(r.get("recorded_generation_tokens", 0) for r in generations),
-             "recorded_worker_cpu_seconds": sum(r.get("cpu_user_seconds", 0) + r.get("cpu_system_seconds", 0) for r in commands + reuse + workers),
-             "generation_peak_rss_bytes_observed": max([r.get("peak_process_rss_bytes", 0) for r in generations], default=0),
-             "execution_peak_rss_bytes_observed": max([r.get("peak_rss_bytes_observed", 0) for r in commands + reuse], default=0),
-             "checker_peak_rss_bytes": max([r.get("worker_cost", {}).get("peak_rss_bytes", 0) for r in workers], default=0),
-             "completion_stage_cpu_seconds": sum(sum(r.get(k, 0) for k in ("host_cpu_user_seconds", "host_cpu_system_seconds", "child_cpu_user_seconds", "child_cpu_system_seconds")) for r in (frozen, checks, replays)),
-             "accounting": "Nested times are not additional costs. CPU covers recorded execution/checker workers only; generation and unrecorded host CPU are unavailable, not zero. RSS maxima are not additive. No submitted forward counters are trusted. Preparation/acquisition remain separate case receipts."}
-    benchmark_turns = [row for row in session.get("turns", []) if row["actions"] and row["actions"][0]["action"] == "benchmark"]
+    costs = {
+        "session_wall_seconds_inclusive": session.get("wall_seconds", 0),
+        "generation_wall_seconds_nested": sum(r.get("total_seconds", 0) for r in generations),
+        "development_worker_wall_seconds_nested": sum(r.get("wall_seconds", 0) for r in commands),
+        "development_evaluation_wall_seconds_nested": sum(
+            t.get("development", {}).get("wall_seconds", 0) for t in session.get("tests", [])
+        ),
+        "freeze_and_reuse_wall_seconds_inclusive": frozen["wall_seconds"],
+        "reuse_worker_wall_seconds_nested": sum(r.get("wall_seconds", 0) for r in reuse),
+        "check_and_replay_wall_seconds": sum(r["wall_seconds"] for r in workers),
+        "check_and_replay_stage_wall_seconds_inclusive": checks["wall_seconds"] + replays["wall_seconds"],
+        "recorded_generation_tokens": sum(r.get("recorded_generation_tokens", 0) for r in generations),
+        "recorded_worker_cpu_seconds": sum(
+            r.get("cpu_user_seconds", 0) + r.get("cpu_system_seconds", 0) for r in commands + reuse + workers
+        ),
+        "generation_peak_rss_bytes_observed": max(
+            [r.get("peak_process_rss_bytes", 0) for r in generations], default=0
+        ),
+        "execution_peak_rss_bytes_observed": max(
+            [r.get("peak_rss_bytes_observed", 0) for r in commands + reuse], default=0
+        ),
+        "checker_peak_rss_bytes": max(
+            [r.get("worker_cost", {}).get("peak_rss_bytes", 0) for r in workers], default=0
+        ),
+        "completion_stage_cpu_seconds": sum(
+            sum(
+                r.get(k, 0)
+                for k in (
+                    "host_cpu_user_seconds",
+                    "host_cpu_system_seconds",
+                    "child_cpu_user_seconds",
+                    "child_cpu_system_seconds",
+                )
+            )
+            for r in (frozen, checks, replays)
+        ),
+        "accounting": "Nested times are not additional costs. CPU covers recorded execution/checker workers only; generation and unrecorded host CPU are unavailable, not zero. RSS maxima are not additive. No submitted forward counters are trusted. Preparation/acquisition remain separate case receipts.",
+    }
+    benchmark_turns = [
+        row
+        for row in session.get("turns", [])
+        if row["actions"] and row["actions"][0]["action"] == "benchmark"
+    ]
     if benchmark_turns:
         benchmark_dir = Path(frozen["session"]) / "benchmarks"
-        processes = [read_json(path) for row in benchmark_turns
-                     if (path := benchmark_dir / str(row["turn"]) / "result.process.json").is_file()]
+        processes = [
+            read_json(path)
+            for row in benchmark_turns
+            if (path := benchmark_dir / str(row["turn"]) / "result.process.json").is_file()
+        ]
         measured = [row["observations"][0] for row in benchmark_turns if "result" in row["observations"][0]]
         costs["public_patch_benchmarks"] = {
-            "requests": len(benchmark_turns), "worker_processes": len(processes), "completed": len(measured),
+            "requests": len(benchmark_turns),
+            "worker_processes": len(processes),
+            "completed": len(measured),
             "worker_wall_seconds_nested": sum(p["wall_seconds"] for p in processes),
-            "peak_rss_bytes_observed": max((p.get("peak_rss_bytes_observed", 0) for p in processes), default=0),
-            "newly_generated_questions_in_completed_requests": sum(m["generated_questions"] for m in measured),
+            "peak_rss_bytes_observed": max(
+                (p.get("peak_rss_bytes_observed", 0) for p in processes), default=0
+            ),
+            "newly_generated_questions_in_completed_requests": sum(
+                m["generated_questions"] for m in measured
+            ),
         }
     web_jobs = [entry for entry in session.get("research", []) if entry.get("retrieval_sha256")]
     if session.get("research_policy") == "open_workspace":
@@ -397,33 +526,51 @@ def summarize(output, *, control=None):
             "acquisition_wall_seconds_nested": sum(row["wall_seconds"] for row in records),
             "paid_usd": sum(row["paid_usd"] for row in records),
         }
-    costs["recorded_pipeline_wall_seconds"] = costs["session_wall_seconds_inclusive"] + costs["freeze_and_reuse_wall_seconds_inclusive"] + costs["check_and_replay_stage_wall_seconds_inclusive"]
+    costs["recorded_pipeline_wall_seconds"] = (
+        costs["session_wall_seconds_inclusive"]
+        + costs["freeze_and_reuse_wall_seconds_inclusive"]
+        + costs["check_and_replay_stage_wall_seconds_inclusive"]
+    )
     outcomes = {}
     for name in names:
         checked, replayed = checks["attempts"][name], replays["attempts"][name]
-        row = {"selection_status": frozen["selections"][name]["status"], "check_status": checked["status"], "replay_status": replayed["status"]}
+        row = {
+            "selection_status": frozen["selections"][name]["status"],
+            "check_status": checked["status"],
+            "replay_status": replayed["status"],
+        }
         for stage, attempt in (("check", checked), ("replay", replayed)):
             if attempt["status"] != "complete":
                 continue
             report = Path(attempt["report"])
             value = read_json(report)
-            if (digest(report) != attempt["report_sha256"] or value.get("phase") != "complete"
-                    or value.get("stage") != stage
-                    or value.get("private_sha256") != frozen["cases"][name]["private_sha256"]
-                    or value.get("patch") != frozen["selections"][name]["validation"]
-                    or digest(report.with_suffix(".npz")) != value.get("raw_sha256")):
+            if (
+                digest(report) != attempt["report_sha256"]
+                or value.get("phase") != "complete"
+                or value.get("stage") != stage
+                or value.get("private_sha256") != frozen["cases"][name]["private_sha256"]
+                or value.get("patch") != frozen["selections"][name]["validation"]
+                or digest(report.with_suffix(".npz")) != value.get("raw_sha256")
+            ):
                 raise ValueError("Checked report, raw arrays or submission identity changed")
             if stage == "check":
                 row["score"] = value["score"]
-            elif (value.get("replay_exact") is not True or checked["status"] != "complete"
-                  or value.get("original_check_sha256") != checked["report_sha256"]):
+            elif (
+                value.get("replay_exact") is not True
+                or checked["status"] != "complete"
+                or value.get("original_check_sha256") != checked["report_sha256"]
+            ):
                 raise ValueError("Replay does not match original CHECK")
         outcomes[name] = row
-    result = {"phase": "complete" if frozen["session_completed"] else "uncompleted",
-              "freeze_sha256": digest(output / "freeze.json"), "case_denominator": len(names),
-              "outcomes": outcomes, "costs": costs,
-              "case_preparation_and_shared_acquisition": frozen["cases"],
-              "interpretation": frozen["interpretation"]}
+    result = {
+        "phase": "complete" if frozen["session_completed"] else "uncompleted",
+        "freeze_sha256": digest(output / "freeze.json"),
+        "case_denominator": len(names),
+        "outcomes": outcomes,
+        "costs": costs,
+        "case_preparation_and_shared_acquisition": frozen["cases"],
+        "interpretation": frozen["interpretation"],
+    }
     write_json(output / "summary.json", result)
     return result
 
@@ -437,7 +584,9 @@ def complete(session, cases, output, *, control=None):
     _check_control(control)
     result = summarize(output, **options)
     result["completion_driver_cost"] = _cost_since(usage_before, started)
-    result["costs"]["recorded_pipeline_wall_seconds"] = result["costs"]["session_wall_seconds_inclusive"] + result["completion_driver_cost"]["wall_seconds"]
+    result["costs"]["recorded_pipeline_wall_seconds"] = (
+        result["costs"]["session_wall_seconds_inclusive"] + result["completion_driver_cost"]["wall_seconds"]
+    )
     write_json(Path(output) / "summary.json", result)
     return result
 

@@ -1,22 +1,24 @@
 """Stage Gemma's tied parent and untied grammar update in a shared FP16 layout."""
+
 from pathlib import Path
 from shutil import copyfile
 from tempfile import TemporaryDirectory
 
 from quiblet.cases import digest, publish_json, read_json, write_json
-from tools import fetch_specialization as fetch
+from tools import fetch_specialization as fetch, staging
 
 PINS = fetch.MANIFEST.with_name("gemma_grammar.json")
 MODELS = PINS.parents[1] / "data/cache/targets"
-DATE = "26 Jul 2024"
+DATE = staging.DATE
 EMBEDDING = "model.embed_tokens.weight"
 HEAD = "lm_head.weight"
 
 
 def _sources():
     pins = read_json(PINS)
-    return {role: (MODELS / pins[role]["source"].split("/")[-1], pins[role])
-            for role in ("original", "updated")}
+    return {
+        role: (MODELS / pins[role]["source"].split("/")[-1], pins[role]) for role in ("original", "updated")
+    }
 
 
 def retrieve():
@@ -28,8 +30,11 @@ def _config(source):
     from transformers import AutoConfig
 
     config = AutoConfig.from_pretrained(source, local_files_only=True).to_dict()
-    if (config["model_type"] != "gemma3_text" or not config["tie_word_embeddings"]
-            or read_json(source / "generation_config.json")["eos_token_id"] != [1, 106]):
+    if (
+        config["model_type"] != "gemma3_text"
+        or not config["tie_word_embeddings"]
+        or read_json(source / "generation_config.json")["eos_token_id"] != [1, 106]
+    ):
         raise ValueError("Unexpected Gemma model or generation settings")
     # The two exporters record different default EOS IDs. Both use both stops in generation.
     for key in ("_name_or_path", "unsloth_fixed", "eos_token_id"):
@@ -66,22 +71,21 @@ def _prompts(encoders, rows, width):
     vocabulary = encoders[0].get_vocab()
     if any(t.get_vocab() != vocabulary for t in encoders[1:]):
         raise ValueError("Different token vocabularies")
-    seen, tokens = set(), {}
-    for row in rows:
-        messages = [{"role": "user", "content": row["prompt"]}]
-        streams = [t.apply_chat_template(messages, tokenize=True, add_generation_prompt=True,
-                                         date_string=DATE, return_dict=False) for t in encoders]
+
+    def render(messages):
+        streams = [
+            t.apply_chat_template(
+                messages, tokenize=True, add_generation_prompt=True, date_string=DATE, return_dict=False
+            )
+            for t in encoders
+        ]
         ids = streams[0]
         # Gemma's tokenizer includes an image token outside the text embedding.
         if not ids or min(ids) < 0 or max(ids) >= width or any(s != ids for s in streams[1:]):
             raise ValueError("Different or out-of-range Gemma token inputs")
-        if not row["prompt"].strip() or row.get("system") or row["id"] in tokens or tuple(ids) in seen:
-            raise ValueError("Expected distinct user-only prompts and IDs")
-        seen.add(tuple(ids))
-        tokens[row["id"]] = ids
-    if not tokens:
-        raise ValueError("No user prompts")
-    return tokens
+        return ids
+
+    return staging.distinct_prompts(rows, render)
 
 
 def stage(root, rows):
@@ -96,9 +100,9 @@ def stage(root, rows):
     common = sources["updated"][0]
     if _config(sources["original"][0]) != _config(common):
         raise ValueError("Gemma architectures differ")
-    config = dict(read_json(common / "config.json"), tie_word_embeddings=False, dtype="float16")
+    config = dict(fetch.staging_config(common), tie_word_embeddings=False, dtype="float16")
     receipts = {role: digest(p / fetch.RECEIPT) for role, (p, _) in sources.items()}
-    encoders = [AutoTokenizer.from_pretrained(p, local_files_only=True) for p, _ in sources.values()]
+    encoders = staging.tokenizers(p for p, _ in sources.values())
     root.mkdir(exist_ok=True, parents=True)
     with TemporaryDirectory(dir=root) as tmp:
         models = Path(tmp) / "models"
@@ -108,13 +112,25 @@ def stage(root, rows):
             folder.mkdir(parents=True)
             layouts[role] = _weights(source, folder, role, config)
             write_json(folder / "config.json", config)
-            for name in ("generation_config.json", "chat_template.jinja", "tokenizer.json", "tokenizer_config.json"):
+            for name in (
+                "generation_config.json",
+                "chat_template.jinja",
+                "tokenizer.json",
+                "tokenizer_config.json",
+            ):
                 copyfile(common / name, folder / name)
             encoders.append(AutoTokenizer.from_pretrained(folder, local_files_only=True))
-            files = {p.name: {"bytes": p.stat().st_size, "sha256": digest(p)} for p in folder.iterdir()}
-            publish_json(folder / fetch.RECEIPT, {
-                **pin, "files": files, "derived_from": receipts, "metadata_source": "updated",
-                "dtype": "float16", "output_head_source": EMBEDDING if role == "original" else HEAD})
+            publish_json(
+                folder / fetch.RECEIPT,
+                {
+                    **pin,
+                    "files": staging.files(folder),
+                    "derived_from": receipts,
+                    "metadata_source": "updated",
+                    "dtype": "float16",
+                    "output_head_source": EMBEDDING if role == "original" else HEAD,
+                },
+            )
         if layouts["original"] != layouts["updated"]:
             raise ValueError("Gemma tensor layouts differ")
         tokens = _prompts(encoders, rows, config["vocab_size"])

@@ -3,8 +3,12 @@
 import pytest
 from safetensors.torch import save_file
 
-from quiblet import causal_case, causal_evaluation, research_investigator, team_investigator
-from test_causal_evaluation import prepared  # noqa: F401
+from quiblet import (
+    causal_case,
+    causal_evaluation,
+    research_investigator,
+    team_investigator,
+)
 
 
 def test_formal_limit_expands_without_regenerating_trusted_answers(prepared, tmp_path, monkeypatch):
@@ -13,10 +17,14 @@ def test_formal_limit_expands_without_regenerating_trusted_answers(prepared, tmp
     patch = tmp_path / "edit.safetensors"
     save_file({"lm_head.weight": lab.weight("lm_head.weight", "reference")}, patch)
     tools = team_investigator.team_tools()
-    action = research_investigator.validate_native_action("test", {"strategy": "repair.py", "limit": 3}, tools=tools)
+    action = research_investigator.validate_native_action(
+        "test", {"strategy": "repair.py", "limit": 3}, tools=tools
+    )
     assert action["limit"] == 3
     with pytest.raises(ValueError):
-        research_investigator.validate_native_action("test", {"strategy": "repair.py", "limit": 0}, tools=tools)
+        research_investigator.validate_native_action(
+            "test", {"strategy": "repair.py", "limit": 0}, tools=tools
+        )
 
     generated = []
     actual_predict = causal_evaluation._predict

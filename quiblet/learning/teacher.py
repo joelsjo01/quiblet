@@ -3,18 +3,16 @@
 import copy
 import hashlib
 import json
-from pathlib import Path
 import re
+from pathlib import Path
 
-from .. import investigator as gen
-from .. import research_investigator as flow
+from .. import investigator as gen, research_investigator as flow
 from ..supervision import fingerprint
-from ..team_investigator import EXCLUSIVE, team_tools
 from ..team_memory import _complete_messages
 from ..team_prompts import system_prompt, task_message
+from ..workspace_tools import team_tools
 from . import teacher_api
 from .teacher_public import LOCAL_ONLY, public_state
-
 
 _END = "<|im_end|>"
 _MARKERS = re.compile(r"<\||</?(?:think|tool_call|tool_response|parameter|function)\b")
@@ -43,7 +41,7 @@ def native_answer(action, tools):
             raise ValueError("Ambiguous native action argument")
         lines.extend([f"<parameter={key}>", text, "</parameter>"])
     answer = "\n".join([*lines, "</function>", "</tool_call>"])
-    _, actions = flow.parse_native_calls(answer, tools=tools, exclusive=EXCLUSIVE)
+    _, actions = flow.parse_native_calls(answer, tools=tools)
     if actions != [expected]:
         raise ValueError("Rendered action failed to round-trip")
     return answer
@@ -53,7 +51,7 @@ def teacher_example(protocol, answer, tokenizer):
     """Encode a verified decision without merging BPE across the generation boundary."""
     options = _validate(protocol)
     tools = protocol["tools"]
-    assistant, actions = flow.parse_native_calls(answer, tools=tools, exclusive=EXCLUSIVE)
+    assistant, actions = flow.parse_native_calls(answer, tools=tools)
     if assistant["content"] or len(actions) != 1:
         raise ValueError("Expected one native action without commentary")
     function = assistant["tool_calls"][0]["function"]
@@ -83,7 +81,7 @@ def teacher_example(protocol, answer, tokenizer):
     # Keep the template transition as conditioning without rewarding an
     # immediate close on every xhigh student turn.
     target = list(tokenizer.encode(answer + _END, add_special_tokens=False))
-    if not target or tokens[-len(target):] != target:
+    if not target or tokens[-len(target) :] != target:
         raise ValueError("Teacher action does not begin at a token boundary")
     offset = len(tokens) - len(target)
     return {"prompt": prompt, "tokens": tokens, "mask": [False] * offset + [True] * len(target)}
@@ -105,7 +103,11 @@ class Teacher:
     def resume(self, completed: int):
         """Restore the count of committed teacher turns, excluding the student prefix."""
         scripted = self.config["provider"] == "scripted"
-        if type(completed) is not int or completed < 0 or (scripted and completed > len(self.config["actions"])):
+        if (
+            type(completed) is not int
+            or completed < 0
+            or (scripted and completed > len(self.config["actions"]))
+        ):
             raise ValueError("Invalid teacher offset")
         # Hosted requests are stateless. The ledger, never this counter,
         # decides whether another paid request is permitted.
@@ -120,8 +122,10 @@ class Teacher:
             raise ValueError("Hosted teaching requires a web-free training workspace")
         self._case = gen.sha(Path(bundle) / "case.json")
         self._investigator = fingerprint(investigator_config)
-        self._opening = [{"role": "system", "content": system_prompt(investigator_config)},
-                         task_message(bundle, ".", config=investigator_config)]
+        self._opening = [
+            {"role": "system", "content": system_prompt(investigator_config)},
+            task_message(bundle, ".", config=investigator_config),
+        ]
 
     def respond(self, protocol, *, turn: int, api_key=None) -> str:
         self.last_receipt = None
@@ -135,27 +139,50 @@ class Teacher:
                 self.before_dispatch()
             action = self.config["actions"][self._next]
             answer = native_answer(action, protocol["tools"])
-            receipt = {"provider": "scripted", "model": "scripted", "turn": turn,
-                       "request_sha256": fingerprint(protocol), "script_sha256": fingerprint(self.config),
-                       "index": self._next, "action": action["action"], "usage": {},
-                       "paid_usd": 0, "paid_eur": 0}
+            receipt = {
+                "provider": "scripted",
+                "model": "scripted",
+                "turn": turn,
+                "request_sha256": fingerprint(protocol),
+                "script_sha256": fingerprint(self.config),
+                "index": self._next,
+                "action": action["action"],
+                "usage": {},
+                "paid_usd": 0,
+                "paid_eur": 0,
+            }
             self._next += 1
         else:
-            if (self._opening is None or protocol["messages"][:2] != self._opening
-                    or fingerprint(protocol["config"]) != self._investigator):
+            if (
+                self._opening is None
+                or protocol["messages"][:2] != self._opening
+                or fingerprint(protocol["config"]) != self._investigator
+            ):
                 raise ValueError("Expected the authorized public training task")
             tools = [t for t in protocol["tools"] if t["function"]["name"] not in LOCAL_ONLY]
             public = public_state(protocol)
-            answer, receipt = teacher_api.request(self.config, self.ledger_path, self._case, turn,
-                                                  public, tools, native_answer,
-                                                  before_dispatch=self.before_dispatch, api_key=api_key)
+            answer, receipt = teacher_api.request(
+                self.config,
+                self.ledger_path,
+                self._case,
+                turn,
+                public,
+                tools,
+                native_answer,
+                before_dispatch=self.before_dispatch,
+                api_key=api_key,
+            )
         self.last_receipt = {**receipt, "answer_sha256": hashlib.sha256(answer.encode()).hexdigest()}
         return answer
 
 
 def make_teacher(config: dict, ledger_path: Path) -> Teacher:
     if config.get("provider") == "scripted":
-        if set(config) != {"provider", "actions"} or not isinstance(config["actions"], list) or not config["actions"]:
+        if (
+            set(config) != {"provider", "actions"}
+            or not isinstance(config["actions"], list)
+            or not config["actions"]
+        ):
             raise ValueError("Supply a nonempty scripted action list")
         tools = team_tools(config={"learning_offline": True, "team": {"continuity": {"track_patches": True}}})
         for action in config["actions"]:

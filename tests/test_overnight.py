@@ -31,11 +31,15 @@ def test_cases_changed_after_investigation_are_never_scored(tmp_path, monkeypatc
     settings = read_json(overnight.COLD_CONFIG)
     monkeypatch.setattr(overnight, "ROOT", tmp_path)
     monkeypatch.setattr(overnight, "preflight", lambda *args, **kwargs: (settings, {"update": "original"}))
+
     def finish(config, model, primary, session, **kwargs):
         write_json(session / "session.json", {"phase": "finished", "selection": {"test": 0}})
+
     monkeypatch.setattr(overnight.team, "run_team", finish)
     monkeypatch.setattr(overnight.evaluation, "_case_identity", lambda path: "changed")
-    monkeypatch.setattr(overnight.evaluation, "complete", lambda *a, **kw: pytest.fail("Checked changed inputs"))
+    monkeypatch.setattr(
+        overnight.evaluation, "complete", lambda *a, **kw: pytest.fail("Checked changed inputs")
+    )
     result = overnight.run(overnight.COLD_CONFIG, tmp_path, tmp_path / "cases", tmp_path / "run")
     assert result["phase"] == "failed" and result["evaluation"]["phase"] == "failed"
     assert "cases changed" in result["errors"][0]["error"]

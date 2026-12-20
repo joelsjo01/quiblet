@@ -2,23 +2,22 @@
 
 import hashlib
 import json
-from pathlib import Path
 import platform
 import shutil
+from pathlib import Path
 
 import pytest
 
 from quiblet import research_workspace as rw
 from quiblet.cases import read_json
 
-
-requires_seatbelt = pytest.mark.skipif(platform.system() != "Darwin" or not shutil.which("sandbox-exec"),
-                                      reason="macOS Seatbelt integration")
+requires_seatbelt = pytest.mark.skipif(
+    platform.system() != "Darwin" or not shutil.which("sandbox-exec"), reason="macOS Seatbelt integration"
+)
 
 
 def execute(tmp_path, source, *, name="run", readonly=(), **kwargs):
-    return rw.execute(source, tmp_path / "workspace", readonly=readonly,
-                      output=tmp_path / name, **kwargs)
+    return rw.execute(source, tmp_path / "workspace", readonly=readonly, output=tmp_path / name, **kwargs)
 
 
 def output(result, stream="stdout"):
@@ -26,11 +25,14 @@ def output(result, stream="stdout"):
 
 
 def test_symlink_hardlink_and_unsafe_root_inputs_are_rejected(tmp_path):
-    source = tmp_path / "source"; source.write_text("fixture")
-    link = tmp_path / "link"; link.symlink_to(source)
+    source = tmp_path / "source"
+    source.write_text("fixture")
+    link = tmp_path / "link"
+    link.symlink_to(source)
     with pytest.raises(ValueError, match="symlink"):
         execute(tmp_path, "pass", readonly=[link])
-    link.unlink(); link.hardlink_to(source)
+    link.unlink()
+    link.hardlink_to(source)
     with pytest.raises(ValueError, match="hard links"):
         execute(tmp_path, "pass", readonly=[link])
     link.unlink()
@@ -67,21 +69,30 @@ assert Path(os.environ["SCORES_DIR"]) == SCORES_DIR
 print((Path(os.environ["CASE_DIR"]) / "fit.json").read_text())
 """
     command = f"python -c '{source}'" if terminal else source
-    result = execute(tmp_path, command, readonly=[case, scores], case_directory=case,
-                     scores_directory=scores, terminal=terminal)
+    result = execute(
+        tmp_path,
+        command,
+        readonly=[case, scores],
+        case_directory=case,
+        scores_directory=scores,
+        terminal=terminal,
+    )
     assert result["status"] == "ok", output(result, "stderr")
     assert output(result).strip() == "[]"
 
 
 @requires_seatbelt
 def test_operand_shapes_and_counts_arrive_with_original_exception(tmp_path):
-    result = execute(tmp_path, """
+    result = execute(
+        tmp_path,
+        """
 import torch
 predictions = torch.zeros(20)
 labels = [0] * 1027
 hidden_value = 'SENSITIVE_CONTENT_MUST_NOT_BE_DUMPED'
 equal = (predictions == torch.tensor(labels))
-""")
+""",
+    )
     stderr = output(result, "stderr")
     assert result["status"] == "execution_error" and "RuntimeError:" in stderr
     assert "predictions=Tensor(shape=(20,))" in stderr and "labels=list(len=1027)" in stderr
@@ -90,9 +101,12 @@ equal = (predictions == torch.tensor(labels))
 
 @requires_seatbelt
 def test_numerical_packages_cpu_torch_and_persistent_user_modules(tmp_path):
-    kit = tmp_path / "kit"; kit.mkdir()
+    kit = tmp_path / "kit"
+    kit.mkdir()
     (kit / "fixture_kit.py").write_text("OFFSET=7\n")
-    result = execute(tmp_path, """
+    result = execute(
+        tmp_path,
+        """
 import json
 import numpy as np
 import scipy.linalg
@@ -113,13 +127,21 @@ assert sklearn.preprocessing.StandardScaler().fit_transform(x).shape==(2,3)
 Path('my_helper.py').write_text('VALUE=23\\n')
 np.save('cache.npy',x)
 print(json.dumps({'offset':fixture_kit.OFFSET,'sum':float(x.sum()),'torch':torch.__version__}))
-""", readonly=[kit])
+""",
+        readonly=[kit],
+    )
     assert result["status"] == "ok", output(result, "stderr")
     assert json.loads(output(result))["offset"] == 7
     assert result["seconds_limit"] is None
     assert result["cpu_user_seconds"] > 0 and result["wall_seconds"] > 0
-    assert result["bootstrap_sha256"] == hashlib.sha256((tmp_path / "run/bootstrap.py").read_bytes()).hexdigest()
-    second = execute(tmp_path, "import my_helper,numpy as np; print(my_helper.VALUE,int(np.load('cache.npy').sum()))", name="second")
+    assert (
+        result["bootstrap_sha256"] == hashlib.sha256((tmp_path / "run/bootstrap.py").read_bytes()).hexdigest()
+    )
+    second = execute(
+        tmp_path,
+        "import my_helper,numpy as np; print(my_helper.VALUE,int(np.load('cache.npy').sum()))",
+        name="second",
+    )
     assert second["status"] == "ok", output(second, "stderr")
     assert output(second).strip() == "23 15"
     assert result["pid"] != second["pid"]
@@ -127,9 +149,12 @@ print(json.dumps({'offset':fixture_kit.OFFSET,'sum':float(x.sum()),'torch':torch
 
 @requires_seatbelt
 def test_hidden_files_readonly_assets_network_forks_and_credentials_are_blocked(tmp_path, monkeypatch):
-    hidden = tmp_path / "hidden-check.txt"; hidden.write_text("reserved fixture")
-    asset = tmp_path / "asset"; asset.mkdir()
-    weights = asset / "weights.bin"; weights.write_bytes(b"immutable fixture")
+    hidden = tmp_path / "hidden-check.txt"
+    hidden.write_text("reserved fixture")
+    asset = tmp_path / "asset"
+    asset.mkdir()
+    weights = asset / "weights.bin"
+    weights.write_bytes(b"immutable fixture")
     monkeypatch.setenv("QUIBLET_TEST_SECRET", "must-not-pass-to-worker")
     monkeypatch.setenv("CASE_DIR", str(hidden))
     monkeypatch.setenv("WORKSPACE_DIR", str(hidden))
@@ -167,7 +192,10 @@ print(json.dumps(result))
     result = execute(tmp_path, source, readonly=[asset])
     assert result["status"] == "ok", output(result, "stderr")
     observed = json.loads(output(result))
-    assert all(observed[name] in (1, 13) for name in ("hidden_read", "readonly_write", "hardlink_write", "network", "fork")), observed
+    assert all(
+        observed[name] in (1, 13)
+        for name in ("hidden_read", "readonly_write", "hardlink_write", "network", "fork")
+    ), observed
     assert observed["secret"] is None
     assert weights.read_bytes() == b"immutable fixture"
     assert hidden.read_text() == "reserved fixture"
@@ -176,13 +204,18 @@ print(json.dumps(result))
 
 @requires_seatbelt
 def test_output_is_complete_beyond_old_limits_and_tracebacks_preserved(tmp_path):
-    result = execute(tmp_path, "import sys; sys.stdout.write('x'*(2**21)); sys.stderr.write('y'*(2**16)); raise ValueError('full traceback fixture')")
+    result = execute(
+        tmp_path,
+        "import sys; sys.stdout.write('x'*(2**21)); sys.stderr.write('y'*(2**16)); raise ValueError('full traceback fixture')",
+    )
     assert result["status"] == "execution_error"
     assert result["returncode"] != 0
     assert result["stdout"]["bytes"] == 2**21
     assert result["stdout"]["sha256"] == hashlib.sha256(b"x" * 2**21).hexdigest()
     assert output(result, "stderr").startswith("y" * 2**16)
-    assert "Traceback" in output(result, "stderr") and "ValueError: full traceback fixture" in output(result, "stderr")
+    assert "Traceback" in output(result, "stderr") and "ValueError: full traceback fixture" in output(
+        result, "stderr"
+    )
     assert result["output_truncated"] is False
     assert result["output_complete"] is True
 
@@ -229,6 +262,6 @@ def test_worker_with_unreadable_live_rss_is_stopped(tmp_path, monkeypatch):
 
 @requires_seatbelt
 def test_caller_requested_deadline_is_optional_and_reported(tmp_path):
-    result = execute(tmp_path, "import time; time.sleep(3)", seconds=.15)
+    result = execute(tmp_path, "import time; time.sleep(3)", seconds=0.15)
     assert result["status"] == "timeout" and result["returncode"] != 0
-    assert result["seconds_limit"] == .15
+    assert result["seconds_limit"] == 0.15

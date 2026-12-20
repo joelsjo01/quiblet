@@ -1,7 +1,8 @@
 """Replay frozen investigator submissions without opening the reserved checker."""
+
 import json
-from pathlib import Path
 import zipfile
+from pathlib import Path
 
 from .cases import digest, read_json
 from .learning import assessment, cases
@@ -66,7 +67,9 @@ def validate_cohort(entries):
         files = read_json(bundle)["files"]
         weights = set()
         for role in ("reference", "updated"):
-            shards = sorted(v for k, v in files.items() if Path(k).parent == Path(role) and k.endswith(".safetensors"))
+            shards = sorted(
+                v for k, v in files.items() if Path(k).parent == Path(role) and k.endswith(".safetensors")
+            )
             if not shards:
                 raise ValueError("Missing checkpoint weights")
             weights.add(fingerprint(shards))
@@ -91,8 +94,13 @@ def validate_cohort(entries):
                 protected.update(extra["heldout"])
         else:
             parts = cases._causal_parts(private, panel or {"rows": []})
-            destinations = {"fit": public, "verify": public, "qualification": protected,
-                            "protected": protected, "check": independent}
+            destinations = {
+                "fit": public,
+                "verify": public,
+                "qualification": protected,
+                "protected": protected,
+                "check": independent,
+            }
             for name, rows in parts.items():
                 destinations[name].update(cases._question_keys(rows))
             for name, key in cases._rendered_keys(private, parts):
@@ -108,10 +116,16 @@ def _require_frozen_start(session, record, scope):
     # was interrupted before the worker could return its own policy receipt.
     meta = record.get("learning", {})
     policy = meta.get("policy") or {}
-    if (meta.get("actor") != "student" or meta.get("capture") is not False
-            or meta.get("start_turn") != 0 or record.get("branch_origin") or record.get("study_kind")
-            or policy.get("adapter") is not None or not record["model_manifest_sha256"]
-            or policy.get("sha256") != record["model_manifest_sha256"]):
+    if (
+        meta.get("actor") != "student"
+        or meta.get("capture") is not False
+        or meta.get("start_turn") != 0
+        or record.get("branch_origin")
+        or record.get("study_kind")
+        or policy.get("adapter") is not None
+        or not record["model_manifest_sha256"]
+        or policy.get("sha256") != record["model_manifest_sha256"]
+    ):
         raise ValueError("Expected a fresh frozen investigator start")
     with zipfile.ZipFile(session.parent / "source.zip") as archive:
         config = json.loads(archive.read("config.json"))
@@ -142,4 +156,6 @@ def assess_attempt(session, case, output, *, control=None):
         else:
             result.update(status="replayed")
 
-    return assessment._assess_attempt(session, case, output, control=control, assisted=False, evaluate=evaluate)
+    return assessment._assess_attempt(
+        session, case, output, control=control, assisted=False, evaluate=evaluate
+    )

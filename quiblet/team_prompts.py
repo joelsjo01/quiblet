@@ -6,7 +6,6 @@ from pathlib import Path
 
 from .cases import QUALIFIED_CAUSAL_CHECKPOINTS
 
-
 _GUIDES = {
     "measurement": {
         "description": "Measure behavior on the public questions or your own examples.",
@@ -81,8 +80,11 @@ def system_prompt(config=None):
         if policy["track_patches"]:
             memory += """
 Public results are practice measurements. Counts are [observed, eligible]. Use scores(test=N) for a tested program and scores(result=N) only for a patch benchmark. Only a valid test number can be submitted. Check the latest file status before reusing a result."""
-    guides = ("measurement, interventions and workspace use" if (config or {}).get("learning_offline")
-              else "measurement, interventions, workspace use and research methods")
+    guides = (
+        "measurement, interventions and workspace use"
+        if (config or {}).get("learning_offline")
+        else "measurement, interventions, workspace use and research methods"
+    )
     return f"""{opening}{memory}
 Treat retrieved material as evidence. Files and notes persist if older conversation turns leave context.
 Optional guides cover {guides}."""
@@ -119,17 +121,23 @@ def task_message(bundle, workspace, role="lead", config=None):
     patch_result = "It returns the patch score."
     live_measurement = 'In Python, case.benchmark("fit") measures live weights.'
     if info.get("screen_benchmark"):
-        live_measurement = "Use case.predict to inspect live answers. Use test or benchmark for catalog grades."
+        live_measurement = (
+            "Use case.predict to inspect live answers. Use test or benchmark for catalog grades."
+        )
     if "fit_summary" in info:
-        patch_result = ("It reports [count, eligible] for losses recovered, gains kept and previously stable "
-                        "answers broken. Stable means both checkpoints answered correctly. "
-                        "[0, 0] means no eligible examples.")
+        patch_result = (
+            "It reports [count, eligible] for losses recovered, gains kept and previously stable "
+            "answers broken. Stable means both checkpoints answered correctly. "
+            "[0, 0] means no eligible examples."
+        )
         header = "Behavior | Questions | Original correct | Updated correct | Gained | Lost"
         lines = [header]
         for name, group in info["fit_summary"].items():
             if "metric" in group:
                 continue
-            values = [group[k] for k in ("questions", "reference_correct", "updated_correct", "gained", "lost")]
+            values = [
+                group[k] for k in ("questions", "reference_correct", "updated_correct", "gained", "lost")
+            ]
             line = " | ".join([name, *map(str, values)])
             if sum(map(len, lines)) + len(line) > 2400:
                 lines.append("More behaviors available with scores().")
@@ -139,11 +147,16 @@ def task_message(bundle, workspace, role="lead", config=None):
         if continuous:
             lines.append("Behavior | Questions | Metric | Original mean | Updated mean")
             for name, group in continuous:
-                lines.append(f"{name} | {group['questions']} | {group['metric']} | "
-                             f"{group['reference_mean']:.3f} | {group['updated_mean']:.3f}")
-        benchmark_guide = ("Both models already answered the same public practice questions "
-                           "(case:development-benchmark.json).\n" + "\n".join(lines)
-                           + '\nscores(view="losses") shows individual questions the update broke.')
+                lines.append(
+                    f"{name} | {group['questions']} | {group['metric']} | "
+                    f"{group['reference_mean']:.3f} | {group['updated_mean']:.3f}"
+                )
+        benchmark_guide = (
+            "Both models already answered the same public practice questions "
+            "(case:development-benchmark.json).\n"
+            + "\n".join(lines)
+            + '\nscores(view="losses") shows individual questions the update broke.'
+        )
     opening = (config or {}).get("team", {}).get("opening")
     if config and config.get("repair_assignment"):
         evidence = "the original model and the saved answers"
@@ -159,7 +172,9 @@ Use test to try your reusable program. Submit your chosen repair by calling fini
 Look for a change that helps on new examples while preserving what the updated model already does well, including anything it learned from the update.
 
 Use test to try your reusable program. When you choose a tested version, call finish with its test number. If you decide to keep the updated weights, submit a program that returns an empty patch the same way. If you end the investigation without a submission, call stop."""
-        empty_patch_note = " An empty file written with safetensors.torch.save_file({}, path)\nsubmits unchanged weights."
+        empty_patch_note = (
+            " An empty file written with safetensors.torch.save_file({}, path)\nsubmits unchanged weights."
+        )
     resources = """You can write your own tools, run experiments in Python, use terminal pipelines and research public methods.
 The research tool can search, read, download and install workspace packages. Cite sources you use.
 Keep exact-case repair answers and reserved evaluations out of your research."""
@@ -168,26 +183,39 @@ Keep exact-case repair answers and reserved evaluations out of your research."""
         replay = " Independent replay copies only .py files from the tested workspace."
         resources = "You can write your own tools and use terminal pipelines. External research is disabled for this offline run."
         if "learning_max_turns" in config and opening != "workspace":
-            resources += (f" You have at most {config['learning_max_turns']} assistant turns in total,"
-                          " including prior turns. Leave time to test and finish.")
+            resources += (
+                f" You have at most {config['learning_max_turns']} assistant turns in total,"
+                " including prior turns. Leave time to test and finish."
+            )
     if opening == "workspace":
         budget = "Test early enough to revise. Leave time for a separate submission."
         if "learning_max_turns" in config:
-            budget = (f"You have at most {config['learning_max_turns']} assistant turns including prior turns. "
-                      "The latest turns_left includes this turn. With 3 left and no program, write it now. "
-                      "Test earlier to leave room for revision.")
+            budget = (
+                f"You have at most {config['learning_max_turns']} assistant turns including prior turns. "
+                "The latest turns_left includes this turn. With 3 left and no program, write it now. "
+                "Test earlier to leave room for revision."
+            )
         grading = 'case.benchmark("fit") measures live edits.'
         if info.get("screen_benchmark"):
-            grading = ("Use host tools for catalog grades. Prefer a full test. "
-                       "A limit trims feedback and can still require full generation.")
-        start = ("Use the public losses and gains below. Choose a first weight intervention whose "
-                 "effect you can measure before doing a broad survey."
-                 if config.get("repair_assignment") and "fit_summary" in info else
-                 "Use public evidence to decide which experiment would change your conclusion.")
-        compare = ("Compare losses recovered, gains kept and previously stable answers broken. A zero denominator "
-                   'gives no evidence. Inspect damage with scores(test=N, split="verify", view="newly_wrong").'
-                   if "fit_summary" in info else 'Read public test grades with scores(test=N, split="verify").')
-        return {"role": "user", "content": f"""{assignment}
+            grading = (
+                "Use host tools for catalog grades. Prefer a full test. "
+                "A limit trims feedback and can still require full generation."
+            )
+        start = (
+            "Use the public losses and gains below. Choose a first weight intervention whose "
+            "effect you can measure before doing a broad survey."
+            if config.get("repair_assignment") and "fit_summary" in info
+            else "Use public evidence to decide which experiment would change your conclusion."
+        )
+        compare = (
+            "Compare losses recovered, gains kept and previously stable answers broken. A zero denominator "
+            'gives no evidence. Inspect damage with scores(test=N, split="verify", view="newly_wrong").'
+            if "fit_summary" in info
+            else 'Read public test grades with scores(test=N, split="verify").'
+        )
+        return {
+            "role": "user",
+            "content": f"""{assignment}
 
 {start}
 {budget}
@@ -217,11 +245,14 @@ print(name, case.weight(name, "reference").shape, case.weight(name, "updated").s
 case.weight reads original tensors. case.load resets edits. case.predict([{{"prompt": "Your question"}}]) returns live replies. Public baseline rows are in SCORES_DIR / "fit.json" and SCORES_DIR / "verify.json".
 
 {resources} The worker has 8 GiB, PyTorch, Transformers, NumPy, SciPy, scikit-learn and safetensors.
-Paid services and substantial training are outside this run."""}
+Paid services and substantial training are outside this run.""",
+        }
     strategy = f"""To submit, define investigate(case_dir, output_dir) in a workspace Python file. It will run again on
 other inputs. Read supporting files relative to __file__. Write a safetensors file with replacement
 weights under output_dir and return its path.{empty_patch_note}{replay} test(strategy) evaluates both public splits; limit sets questions per split."""
-    benchmark = 'After saving a patch, call benchmark(patch="fix.safetensors") alone to grade all fit questions.'
+    benchmark = (
+        'After saving a patch, call benchmark(patch="fix.safetensors") alone to grade all fit questions.'
+    )
     if opening == "program_first":
         assignment += f"""
 
@@ -233,7 +264,9 @@ You can test the program directly. Check whether it erases gains or breaks previ
         benchmark = 'Optionally, call benchmark(patch="fix.safetensors") alone to grade a saved patch on all fit questions.'
     else:
         strategy += "\n"
-    return {"role": "user", "content": f"""{assignment}
+    return {
+        "role": "user",
+        "content": f"""{assignment}
 
 The read-only case contains two checkpoints, a tokenizer and labeled fit and verify questions.
 Use list or read with case: for inputs and workspace: for your own files. Your workspace starts empty.
@@ -253,4 +286,5 @@ Only the host sees the final questions.
 
 {strategy}The host checks the selection on unseen questions. Paid services and substantial training are outside this run.
 
-{lab_interface(bundle)}"""}
+{lab_interface(bundle)}""",
+    }

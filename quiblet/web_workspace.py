@@ -5,36 +5,41 @@ stay in the host mailbox. Only a requested file or resolved wheel batch enters
 the writable workspace; downloaded programs never run in the broker. Mutable
 public search and package indexes are needed only at acquisition time.
 """
-from datetime import datetime, timezone
-from html.parser import HTMLParser
+
 import http.client
 import json
 import os
-from pathlib import Path
 import re
 import shutil
 import stat
 import tempfile
 import time
+from datetime import datetime, timezone
+from html.parser import HTMLParser
+from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlencode, urljoin, urlsplit
 from xml.etree import ElementTree
 
-from .cases import digest
 from . import public_research as web
-
+from .cases import digest
 
 POLICY = "open_workspace"
-EXPOSURE = ("Use public sources for methods and tools. Prior Quiblet solutions and sources identified "
-            "as the evaluation datasets are excluded. Unknown mirrors and prior model knowledge "
-            "cannot be ruled out on public development cases.")
+EXPOSURE = (
+    "Use public sources for methods and tools. Prior Quiblet solutions and sources identified "
+    "as the evaluation datasets are excluded. Unknown mirrors and prior model knowledge "
+    "cannot be ruled out on public development cases."
+)
 # These are names of this project's exposed and reserved evaluation materials,
 # not a general ban on reading datasets, models, code, or research literature.
-EXCLUDED = re.compile(r"quiblet|hate[\s_-]*check|dynabench|dynahate|dynamically[\s_-]*generated[\s_-]*hate|"
-                      r"roberta[\s_-]*hate[\s_-]*speech[\s_-]*dynabench|\btommccoy1/hans\b|"
-                      r"\bheuristics[\s_-]*evaluation[\s_-]*set\b|(?:^|[\s/_.-])"
-                      r"(?:mnli|multi[\s_-]*nli|superglue)(?:$|[\s/_.?&=-])|"
-                      r"(?-i:\b(?:HANS|GLUE)\b)|(?:^|[/_.=-])(?:hans|glue)(?:$|[/_.?&=-])|"
-                      r"\b(?:hans|glue)[\s_-]+(?:benchmark|dataset|evaluation|answers|leaderboard|tasks?)\b", re.I)
+EXCLUDED = re.compile(
+    r"quiblet|hate[\s_-]*check|dynabench|dynahate|dynamically[\s_-]*generated[\s_-]*hate|"
+    r"roberta[\s_-]*hate[\s_-]*speech[\s_-]*dynabench|\btommccoy1/hans\b|"
+    r"\bheuristics[\s_-]*evaluation[\s_-]*set\b|(?:^|[\s/_.-])"
+    r"(?:mnli|multi[\s_-]*nli|superglue)(?:$|[\s/_.?&=-])|"
+    r"(?-i:\b(?:HANS|GLUE)\b)|(?:^|[/_.=-])(?:hans|glue)(?:$|[/_.?&=-])|"
+    r"\b(?:hans|glue)[\s_-]+(?:benchmark|dataset|evaluation|answers|leaderboard|tasks?)\b",
+    re.I,
+)
 TEXT_LIMIT = 16 << 20  # HTML/JSON is parsed in memory; raw downloads stream to disk.
 
 
@@ -97,10 +102,17 @@ class Journal:
                     result.body.replace(path)
                 else:
                     path.write_bytes(result.body)
-                self.receipt["requests"].append({"url": result.url, "status": result.status,
-                    "headers": result.headers, "peer_address": result.peer_address,
-                    "body_path": str(path.relative_to(self.mailbox)), "body_sha256": digest(path),
-                    "body_bytes": path.stat().st_size})
+                self.receipt["requests"].append(
+                    {
+                        "url": result.url,
+                        "status": result.status,
+                        "headers": result.headers,
+                        "peer_address": result.peer_address,
+                        "body_path": str(path.relative_to(self.mailbox)),
+                        "body_sha256": digest(path),
+                        "body_bytes": path.stat().st_size,
+                    }
+                )
             self.receipt["attempts"].extend(self.client.attempts)
             self.receipt["policy_denials"].extend(self.client.policy_denials)
         return self.receipt["requests"][-1]
@@ -116,6 +128,7 @@ class Journal:
 
 class ResultsParser(HTMLParser):
     """Extract result links only from the public DuckDuckGo Lite HTML interface."""
+
     def __init__(self):
         super().__init__(convert_charrefs=True)
         self.active, self.urls = None, []
@@ -178,8 +191,15 @@ def _public_results(rows, provider):
         if url in seen:
             continue
         seen.add(url)
-        sources.append({"url": url, "title": title, "text": snippet,
-                        "provider": provider, "retrieval_kind": "search_result"})
+        sources.append(
+            {
+                "url": url,
+                "title": title,
+                "text": snippet,
+                "provider": provider,
+                "retrieval_kind": "search_result",
+            }
+        )
     return sources
 
 
@@ -195,21 +215,33 @@ def search(terms, journal, response):
         response["limitations"].append("DuckDuckGo returned no usable result links. Trying Bing RSS.")
     except (ValueError, OSError, http.client.HTTPException) as exc:
         response["limitations"].append(f"DuckDuckGo unavailable ({exc}). Trying Bing RSS.")
-    result = journal.fetch("https://www.bing.com/search?" + urlencode({"q": terms, "format": "rss", "setlang": "en-US"}))
+    result = journal.fetch(
+        "https://www.bing.com/search?" + urlencode({"q": terms, "format": "rss", "setlang": "en-US"})
+    )
     try:
         tree = ElementTree.fromstring(journal.small(result))
     except ElementTree.ParseError as exc:
         raise web.ResearchError("Bing returned an unreadable search feed") from exc
     if tree.tag != "rss" or tree.find("channel") is None:
         raise web.ResearchError("Bing did not return a search feed")
-    return _public_results([(e.findtext("title", ""), e.findtext("link", ""), e.findtext("description", ""))
-                            for e in tree.findall("channel/item")], "bing_rss")
+    return _public_results(
+        [
+            (e.findtext("title", ""), e.findtext("link", ""), e.findtext("description", ""))
+            for e in tree.findall("channel/item")
+        ],
+        "bing_rss",
+    )
 
 
 def safe_relative(path):
-    if (not path or "\\" in path or path.startswith("/") or ":" in path or
-            any(piece in {"", ".", ".."} for piece in path.split("/")) or
-            any(ord(c) < 32 or ord(c) == 127 for c in path)):
+    if (
+        not path
+        or "\\" in path
+        or path.startswith("/")
+        or ":" in path
+        or any(piece in {"", ".", ".."} for piece in path.split("/"))
+        or any(ord(c) < 32 or ord(c) == 127 for c in path)
+    ):
         raise web.ResearchError("Use a workspace-relative file path with no parent traversal")
     return Path(path)
 
@@ -244,25 +276,40 @@ def fetch_file(url, name, workspace, journal, receipt):
     finally:
         temporary.unlink(missing_ok=True)
     receipt["workspace_files"][name] = result["body_sha256"]
-    return [{"url": result["url"], "title": name,
-             "text": f"Saved {name} ({result['body_bytes']} bytes, SHA256 {result['body_sha256']}).",
-             "retrieval_kind": "download"}]
+    return [
+        {
+            "url": result["url"],
+            "title": name,
+            "text": f"Saved {name} ({result['body_bytes']} bytes, SHA256 {result['body_sha256']}).",
+            "retrieval_kind": "download",
+        }
+    ]
 
 
 def read(url, offset, length, journal, response):
     result = journal.fetch(url)
     mime = result["headers"].get("content-type", "").partition(";")[0].lower()
     if mime == "application/pdf":
-        return [{"url": result["url"], "title": "PDF document",
-                 "text": "To inspect full PDF text locally: download this URL as paper.pdf, request 'package pypdf', "
-                         "then run: from pypdf import PdfReader; print(PdfReader('paper.pdf').pages[0].extract_text()). "
-                         "The PDF text has not been read by this tool.", "retrieval_kind": "pdf_reference"}]
-    source = web.HTTPResult(result["url"], result["status"], result["headers"], journal.small(result), result["peer_address"])
+        return [
+            {
+                "url": result["url"],
+                "title": "PDF document",
+                "text": "To inspect full PDF text locally: download this URL as paper.pdf, request 'package pypdf', "
+                "then run: from pypdf import PdfReader; print(PdfReader('paper.pdf').pages[0].extract_text()). "
+                "The PDF text has not been read by this tool.",
+                "retrieval_kind": "pdf_reference",
+            }
+        ]
+    source = web.HTTPResult(
+        result["url"], result["status"], result["headers"], journal.small(result), result["peer_address"]
+    )
+
     def linked_html(html):
         parsed = LinkedText(source.url)
         parsed.feed(html)
         parsed.close()
         return parsed.result()
+
     title, text = web.decode_page(source, html_decoder=linked_html)
     if not text.strip():
         raise web.ResearchError("No readable static text; the page may require JavaScript")
@@ -270,9 +317,29 @@ def read(url, offset, length, journal, response):
     permitted_source(text[offset:end])
     if end < len(text):
         response["limitations"].append(f"Continue with 'read {result['url']} offset={end}'.")
-    return [{"url": result["url"], "title": title or result["url"], "text": text[offset:end],
-             "retrieval_kind": "page_text", "offset": offset, "total_characters": len(text),
-             "next_offset": end if end < len(text) else None, "text_sha256": web.sha(text.encode())}]
+    return [
+        {
+            "url": result["url"],
+            "title": title or result["url"],
+            "text": text[offset:end],
+            "retrieval_kind": "page_text",
+            "offset": offset,
+            "total_characters": len(text),
+            "next_offset": end if end < len(text) else None,
+            "text_sha256": web.sha(text.encode()),
+        }
+    ]
+
+
+def _retrieval_summary(receipt):
+    fields = ("request_sha256", "source_policy", "wall_seconds", "paid_usd")
+    return {
+        **{k: receipt[k] for k in fields},
+        "mode": receipt.get("mode"),
+        "http_attempts": len(receipt["attempts"]),
+        "completed_http_responses": len(receipt["requests"]),
+        "recorded_body_bytes": sum(r["body_bytes"] for r in receipt["requests"]),
+    }
 
 
 def fulfill(request_path, *, workspace, client=None):
@@ -280,14 +347,23 @@ def fulfill(request_path, *, workspace, client=None):
         raise ValueError("open_workspace research requires its assigned writable workspace")
     request_path, workspace = Path(request_path), Path(workspace)
     root = request_path.parent
-    if (root.is_symlink() or request_path.is_symlink() or workspace.is_symlink() or not workspace.is_dir()
-            or workspace.resolve().is_relative_to(root.resolve()) or root.resolve().is_relative_to(workspace.resolve())):
+    if (
+        root.is_symlink()
+        or request_path.is_symlink()
+        or workspace.is_symlink()
+        or not workspace.is_dir()
+        or workspace.resolve().is_relative_to(root.resolve())
+        or root.resolve().is_relative_to(workspace.resolve())
+    ):
         raise ValueError("Research evidence and the writable workspace must be separate ordinary directories")
     if client is not None and not isinstance(client, web.PublicHTTP):
         raise ValueError("open_workspace requires the pinned PublicHTTP transport")
     request_bytes = request_path.read_bytes()
     query = json.loads(request_bytes)["query"].strip()
-    if any((root / name).exists() or (root / name).is_symlink() for name in ("response.json", "retrieval.json", "retrieval")):
+    if any(
+        (root / name).exists() or (root / name).is_symlink()
+        for name in ("response.json", "retrieval.json", "retrieval")
+    ):
         raise FileExistsError("Research mailbox already contains retrieval output")
     (root / "retrieval").mkdir()
     started = time.monotonic()
@@ -300,17 +376,34 @@ def fulfill(request_path, *, workspace, client=None):
     disk_allowance = max(1, (disk.free - os_reserve - 3 * live_size) // 8)
     client = client or DiskHTTP(root / "retrieval", max_bytes=disk_allowance)
     client.policy = POLICY
-    receipt = {"version": 1, "request_sha256": web.sha(request_bytes), "query": query,
-               "retrieved_at_utc": datetime.now(timezone.utc).isoformat(), "source_policy": POLICY,
-               "requests": [], "attempts": [], "policy_denials": [], "workspace_files": {},
-               "timeout_seconds": client.timeout, "acquisition_budget_bytes": disk_allowance,
-               "max_body_bytes": client.max_bytes, "paid_usd": 0}
+    receipt = {
+        "version": 1,
+        "request_sha256": web.sha(request_bytes),
+        "query": query,
+        "retrieved_at_utc": datetime.now(timezone.utc).isoformat(),
+        "source_policy": POLICY,
+        "requests": [],
+        "attempts": [],
+        "policy_denials": [],
+        "workspace_files": {},
+        "timeout_seconds": client.timeout,
+        "acquisition_budget_bytes": disk_allowance,
+        "max_body_bytes": client.max_bytes,
+        "paid_usd": 0,
+    }
     journal = Journal(root, client, receipt)
-    response = {"query": json.loads(request_bytes)["query"], "sources": [], "status": "error",
-                "limitations": [EXPOSURE], "untrusted_source_material": True}
+    response = {
+        "query": json.loads(request_bytes)["query"],
+        "sources": [],
+        "status": "error",
+        "limitations": [EXPOSURE],
+        "untrusted_source_material": True,
+    }
     try:
         if not query:
-            raise web.ResearchError("Use search WORDS, papers WORDS, read URL, download URL as PATH or package NAME")
+            raise web.ResearchError(
+                "Use search WORDS, papers WORDS, read URL, download URL as PATH or package NAME"
+            )
         verb, _, tail = query.partition(" ")
         if verb.lower() == "download":
             receipt["mode"] = "download"
@@ -320,14 +413,23 @@ def fulfill(request_path, *, workspace, client=None):
             response["sources"] = fetch_file(*match.groups(), workspace, journal, receipt)
         elif verb.lower() == "package":
             from .web_packages import install
+
             receipt["mode"] = "package"
             response["sources"] = install(tail.strip(), workspace, journal, receipt)
         elif verb.lower() == "papers":
             receipt["mode"] = "scholarly_search"
             permitted_source(tail)
-            result = journal.fetch("https://api.crossref.org/works?" + urlencode({"query": tail, "rows": 10,
-                "select": "DOI,title,abstract,publisher"}))
-            adapted = web.HTTPResult(result["url"], result["status"], result["headers"], journal.small(result), result["peer_address"])
+            result = journal.fetch(
+                "https://api.crossref.org/works?"
+                + urlencode({"query": tail, "rows": 10, "select": "DOI,title,abstract,publisher"})
+            )
+            adapted = web.HTTPResult(
+                result["url"],
+                result["status"],
+                result["headers"],
+                journal.small(result),
+                result["peer_address"],
+            )
             for source in web._search_sources(adapted):
                 if not EXCLUDED.search(str(source)):
                     response["sources"].append(source)
@@ -343,9 +445,7 @@ def fulfill(request_path, *, workspace, client=None):
     if request_path.read_bytes() != request_bytes:
         raise ValueError("Research request changed during retrieval")
     receipt.update(status=response["status"], wall_seconds=time.monotonic() - started)
-    response["retrieval"] = {key: receipt[key] for key in ("request_sha256", "source_policy", "wall_seconds", "paid_usd")}
-    response["retrieval"].update(mode=receipt.get("mode"), http_attempts=len(receipt["attempts"]),
-        completed_http_responses=len(receipt["requests"]), recorded_body_bytes=sum(r["body_bytes"] for r in receipt["requests"]))
+    response["retrieval"] = _retrieval_summary(receipt)
     web._write(root / "response.json", response)
     receipt["response_sha256"] = digest(root / "response.json")
     web._write(root / "retrieval.json", receipt)
@@ -355,17 +455,38 @@ def fulfill(request_path, *, workspace, client=None):
 def verify_receipt(request_path):
     """Verify the sealed mailbox against its request/response and raw public evidence."""
     path = Path(request_path)
+    if any(
+        p.is_symlink()
+        for p in (
+            path,
+            path.parent / "retrieval.json",
+            path.parent / "response.json",
+            path.parent / "retrieval",
+        )
+    ):
+        raise ValueError("Unexpected link in public web evidence")
     receipt = json.loads((path.parent / "retrieval.json").read_text())
     response = json.loads((path.parent / "response.json").read_text())
-    if (receipt["source_policy"] != POLICY or receipt["request_sha256"] != digest(path)
-            or receipt["response_sha256"] != digest(path.parent / "response.json")
-            or receipt["query"] != json.loads(path.read_text())["query"].strip()
-            or receipt["status"] != response["status"] or receipt["paid_usd"] != 0):
+    query = json.loads(path.read_text())["query"]
+    if (
+        receipt["source_policy"] != POLICY
+        or receipt["request_sha256"] != digest(path)
+        or receipt["response_sha256"] != digest(path.parent / "response.json")
+        or receipt["query"] != query.strip()
+        or response["query"] != query
+        or response["retrieval"] != _retrieval_summary(receipt)
+        or receipt["status"] != response["status"]
+        or receipt["paid_usd"] != 0
+    ):
         raise ValueError("Open-web receipt does not match the recorded request and response")
     for i, row in enumerate(receipt["requests"]):
         relative = f"retrieval/http-{i:04d}.bin"
         body = path.parent / relative
-        if (row["body_path"] != relative or body.is_symlink() or body.stat().st_size != row["body_bytes"]
-                or digest(body) != row["body_sha256"]):
+        if (
+            row["body_path"] != relative
+            or body.is_symlink()
+            or body.stat().st_size != row["body_bytes"]
+            or digest(body) != row["body_sha256"]
+        ):
             raise ValueError("Raw public web evidence changed")
     return receipt

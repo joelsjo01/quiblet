@@ -1,4 +1,5 @@
 """Synthetic training passages for article identity and eligibility checks."""
+
 import gzip
 import hashlib
 import io
@@ -13,9 +14,15 @@ from tools import nq_guard as guard
 
 def _article(n, title=None, **kw):
     title = title or f"Club {n}"
-    url = f'https://en.wikipedia.org//w/index.php?title={quote(title.replace(" ", "_"))}&amp;oldid=123'
-    row = dict(example_id=n, title=title, doc_url=url, short_answers=["1960"],
-               question=f"When was club {n} founded?", context=f"Club {n} opened in 1960 and shut in 1990.")
+    url = f"https://en.wikipedia.org//w/index.php?title={quote(title.replace(' ', '_'))}&amp;oldid=123"
+    row = dict(
+        example_id=n,
+        title=title,
+        doc_url=url,
+        short_answers=["1960"],
+        question=f"When was club {n} founded?",
+        context=f"Club {n} opened in 1960 and shut in 1990.",
+    )
     return {**row, **kw}
 
 
@@ -31,16 +38,26 @@ def _pin(tmp_path, monkeypatch, articles):
         info.size = len(tables)
         stream.addfile(info, io.BytesIO(tables))
     for file, module, name in ((path, guard, "NQ"), (squad, guard.fetch, "SQUAD")):
-        monkeypatch.setattr(module, name, {"bytes": file.stat().st_size,
-                                         "sha256": hashlib.sha256(file.read_bytes()).hexdigest()})
+        monkeypatch.setattr(
+            module,
+            name,
+            {"bytes": file.stat().st_size, "sha256": hashlib.sha256(file.read_bytes()).hexdigest()},
+        )
     monkeypatch.setattr(guard.table_guard, "WIKISQL_SHA256", hashlib.sha256(wiki.read_bytes()).hexdigest())
     return path, squad, wiki
 
 
 def test_article_selection_is_order_independent_and_disjoint(tmp_path, monkeypatch):
-    data = [_article(-4, "Clüb Name"), _article(9, "CLÜB_name"), _article(2),
-            _article(3, "Blocked Squad"), _article(4, "BLOCKED TABLE"), _article(5, "New York City"),
-            _article(6, doc_url=_article(2)["doc_url"]), _article(8, doc_url="https://elsewhere/?title=Club_8")]
+    data = [
+        _article(-4, "Clüb Name"),
+        _article(9, "CLÜB_name"),
+        _article(2),
+        _article(3, "Blocked Squad"),
+        _article(4, "BLOCKED TABLE"),
+        _article(5, "New York City"),
+        _article(6, doc_url=_article(2)["doc_url"]),
+        _article(8, doc_url="https://elsewhere/?title=Club_8"),
+    ]
     rows = list(guard.rows(*_pin(tmp_path, monkeypatch, data)))
     assert rows == list(guard.rows(*_pin(tmp_path, monkeypatch, data[::-1])))
     assert len(rows) == 2 and {r["source"]["row"] for r in rows} == {"clüb name", "club 2"}
@@ -48,34 +65,48 @@ def test_article_selection_is_order_independent_and_disjoint(tmp_path, monkeypat
         source = row["source"]
         original = next(r for r in data if str(r["example_id"]) == source["question_id"])
         assert row["task"] == "year" and row["expected"] == 1960
-        assert row["prompt"] == original["context"] + "\n" + original["question"] + " Reply with only the four-digit year."
+        assert (
+            row["prompt"]
+            == original["context"] + "\n" + original["question"] + " Reply with only the four-digit year."
+        )
         assert source["doc_url"] == original["doc_url"] and source["dataset"] == "dpr-nq/train"
 
 
-@pytest.mark.parametrize("changes", [
-    dict(short_answers=[]), dict(short_answers=["1960", "1990"]), dict(short_answers=["1970"]),
-    dict(question="What was opened in 1990?"), dict(question="What year after 1960?"),
-    dict(context="1960 only"), dict(context="1960, 1990 and 1960"), dict(context="1960 21990"),
-    dict(context="1960 1990".ljust(1281)), dict(doc_url="https://en.wikipedia.org/?title=Club_1&title=X"),
-])
+@pytest.mark.parametrize(
+    "changes",
+    [
+        dict(short_answers=[]),
+        dict(short_answers=["1960", "1990"]),
+        dict(short_answers=["1970"]),
+        dict(question="What was opened in 1990?"),
+        dict(question="What year after 1960?"),
+        dict(context="1960 only"),
+        dict(context="1960, 1990 and 1960"),
+        dict(context="1960 21990"),
+        dict(context="1960 1990".ljust(1281)),
+        dict(doc_url="https://en.wikipedia.org/?title=Club_1&title=X"),
+    ],
+)
 def test_reject_ambiguous_or_uninformative_passages(tmp_path, monkeypatch, changes):
     assert not list(guard.rows(*_pin(tmp_path, monkeypatch, [_article(1, **changes)])))
 
 
 def test_exact_context_limit_and_pilot_position(tmp_path, monkeypatch):
-    data = [_article(i, context=f"Club {i} opened in 1960 and shut in 1990.".ljust(1280))
-            for i in range(guard.PILOT_SIZE + 1)]
+    data = [
+        _article(i, context=f"Club {i} opened in 1960 and shut in 1990.".ljust(1280))
+        for i in range(guard.PILOT_SIZE + 1)
+    ]
     rows = list(guard.rows(*_pin(tmp_path, monkeypatch, data)))
     titles = [r["source"]["row"] for r in rows]
     assert titles == sorted((r["title"].lower() for r in data), key=guard._key)
-    assert len(rows[guard.PILOT_SIZE:]) == 1
+    assert len(rows[guard.PILOT_SIZE :]) == 1
 
 
 @pytest.mark.parametrize("field", ["question", "context", "example_id"])
 def test_reject_duplicate_sources_across_articles(tmp_path, monkeypatch, field):
     rows = [_article(1), _article(2)]
     rows[1][field] = rows[0][field]
-    with pytest.raises(ValueError, match="Duplicate|Repeated"):
+    with pytest.raises(ValueError, match=r"Duplicate|Repeated"):
         list(guard.rows(*_pin(tmp_path, monkeypatch, rows)))
 
 

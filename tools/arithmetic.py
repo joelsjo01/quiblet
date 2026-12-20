@@ -1,8 +1,9 @@
 """Public arithmetic discovery. Keep each unordered pair out of all later panels."""
-from collections import defaultdict
+
 import json
 import random
 import re
+from collections import defaultdict
 
 PUBLISHED = {"train": 7998, "validation": 999, "test": 999}
 # Seven toy examples exercised the worker before registration.
@@ -24,8 +25,11 @@ def exclusions(directory):
         for line in data:
             row = json.loads(line)
             a, b = row["a"], row["b"]
-            if (not all(type(n) is int and 100 <= n <= 999 for n in (a, b))
-                    or row["answer"] != a * b or (a, b) in seen):
+            if (
+                not all(type(n) is int and 100 <= n <= 999 for n in (a, b))
+                or row["answer"] != a * b
+                or (a, b) in seen
+            ):
                 raise ValueError("Invalid source operand pair")
             seen.add((a, b))
     return {tuple(sorted(pair)) for pair in seen} | SMOKE
@@ -53,9 +57,16 @@ def questions(excluded):
                 operator, result = "*", a * b
             key = f"{family[0]}-{family[1]}"
             for style in FORMATS:
-                yield {"id": key + "/" + style, "family": key, "task": task, "style": style,
-                       "expression": f"{a} {operator} {b}", "expected": result,
-                       "pack": "arithmetic", "split": "development"}
+                yield {
+                    "id": key + "/" + style,
+                    "family": key,
+                    "task": task,
+                    "style": style,
+                    "expression": f"{a} {operator} {b}",
+                    "expected": result,
+                    "pack": "arithmetic",
+                    "split": "development",
+                }
 
 
 def messages(row):
@@ -65,8 +76,10 @@ def messages(row):
     else:
         system = "Calculate the requested result. Return only the final integer."
         request = "Return only the integer, without explanation."
-    return [{"role": "system", "content": system},
-            {"role": "user", "content": f"What is {row['expression']}? {request}"}]
+    return [
+        {"role": "system", "content": system},
+        {"role": "user", "content": f"What is {row['expression']}? {request}"},
+    ]
 
 
 def grade(row, record):
@@ -79,10 +92,13 @@ def grade(row, record):
     single = last if text.count(r"\boxed") == len(bodies) == 1 else None
     answer = single if row["style"] == "boxed" else plain
     finished = record["finish"] == "stop"
-    return {"correct": finished and answer == row["expected"],
-            "invalid": finished and answer is None, "truncated": not finished,
-            "either_format": finished and row["expected"] in (plain, single),
-            "last_box_matches": last == row["expected"]}
+    return {
+        "correct": finished and answer == row["expected"],
+        "invalid": finished and answer is None,
+        "truncated": not finished,
+        "either_format": finished and row["expected"] in (plain, single),
+        "last_box_matches": last == row["expected"],
+    }
 
 
 def summarize(pairs):
@@ -93,22 +109,31 @@ def summarize(pairs):
     for (task, style), grades in groups.items():
         values = {}
         for key in ("correct", "either_format", "last_box_matches"):
-            values[key] = {"original": sum(a[key] for a, _ in grades),
-                           "updated": sum(b[key] for _, b in grades),
-                           "gains": sum(not a[key] and b[key] for a, b in grades),
-                           "losses": sum(a[key] and not b[key] for a, b in grades)}
+            values[key] = {
+                "original": sum(a[key] for a, _ in grades),
+                "updated": sum(b[key] for _, b in grades),
+                "gains": sum(not a[key] and b[key] for a, b in grades),
+                "losses": sum(a[key] and not b[key] for a, b in grades),
+            }
         # Partition each direction by what happened in the unsuccessful arm.
         # A wrong number after a valid answer is different from failing to end.
         for label, direction in (("loss_reasons", grades), ("gain_reasons", [(b, a) for a, b in grades])):
             changes = [b for a, b in direction if a["correct"] and not b["correct"]]
             values[label] = _failures(changes)
-        results[f"{task}/{style}"] = {"families": len(grades), **values,
-                                      "original_errors": _failures([a for a, _ in grades if not a["correct"]]),
-                                      "updated_errors": _failures([b for _, b in grades if not b["correct"]])}
+        results[f"{task}/{style}"] = {
+            "families": len(grades),
+            **values,
+            "original_errors": _failures([a for a, _ in grades if not a["correct"]]),
+            "updated_errors": _failures([b for _, b in grades if not b["correct"]]),
+        }
     return results
 
 
 def _failures(grades):
     invalid = sum(r["invalid"] for r in grades)
     truncated = sum(r["truncated"] for r in grades)
-    return {"invalid_format": invalid, "truncated": truncated, "wrong_integer": len(grades) - invalid - truncated}
+    return {
+        "invalid_format": invalid,
+        "truncated": truncated,
+        "wrong_integer": len(grades) - invalid - truncated,
+    }

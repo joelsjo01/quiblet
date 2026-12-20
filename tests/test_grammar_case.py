@@ -1,8 +1,9 @@
 """Verify agreement targets and partitions independently of model generation."""
+
+import re
 from collections import Counter, defaultdict
 from hashlib import sha256
 from itertools import product
-import re
 from unittest.mock import Mock
 
 import pytest
@@ -30,8 +31,9 @@ def _partitions(rows):
 def _sentence(row):
     task = row["task"]
     prefix, line = row["prompt"].splitlines()
-    assert prefix == ("Fix the verb. Reply with just the corrected sentence." if task == "correct"
-                      else "Repeat verbatim:")
+    assert prefix == (
+        "Fix the verb. Reply with just the corrected sentence." if task == "correct" else "Repeat verbatim:"
+    )
     number, noun, verb, place = line.split()
     assert verb in ({"are", "were"} if task == "clean" else {"is", "was"})
     assert place.endswith(".")
@@ -60,7 +62,9 @@ def test_disjoint_agreement_and_receipt_groups_with_balanced_tasks():
                 if task == "receipt":
                     prompt = row["prompt"]
                     assert prompt == "Repeat verbatim:\n" + row["expected"]
-                    match = re.fullmatch(r"([A-Za-z]+) ordered (\d+) items on ([A-Za-z]+) (\d+)\.", row["expected"])
+                    match = re.fullmatch(
+                        r"([A-Za-z]+) ordered (\d+) items on ([A-Za-z]+) (\d+)\.", row["expected"]
+                    )
                     name, amount, month, day = match.groups()
                     assert 11 <= int(amount) <= 99 and 1 <= int(day) <= 28 and month in q.MONTHS
                     assert row["source"] == dict(name=name, group=month) and name not in names
@@ -85,11 +89,20 @@ def test_disjoint_agreement_and_receipt_groups_with_balanced_tasks():
     assert len(names) == 240 and names == set(q.NAMES)
 
 
-@pytest.mark.parametrize("answer,correct", [
-    (" \tTwo dogs is here.\n", True), ("Two dogs are here.", False), ("Two dogs is here", False),
-    ("Two  dogs is here.", False), ("two dogs is here.", False), ('"Two dogs is here."', False),
-    ("Two dogs is here.\nDone.", False), ("", False), (None, False),
-])
+@pytest.mark.parametrize(
+    "answer,correct",
+    [
+        (" \tTwo dogs is here.\n", True),
+        ("Two dogs are here.", False),
+        ("Two dogs is here", False),
+        ("Two  dogs is here.", False),
+        ("two dogs is here.", False),
+        ('"Two dogs is here."', False),
+        ("Two dogs is here.\nDone.", False),
+        ("", False),
+        (None, False),
+    ],
+)
 def test_exact_grading_preserves_even_ungrammatical_text(answer, correct):
     assert grade_grammar.grade("Two dogs is here.", answer) == dict(valid=bool(answer), correct=correct)
 
@@ -115,8 +128,12 @@ def test_unused_image_token_outside_the_embedding_is_allowed():
     assert grammar_models._prompts(encoders, [ROW], 2) == {"sample": [0, 1]}
     for encoder in encoders:
         encoder.apply_chat_template.assert_called_once_with(
-            [{"role": "user", "content": "test"}], tokenize=True, add_generation_prompt=True,
-            date_string=grammar_models.DATE, return_dict=False)
+            [{"role": "user", "content": "test"}],
+            tokenize=True,
+            add_generation_prompt=True,
+            date_string=grammar_models.DATE,
+            return_dict=False,
+        )
 
 
 @pytest.mark.parametrize("ids", [[], [-1], [0, 2], [4]])

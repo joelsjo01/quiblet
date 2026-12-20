@@ -16,8 +16,13 @@ from quiblet.supervision import fingerprint
 def test_program_outcomes_are_not_host_failures(status):
     worker = {"status": status}
     assert not execution_failed(worker)
-    require_healthy_workers({"commands": [worker], "tests": [{"execution": worker}],
-                             "generations": [{"status": "generated", "finish_reason": "length"}]})
+    require_healthy_workers(
+        {
+            "commands": [worker],
+            "tests": [{"execution": worker}],
+            "generations": [{"status": "generated", "finish_reason": "length"}],
+        }
+    )
 
 
 def test_sandbox_denial_even_in_a_pipeline_but_not_ordinary_exit_71(tmp_path):
@@ -35,8 +40,12 @@ def test_sandbox_denial_even_in_a_pipeline_but_not_ordinary_exit_71(tmp_path):
 @pytest.mark.parametrize("status", ["sandbox_unavailable", "executor_error", "monitor_failed", "unknown"])
 def test_bad_command_aborts_before_next_teacher_turn(status):
     episode = Episode.__new__(Episode)
-    episode.record = {"phase": "developing", "commands": [{"status": status}, {"status": "ok"}],
-                      "tests": [], "generations": [{"status": "response_ready"}]}
+    episode.record = {
+        "phase": "developing",
+        "commands": [{"status": status}, {"status": "ok"}],
+        "tests": [],
+        "generations": [{"status": "response_ready"}],
+    }
     with pytest.raises(RuntimeError, match="Command worker"):
         episode.after_turn()
 
@@ -60,9 +69,14 @@ def test_invalid_public_test_executors_and_deadlines():
 
 @pytest.mark.parametrize("status", ["monitor_failed", "host_process_error", "memory_exceeded", "error", "ok"])
 def test_failed_benchmark_cannot_be_credited_as_an_action_error(tmp_path, status):
-    row = {"turn": 0, "protocol": str(tmp_path / "protocol-000.json"),
-           "actions": [{"action": "benchmark", "patch": "fix.safetensors"}],
-           "observations": [{"type": "action_error", "error": "ValueError: Public benchmark failed: worker exited"}]}
+    row = {
+        "turn": 0,
+        "protocol": str(tmp_path / "protocol-000.json"),
+        "actions": [{"action": "benchmark", "patch": "fix.safetensors"}],
+        "observations": [
+            {"type": "action_error", "error": "ValueError: Public benchmark failed: worker exited"}
+        ],
+    }
     record = {"commands": [], "tests": [], "generations": [], "turns": [row]}
     receipt = tmp_path / "benchmarks/0/result.process.json"
     receipt.parent.mkdir(parents=True)
@@ -74,13 +88,16 @@ def test_failed_benchmark_cannot_be_credited_as_an_action_error(tmp_path, status
     require_healthy_workers(record)
 
 
-@pytest.mark.parametrize(("problem", "invalid_input"), [
-    ("ids must contain unique question IDs from this public split", True),
-    ("No public verify questions for behavior 'unknown'", False),
-    ("Patch parameter shape differs: x", True),
-    ("Public baseline answers were not prepared for this case and split", False),
-    ("Changed research input: private/path", False),
-])
+@pytest.mark.parametrize(
+    ("problem", "invalid_input"),
+    [
+        ("ids must contain unique question IDs from this public split", True),
+        ("No public verify questions for behavior 'unknown'", False),
+        ("Patch parameter shape differs: x", True),
+        ("Public baseline answers were not prepared for this case and split", False),
+        ("Changed research input: private/path", False),
+    ],
+)
 def test_benchmark_receipt_credits_only_verified_input_errors(tmp_path, monkeypatch, problem, invalid_input):
     from quiblet import public_patch
 
@@ -101,10 +118,18 @@ def test_benchmark_receipt_credits_only_verified_input_errors(tmp_path, monkeypa
     assert error["invalid_input"] is invalid_input
     log = folder / "result.log"
     log.write_text("worker traceback")
-    gen.write(folder / "result.process.json", {"status": "error", "returncode": 1, "log": str(log),
-                                               "log_sha256": gen.sha(log)})
-    row = {"turn": 3, "protocol": str(tmp_path / "protocol-003.json"), "actions": [request],
-           "observations": [{"type": "action_error", "error": "ValueError: Public benchmark failed: " + error["message"]}]}
+    gen.write(
+        folder / "result.process.json",
+        {"status": "error", "returncode": 1, "log": str(log), "log_sha256": gen.sha(log)},
+    )
+    row = {
+        "turn": 3,
+        "protocol": str(tmp_path / "protocol-003.json"),
+        "actions": [request],
+        "observations": [
+            {"type": "action_error", "error": "ValueError: Public benchmark failed: " + error["message"]}
+        ],
+    }
     record = {"commands": [], "tests": [], "generations": [], "turns": [row]}
     if invalid_input:
         require_healthy_workers(record)
@@ -125,14 +150,36 @@ def test_branch_preserves_modes_empty_directories_and_independent_files(tmp_path
     case = {"id": "test"}
     config = tmp_path / "config.json"
     gen.write(config, {})
-    record = {"phase": "stopped", "termination": "turn_limit", "interruptions": [], "research": [],
-              "commands": [], "tests": [], "selection": None, "config_sha256": gen.sha(config),
-              "active_wall_seconds": 1., "learning": {"case_sha256": fingerprint(case), "actor": "student",
-                  "split": "train", "assisted": False, "start_turn": 0, "wall_seconds": 20,
-                  "arm_seed": 1, "deadline": 30},
-              "turns": [{"protocol": str(session / "protocol"), "generation": str(session / "generation"),
-                         "actions": [{"action": "scores"}]}],
-              "generations": [{"status": "response_ready", "finish_reason": "stop"}], "recoveries": []}
+    record = {
+        "phase": "stopped",
+        "termination": "turn_limit",
+        "interruptions": [],
+        "research": [],
+        "commands": [],
+        "tests": [],
+        "selection": None,
+        "config_sha256": gen.sha(config),
+        "active_wall_seconds": 1.0,
+        "learning": {
+            "case_sha256": fingerprint(case),
+            "actor": "student",
+            "split": "train",
+            "assisted": False,
+            "start_turn": 0,
+            "wall_seconds": 20,
+            "arm_seed": 1,
+            "deadline": 30,
+        },
+        "turns": [
+            {
+                "protocol": str(session / "protocol"),
+                "generation": str(session / "generation"),
+                "actions": [{"action": "scores"}],
+            }
+        ],
+        "generations": [{"status": "response_ready", "finish_reason": "stop"}],
+        "recoveries": [],
+    }
     gen.write(session / "session.json", record)
     # This unit isolates file restoration. test_study runs the full session audit.
     monkeypatch.setattr(branches, "verify_session", lambda p: gen.read(Path(p) / "session.json"))

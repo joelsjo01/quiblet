@@ -5,26 +5,28 @@ https://github.com/salesforce/WikiSQL and https://github.com/salesforce/WikiSQL/
 Only table cells come from WikiSQL. The four-row projection and question are local.
 SQuAD v1.1 train supplies excluded Wikipedia titles only (see reading_guard).
 """
+
 import hashlib
 import json
-from pathlib import Path
 import re
 import tarfile
+from pathlib import Path
 
 from tools import reading_guard
-
 
 WIKISQL_URL = "https://raw.githubusercontent.com/salesforce/WikiSQL/master/data.tar.bz2"
 WIKISQL_SHA256 = "755c728ab188e364575705c8641f3fafd86fb089cb8b08e8c03f01832aae0881"
 
 # Prior public WikiSQL JSON probes (evidence3 and evidence4). The leading
 # component is the collection phase. A page may occur in both phases.
-_PILOT_PAGES = frozenset("""
+_PILOT_PAGES = frozenset(
+    """
 101196 101336 106367 1004033 1013129 1028356 1046071 1046454 1081459
 10020178 10054296 10082596 10160447 10240125 10295819 10566855 10577579
 10581768 10716893 11094950 11148572 11206787 11207040 11222744 11236195
 11318462 11326124 11390711
-""".split())
+""".split()
+)
 _HEADER = re.compile(r"[A-Za-z][A-Za-z ]{1,20}")
 _LABEL = re.compile(r"[A-Za-z][A-Za-z ]{2,24}")
 _INTEGER = re.compile(r"[1-9][0-9]{0,4}")
@@ -61,8 +63,12 @@ def _projection(table):
             labels, numbers, cells = set(), set(), []
             for row in table["rows"]:
                 label, value = " ".join(str(row[i]).split()), str(row[j])
-                if (not _LABEL.fullmatch(label) or not _INTEGER.fullmatch(value)
-                        or label.casefold() in labels or value in numbers):
+                if (
+                    not _LABEL.fullmatch(label)
+                    or not _INTEGER.fullmatch(value)
+                    or label.casefold() in labels
+                    or value in numbers
+                ):
                     continue
                 labels.add(label.casefold())
                 numbers.add(value)
@@ -98,6 +104,15 @@ def rows(path: Path, squad: Path):
         label, number = cells[position]
         lines = [f"{key} | {field}", *(f"{name} | {value}" for name, value in cells)]
         lines.append(f'What is the {field} for "{label}"? Reply with only the integer.')
-        yield {"family": _key("page/" + page), "prompt": "\n".join(lines), "expected": number,
-               "source": {"dataset": "wikisql/train", "page_id": page, "table_id": table_id,
-                          "row": title, "position": position}}
+        yield {
+            "family": _key("page/" + page),
+            "prompt": "\n".join(lines),
+            "expected": number,
+            "source": {
+                "dataset": "wikisql/train",
+                "page_id": page,
+                "table_id": table_id,
+                "row": title,
+                "position": position,
+            },
+        }

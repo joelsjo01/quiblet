@@ -1,51 +1,20 @@
 """Execute the full queue with an offline tokenizer and deterministic student calls."""
+
+import platform
+import sys
 from copy import deepcopy
 from itertools import repeat
 from pathlib import Path
-import platform
-import sys
 from types import SimpleNamespace
 
 import pytest
 
+from learning_fixture import UNCHANGED
 from quiblet import harness, harness_plan, investigator as gen
 from quiblet.learning.rollout import Episode
+from quiblet_fixtures.harness import _student
+from quiblet_fixtures.student import call
 from tools import bonsai_results
-from learning_fixture import UNCHANGED
-from test_harness_diagnostics import _tokenizer
-from test_learning_screen import catalog
-from test_solo import call, generate
-
-
-@pytest.fixture
-def pilot(catalog, tmp_path, monkeypatch):
-    case = Path(catalog[0]["directory"])
-    with pytest.raises(ValueError, match="TactLM"):
-        harness_plan.opening_pilot(case)
-    monkeypatch.setattr(harness_plan, "TACTLM_ENDPOINTS", gen.read(case / "private.json")["models"])
-    plan = harness_plan.opening_pilot(case)
-    model = tmp_path / "actor"
-    _tokenizer(model)
-    monkeypatch.setattr(harness_plan, "MODEL", model)
-    monkeypatch.setattr(gen, "verify_model", lambda path, spec: gen.read(path / "quiblet-manifest.json"))
-    calls = []
-    monkeypatch.setattr(gen, "generate", _student(calls, repeat(call("stop"))))
-    return plan, tmp_path / "batch", calls
-
-
-def _student(calls, responses):
-    def simulated(protocol, model, kind, seed, output, interpreter, **options):
-        assert not options["learning"]["capture"] and not options["learning"]["policy"]["adapter"]
-        assert "research" not in {t["function"]["name"] for t in gen.read(protocol)["tools"]}
-        calls.append(options["sampling_seed"])
-        result = generate(protocol, model, kind, seed, output, interpreter, responses=responses, **options)
-        path = output / "request.json"
-        gen.write(path, {**gen.read(path), "learning": options["learning"]})
-        result.update(request_sha256=gen.sha(path), learning=options["learning"])
-        gen.write(output / "generation.json", result)
-        return result
-
-    return simulated
 
 
 def test_day_cli_runs_past_pilot_ceilings_with_only_public_frozen_feedback(pilot, monkeypatch):
@@ -78,7 +47,7 @@ def test_day_cli_runs_past_pilot_ceilings_with_only_public_frozen_feedback(pilot
     assert harness.status(root)["decisions"] == 8
     (root / "PAUSE").unlink()
     result = harness.resume(root)
-    row, = result["attempts"]
+    (row,) = result["attempts"]
     assert row["resume_count"] == 1 and len(calls) == 14
     assert result["comparisons"]["tactlm"]["vs_baseline"] == {}
     outcome = row["outcome"]
@@ -87,7 +56,7 @@ def test_day_cli_runs_past_pilot_ceilings_with_only_public_frozen_feedback(pilot
     assert not outcome["eligible_for_rl"] and not outcome["assisted"]
     assert outcome["paid_usd"] == outcome["paid_eur"] == 0
     assert all("turns_left" not in p.read_text() for p in Path(row["session"]).glob("protocol-*.json"))
-    start, = bonsai_results.analyze(root)["starts"]
+    (start,) = bonsai_results.analyze(root)["starts"]
     assert start["student_turns"] == 14 and start["termination"] == "model_stop"
     assert start["max_turns"] is None and start["wall_limit_seconds"] == 86400
 
@@ -95,22 +64,24 @@ def test_day_cli_runs_past_pilot_ceilings_with_only_public_frozen_feedback(pilot
 @pytest.mark.skipif(platform.system() != "Darwin", reason="Public strategy sandbox requires macOS")
 def test_day_uses_the_measured_snapshot_for_scores_selection_and_public_replay(pilot, monkeypatch):
     plan, root, calls = pilot
-    decisions = iter([
-        call("write", path="proposal.py", content=UNCHANGED),
-        call("test", strategy="proposal.py"),
-        call("write", path="proposal.py", content="raise AssertionError('unmeasured revision')"),
-        call("scores", test=0, split="verify"),
-        call("finish", test=0),
-    ])
+    decisions = iter(
+        [
+            call("write", path="proposal.py", content=UNCHANGED),
+            call("test", strategy="proposal.py"),
+            call("write", path="proposal.py", content="raise AssertionError('unmeasured revision')"),
+            call("scores", test=0, split="verify"),
+            call("finish", test=0),
+        ]
+    )
     monkeypatch.setattr(gen, "generate", _student(calls, decisions))
     monkeypatch.setattr(sys, "argv", ["harness", "day", plan["cases"][0]["directory"], str(root)])
     harness.main()
-    start, = bonsai_results.analyze(root)["starts"]
+    (start,) = bonsai_results.analyze(root)["starts"]
     assert len(calls) == 5 and start["replayed"] and start["status"] == "replayed"
     selected = start["selected"]
     assert selected["full"] and not selected["same_source_as_final"] and not selected["weights_changed"]
     session = gen.read(root / "attempt-000/session/session.json")
-    scores, = session["turns"][3]["observations"]
+    (scores,) = session["turns"][3]["observations"]
     assert scores["test"] == selected["test"] == 0 and scores["coverage"] == "full"
     assert scores["strategy_sha256"] == selected["source_sha256"]
     assert scores["patch_sha256"] == selected["patch_sha256"]
@@ -152,7 +123,9 @@ def test_time_only_is_restricted_to_autonomous_public_development(pilot, monkeyp
     with pytest.raises(ValueError, match="decision ceiling"):
         Episode.at_turn_limit(SimpleNamespace(record={"turns": []}), plan)
     for scope in ("independent", "healthy"):
-        monkeypatch.setattr(harness_plan.harness_assessment, "require_case", lambda _: (scope, None))
+        monkeypatch.setattr(
+            harness_plan.harness_assessment, "require_case", lambda _, scope=scope: (scope, None)
+        )
         with pytest.raises(ValueError, match="public development"):
             harness.register(dict(plan, assignment="neutral"), root)
     with pytest.raises(ValueError, match="neutral"):
@@ -187,8 +160,14 @@ def test_frozen_queue_counts_stops_balances_order_and_restarts(pilot):
     assert "read_page_characters" not in original
     assert r["configs"]["program_first"]["team"]["opening"] == "program_first"
     assert r["scopes"] == {"tactlm": "public"}
-    assert [j["arm"] for j in r["schedule"]] == ["current", "program_first", "program_first",
-                                                "current", "current", "program_first"]
+    assert [j["arm"] for j in r["schedule"]] == [
+        "current",
+        "program_first",
+        "program_first",
+        "current",
+        "current",
+        "program_first",
+    ]
     with pytest.raises(FileExistsError):
         harness.register(plan, root)
     (root / "PAUSE").touch()
@@ -250,8 +229,11 @@ def test_matching_openings_freezes_displayed_time_and_checks_controls(pilot, mon
 
 def test_controlled_forks_report_only_assisted_progress(pilot):
     plan, root, calls = pilot
-    plan.update(prefix=[{"action": "scores"}], seeds=[0], arms={"current": {}, "compact": {"memory": "compact"},
-                                                              "detailed": {"memory": "detailed"}})
+    plan.update(
+        prefix=[{"action": "scores"}],
+        seeds=[0],
+        arms={"current": {}, "compact": {"memory": "compact"}, "detailed": {"memory": "detailed"}},
+    )
     harness.register(plan, root)
     result = harness.resume(root)
     assert len(calls) == 3 and len(set(calls)) == 1
@@ -265,13 +247,20 @@ def test_controlled_forks_report_only_assisted_progress(pilot):
 
 def test_registration_rejects_mismatches_and_changed_config(pilot):
     plan, root, calls = pilot
-    for invalid in ({"max_turns": True}, {"wall_seconds": 0}, {"seeds": [1, 1]}, {"seeds": [True]},
-                    {"seeds": []}, {"arms": {"a": {}, "b": {"model": "other"}}},
-                    {"arms": {"a": {}, "A": {"memory": "compact"}}},
-                    {"arms": {"a": {}, "b": {"reasoning": "xhigh"}}},
-                    {"arms": {"a": {}, "b": {"reasoning": "low"}}},
-                    {"prefix": [{"action": "stop"}]}, {"assignment": "unknown"},
-                    {"cases": [dict(plan["cases"][0], split="final")]}):
+    for invalid in (
+        {"max_turns": True},
+        {"wall_seconds": 0},
+        {"seeds": [1, 1]},
+        {"seeds": [True]},
+        {"seeds": []},
+        {"arms": {"a": {}, "b": {"model": "other"}}},
+        {"arms": {"a": {}, "A": {"memory": "compact"}}},
+        {"arms": {"a": {}, "b": {"reasoning": "xhigh"}}},
+        {"arms": {"a": {}, "b": {"reasoning": "low"}}},
+        {"prefix": [{"action": "stop"}]},
+        {"assignment": "unknown"},
+        {"cases": [dict(plan["cases"][0], split="final")]},
+    ):
         with pytest.raises(ValueError):
             harness.register({**deepcopy(plan), **invalid}, root)
     harness.register(plan, root)
@@ -305,21 +294,25 @@ def test_pause_after_a_decision_resumes_only_remaining_turns(pilot, monkeypatch)
 
 
 def test_continuation_metadata_cannot_change_assistance_or_memory(pilot):
-    plan, root, calls = pilot
+    plan, root, _ = pilot
     plan.update(prefix=[{"action": "scores"}], seeds=[0], arms={"compact": {"memory": "compact"}})
     registered = harness.register(plan, root)
     result = harness.resume(root)
     record = gen.read(Path(result["attempts"][0]["session"]) / "session.json")
     record["harness_diagnostic"]["test_memory"] = "detailed"
     with pytest.raises(ValueError, match="treatment"):
-        harness._check_start(record, registered, registered["schedule"][0], record["learning"],
-                             root / "arm-compact.json")
+        harness._check_start(
+            record, registered, registered["schedule"][0], record["learning"], root / "arm-compact.json"
+        )
 
 
 def test_registered_decision_ceilings_change_the_prompt_and_stop_the_actor(pilot, monkeypatch):
     plan, root, calls = pilot
-    plan.update(seeds=[42], max_turns=2, arms={"workspace": {"opening": "workspace"},
-                                               "short": {"opening": "workspace", "max_turns": 1}})
+    plan.update(
+        seeds=[42],
+        max_turns=2,
+        arms={"workspace": {"opening": "workspace"}, "short": {"opening": "workspace", "max_turns": 1}},
+    )
 
     monkeypatch.setattr(gen, "generate", _student(calls, repeat(call("scores"))))
     registered = harness.register(plan, root)

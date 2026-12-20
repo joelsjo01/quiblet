@@ -4,14 +4,14 @@ The instruction and seven labels follow the MIT-licensed slm-agents trace locali
 https://github.com/IshaanAyaan/slm-agents/blob/d0fd7bff420c2f2f0446599ca2b169cc4f03b06a/slm_harness/subroutines/trace_localizer.py
 Frames are rendered examples, not evidence that executing the code yields the exception.
 """
-from collections import Counter
-from itertools import product
+
 import json
 import random
+from collections import Counter
+from itertools import product
 
 from quiblet.screen_protocol import public_splits
 from tools import path_questions as paths
-
 
 PINS = paths.PINS.with_name("smollm2_trace.json")
 PACK = "trace"
@@ -24,11 +24,13 @@ _LOCATE = (
     "classify the failure.\n"
     "Categories: null_attribute, missing_key, type_mismatch, bad_index, bad_value, "
     "import_error, arithmetic.\n"
-    'Reply with ONLY strict JSON: '
+    "Reply with ONLY strict JSON: "
     '{"path": "<project-relative file>", "line": <int>, "category": "<category>"}'
 )
-_COPY = ("Copy this JSON record exactly. Preserve all fields, values and types, including quoted numbers. "
-         "Return only JSON.\n")
+_COPY = (
+    "Copy this JSON record exactly. Preserve all fields, values and types, including quoted numbers. "
+    "Return only JSON.\n"
+)
 _ERRORS = {
     "AttributeError": ("null_attribute", "'NoneType' object has no attribute 'decode'"),
     "KeyError": ("missing_key", "'status'"),
@@ -69,7 +71,9 @@ def _trace(rng, project, frames, exc, root, tail):
     lines = [_LOCATE, "", f"Project root prefix: {root}", "", "Traceback (most recent call last):"]
     # Each project frame calls the function in the following frame.
     calls = [(root + path, n, function) for path, n, function in frames]
-    for (path, number, function), callee in zip(calls, [f for _, _, f in calls[1:]] + [libraries[0][2]], strict=True):
+    for (path, number, function), callee in zip(
+        calls, [f for _, _, f in calls[1:]] + [libraries[0][2]], strict=True
+    ):
         lines.extend([f'  File "{path}", line {number}, in {function}', f"    return {callee}(payload)"])
     for path, number, function, code in libraries:
         lines.extend([f'  File "/usr/lib/python3.12/{path}", line {number}, in {function}', "    " + code])
@@ -134,13 +138,19 @@ def panels():
     for panel, rows in data.items():
         for split, sizes in (("development", SIZES), ("heldout", RESERVE)):
             slots = paths._slots(panel, split, pack=PACK, seed=SEED)
-            group = [dict(family=next(slots), task=task) for task, count in sizes.items() for _ in range(count)]
-            assignments = public_splits([dict(r, family=PACK + "/" + r["family"], split=split) for r in group])
-            for part in (("fit", "verify") if assignments else ("heldout",)):
+            group = [
+                dict(family=next(slots), task=task) for task, count in sizes.items() for _ in range(count)
+            ]
+            assignments = public_splits(
+                [dict(r, family=PACK + "/" + r["family"], split=split) for r in group]
+            )
+            for part in ("fit", "verify") if assignments else ("heldout",):
                 selected = [r for r in group if assignments.get(PACK + "/" + r["family"], "heldout") == part]
                 counts = Counter(r["task"] for r in selected)
-                items = [*_records(rng, projects, numbers, counts, part),
-                         *_arithmetic(rng, operands, counts["arithmetic"])]
+                items = [
+                    *_records(rng, projects, numbers, counts, part),
+                    *_arithmetic(rng, operands, counts["arithmetic"]),
+                ]
                 for row, (task, prompt, target, source) in zip(selected, items, strict=True):
                     if row["task"] != task:
                         raise ValueError("Unexpected trace task assignment")

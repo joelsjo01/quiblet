@@ -6,19 +6,72 @@ build-backend = "setuptools.build_meta"
 name = "quiblet"
 version = "0.1.0"
 description = "Executable investigations of neural-model update regressions"
-requires-python = ">=3.11"
+requires-python = ">=3.12"
 dependencies = [
   "torch==2.15.0", "transformers==5.22.2", "numpy==2.5.4",
   "safetensors==0.8.0", "packaging==26.3", "resolvelib==1.2.1",
   "scipy==1.18.1", "scikit-learn==1.9.1",
-  "jsonschema==4.26.0",
+  "jsonschema==4.26.0", "referencing==0.37.0",
+  "filelock==4.2.10", "huggingface_hub==2.4.0", "tokenizers==0.23.3",
 ]
 
 [project.optional-dependencies]
-test = ["pytest==9.2.0"]
+test = ["pytest==9.2.0", "Jinja2==3.1.6"]
+quality = ["ruff==0.14.10"]
 
 [tool.setuptools.packages.find]
 include = ["quiblet*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+addopts = "--strict-markers --strict-config"
+
+[tool.ruff]
+line-length = 110
+src = [".", "tests"]
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I", "B", "PLE", "RUF012", "RUF043", "RUF059", "RUF100"]
+
+[tool.ruff.lint.isort]
+combine-as-imports = true
+
+# These are byte-pinned evaluator, benchmark and demonstration sources. Changing
+# them changes registered inputs. Keep the exceptions local to historical files.
+# In prepare_public_report the callback runs synchronously before 'del case'.
+[tool.ruff.lint.per-file-ignores]
+"quiblet/benchmark.py" = ["I001"]
+"quiblet/causal_answers.py" = ["I001", "B905", "E721"]
+"quiblet/causal_case.py" = ["I001", "B023"]
+"quiblet/causal_evaluation.py" = ["I001", "B023", "B904", "B905", "F821"]
+"quiblet/causal_lab.py" = ["I001"]
+"quiblet/checkpoint_screen.py" = ["I001", "B905"]
+"quiblet/learning/comparison.py" = ["I001"]
+"quiblet/screen_protocol.py" = ["I001"]
+"tools/grade_boxes.py" = ["I001"]
+"tools/grade_expansion.py" = ["I001", "B905"]
+"tools/grade_grammar.py" = ["I001"]
+"tools/grade_orders.py" = ["I001"]
+"tools/grade_records.py" = ["I001"]
+"tools/grade_trace.py" = ["I001"]
+"tools/content_grade.py" = ["I001", "B905"]
+"tools/diversity_programs/align.py" = ["I001", "B023"]
+"tools/diversity_programs/margin.py" = ["I001", "B905"]
+"tools/diversity_programs/rows.py" = ["I001"]
+"tools/diversity_programs/spectral.py" = ["I001"]
+"tools/repair_programs/columns.py" = ["I001"]
+"tools/repair_programs/contrast.py" = ["I001", "B905"]
+"tools/repair_programs/depth.py" = ["I001"]
+"tools/repair_programs/residual.py" = ["I001", "B905"]
+"tools/repair_programs/sparse.py" = ["I001"]
+
+[tool.ruff.format]
+exclude = [
+  "quiblet/benchmark.py", "quiblet/causal_answers.py", "quiblet/causal_case.py",
+  "quiblet/causal_evaluation.py", "quiblet/causal_lab.py", "quiblet/research_case.py",
+  "quiblet/checkpoint_screen.py", "quiblet/screen_engine.py", "quiblet/screen_protocol.py",
+  "quiblet/learning/comparison.py",
+  "tools/repair_programs/{attention,columns,contrast,depth,residual,sparse}.py",
+  "tools/diversity_programs/{align,margin,rows,spectral}.py",
+  "tools/grade_{boxes,expansion,grammar,orders,records,trace}.py", "tools/content_grade.py",
+]

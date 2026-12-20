@@ -9,21 +9,21 @@ import copy
 import hashlib
 import json
 import os
-from pathlib import Path
 import re
 import stat
 import tempfile
+from pathlib import Path
 
 from .research_investigator import MAX_PAGE_CHARACTERS
-
 
 _ARTIFACT_ID = re.compile(r"art_[0-9a-f]{64}\Z")
 _MODEL_NOTES = {"memory", "note", "summary", "memory_note", "working_summary", "handoff"}
 
 
 def _canonical(value):
-    return json.dumps(value, ensure_ascii=False, sort_keys=True,
-                      separators=(",", ":"), allow_nan=False).encode("utf-8")
+    return json.dumps(
+        value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False
+    ).encode("utf-8")
 
 
 def _sha(value):
@@ -61,7 +61,8 @@ class ArtifactStore:
     def _load(self, artifact_id):
         path = self._path(artifact_id)
         try:
-            descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+            # Opening a FIFO for a regularity check must not block supervision.
+            descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
         except OSError as error:
             raise ValueError(f"Artifact unavailable: {artifact_id}") from error
         with os.fdopen(descriptor, "rb") as stream:
@@ -74,11 +75,13 @@ class ArtifactStore:
                     raise ValueError("Invalid artifact envelope")
                 identity = {key: value for key, value in metadata.items() if key != "id"}
                 encoded = content.encode("utf-8")
-                if (set(envelope) != {"artifact", "content"}
-                        or metadata["id"] != artifact_id
-                        or "art_" + _sha(_canonical(identity)) != artifact_id
-                        or metadata["sha256"] != _sha(encoded)
-                        or metadata["bytes"] != len(encoded)):
+                if (
+                    set(envelope) != {"artifact", "content"}
+                    or metadata["id"] != artifact_id
+                    or "art_" + _sha(_canonical(identity)) != artifact_id
+                    or metadata["sha256"] != _sha(encoded)
+                    or metadata["bytes"] != len(encoded)
+                ):
                     raise ValueError("Artifact integrity mismatch")
             except (KeyError, TypeError, UnicodeError, json.JSONDecodeError) as error:
                 raise ValueError("Invalid artifact envelope") from error
@@ -94,9 +97,15 @@ class ArtifactStore:
         else:
             content, format_name = _canonical(value).decode("utf-8"), "json"
         encoded = content.encode("utf-8")
-        metadata = {"sha256": _sha(encoded), "kind": kind, "producer": producer,
-                    "description": description, "bytes": len(encoded), "format": format_name,
-                    "authoritative": False}
+        metadata = {
+            "sha256": _sha(encoded),
+            "kind": kind,
+            "producer": producer,
+            "description": description,
+            "bytes": len(encoded),
+            "format": format_name,
+            "authoritative": False,
+        }
         if kind in _MODEL_NOTES:
             metadata["model_authored"] = True
         artifact_id = "art_" + _sha(_canonical(metadata))
@@ -114,10 +123,10 @@ class ArtifactStore:
                 os.fsync(stream.fileno())
             try:
                 os.link(temporary, destination)
-            except FileExistsError:
+            except FileExistsError as error:
                 existing, existing_content = self._load(artifact_id)
                 if existing != metadata or existing_content != content:
-                    raise ValueError("Existing artifact differs from publication")
+                    raise ValueError("Existing artifact differs from publication") from error
         finally:
             if temporary is not None:
                 temporary.unlink(missing_ok=True)
@@ -130,9 +139,13 @@ class ArtifactStore:
         length = min(length, MAX_PAGE_CHARACTERS)
         metadata, content = self._load(artifact_id)
         end = min(len(content), offset + length)
-        return {"artifact": metadata, "content": content[offset:end], "offset": offset,
-                "next_offset": end if end < len(content) else None,
-                "complete": end >= len(content)}
+        return {
+            "artifact": metadata,
+            "content": content[offset:end],
+            "offset": offset,
+            "next_offset": end if end < len(content) else None,
+            "complete": end >= len(content),
+        }
 
     def index(self, query="", offset=0, limit=20):
         """Search literal metadata/content and page deterministic ID order."""
@@ -147,8 +160,12 @@ class ArtifactStore:
             if not needle or needle in (_canonical(metadata).decode("utf-8") + "\n" + content).casefold():
                 matches.append(metadata)
         end = min(len(matches), offset + limit)
-        return {"artifacts": matches[offset:end], "offset": offset,
-                "next_offset": end if end < len(matches) else None, "total": len(matches)}
+        return {
+            "artifacts": matches[offset:end],
+            "offset": offset,
+            "next_offset": end if end < len(matches) else None,
+            "total": len(matches),
+        }
 
     def validate_refs(self, refs):
         """Resolve IDs or published metadata, rejecting stale supplied metadata."""
@@ -158,7 +175,9 @@ class ArtifactStore:
         for reference in refs:
             artifact_id = reference.get("id") if isinstance(reference, dict) else reference
             metadata, _ = self._load(artifact_id)
-            if isinstance(reference, dict) and any(metadata.get(key) != value for key, value in reference.items()):
+            if isinstance(reference, dict) and any(
+                metadata.get(key) != value for key, value in reference.items()
+            ):
                 raise ValueError("Artifact reference metadata mismatch")
             result.append(metadata)
         return result
@@ -170,15 +189,23 @@ def _complete_messages(messages):
     pending, seen = set(), set()
     previous = None
     for message in messages:
-        if (not isinstance(message, dict) or message.get("role") not in {"system", "user", "assistant", "tool"}
-                or not isinstance(message.get("content"), str)):
+        if (
+            not isinstance(message, dict)
+            or message.get("role") not in {"system", "user", "assistant", "tool"}
+            or not isinstance(message.get("content"), str)
+        ):
             raise ValueError("Expected textual messages with known roles")
         role = message["role"]
         if role == "tool":
             call_id = message.get("tool_call_id")
             if call_id in pending:
                 pending.remove(call_id)
-            elif call_id is None and previous is not None and previous["role"] == "assistant" and not previous.get("tool_calls"):
+            elif (
+                call_id is None
+                and previous is not None
+                and previous["role"] == "assistant"
+                and not previous.get("tool_calls")
+            ):
                 pass  # Existing native parser reports malformed calls as an unbound tool response.
             else:
                 raise ValueError("Orphan or duplicate tool result in exchange")
@@ -201,17 +228,20 @@ def _complete_messages(messages):
 
 def token_ids_sha256(token_ids):
     """Canonical integer-list hash, also usable to check worker prompt parity."""
-    if not isinstance(token_ids, (list, tuple)) or any(type(token) is not int or token < 0 for token in token_ids):
+    if not isinstance(token_ids, (list, tuple)) or any(
+        type(token) is not int or token < 0 for token in token_ids
+    ):
         raise ValueError("Encoder must return a sequence of nonnegative integer token IDs")
     return _sha(_canonical(list(token_ids)))
 
 
 def compact_briefing_refs(briefing):
     """Keep the recall key for each recent event; the archive carries its full receipt."""
-    briefing["activity"] = [{**event, "artifact": event["artifact"]["id"]}
-                            for event in briefing["activity"]]
+    briefing["activity"] = [{**event, "artifact": event["artifact"]["id"]} for event in briefing["activity"]]
     index = briefing["public_artifact_index_page"]
-    index["recent_exchanges"] = [{"id": ref["id"], "description": ref["description"]} for ref in index["recent_exchanges"]]
+    index["recent_exchanges"] = [
+        {"id": ref["id"], "description": ref["description"]} for ref in index["recent_exchanges"]
+    ]
 
 
 def excerpt_tool_pages(exchange):
@@ -230,7 +260,10 @@ def excerpt_tool_pages(exchange):
             continue
         changed = False
         research = observation.get("untrusted_source_material", {})
-        pages = [observation, *(observation.get(k) for k in ("stdout", "stderr", "stdout_tail", "stderr_tail"))]
+        pages = [
+            observation,
+            *(observation.get(k) for k in ("stdout", "stderr", "stdout_tail", "stderr_tail")),
+        ]
         if isinstance(research, dict):
             pages.extend(research.get("sources", []))
         for page in pages:
@@ -243,8 +276,9 @@ def excerpt_tool_pages(exchange):
             if len(value) <= 1200:
                 continue
             del page[key]
-            page.update(excerpt_start=value[:600], excerpt_end=value[-600:],
-                        omitted_characters=len(value) - 1200)
+            page.update(
+                excerpt_start=value[:600], excerpt_end=value[-600:], omitted_characters=len(value) - 1200
+            )
             changed = True
         if changed:
             observation["retrieve_full_observation"] = reference["id"]
@@ -253,8 +287,11 @@ def excerpt_tool_pages(exchange):
 
 def _archived_exchange(exchange):
     """Leave a host receipt when even the most recent action and reply cannot fit."""
-    receipt = {"type": "archived_exchange", "recall_exchange": exchange["id"],
-               "message": "The preceding turn exceeded the available context. Use recall with its ID to read the exact exchange."}
+    receipt = {
+        "type": "archived_exchange",
+        "recall_exchange": exchange["id"],
+        "message": "The preceding turn exceeded the available context. Use recall with its ID to read the exact exchange.",
+    }
     tools = []
     for message in exchange["messages"]:
         if message["role"] != "tool":
@@ -279,8 +316,11 @@ def _archived_exchange(exchange):
                 row["status"] = research.get("status")
                 row["sources"] = len(research.get("sources", []))
             if isinstance(observation.get("development"), dict):
-                row["scores"] = {split: result["totals"] for split, result in
-                                 observation["development"].get("scores", {}).items() if "totals" in result}
+                row["scores"] = {
+                    split: result["totals"]
+                    for split, result in observation["development"].get("scores", {}).items()
+                    if "totals" in result
+                }
         tools.append(row)
     return receipt, tools
 
@@ -292,8 +332,11 @@ def _memory_boundary(exchange):
             notice = json.loads(messages[-1]["content"])
         except ValueError:
             return False
-        return (isinstance(notice, dict) and notice.get("type") == "generation_not_executed"
-                and notice.get("memory_boundary") is True)
+        return (
+            isinstance(notice, dict)
+            and notice.get("type") == "generation_not_executed"
+            and notice.get("memory_boundary") is True
+        )
     return False
 
 
@@ -321,12 +364,19 @@ def _display(exchange, form):
             if not exchange.get("keep_reasoning") or form == "excerpt":
                 message.pop("reasoning_content", None)
         if update and message["role"] == "tool":
-            compact_result(message, repeated=tool_index in exchange["repeated_reads"],
-                           workspace=exchange.get("workspace", False))
+            compact_result(
+                message,
+                repeated=tool_index in exchange["repeated_reads"],
+                workspace=exchange.get("workspace", False),
+            )
             tool_index += 1
     if update:
-        messages.append({"role": "user", "content": "Host update " + json.dumps(
-            update, separators=(",", ":"), ensure_ascii=False)})
+        messages.append(
+            {
+                "role": "user",
+                "content": "Host update " + json.dumps(update, separators=(",", ":"), ensure_ascii=False),
+            }
+        )
     return messages
 
 
@@ -338,7 +388,7 @@ def segment_projection(pinned, exchanges, start, forms, *, encode, max_prompt_to
     visible = exchanges[start:]
     # A device boundary invalidates prior working context even when there is room.
     # On rebuild the boundary itself is retained as the first visible exchange.
-    if any(_memory_boundary(unit) for unit in visible[(1 if forms else 0):]):
+    if any(_memory_boundary(unit) for unit in visible[(1 if forms else 0) :]):
         return None
     messages = list(pinned)
     for index, unit in enumerate(visible):
@@ -346,11 +396,15 @@ def segment_projection(pinned, exchanges, start, forms, *, encode, max_prompt_to
     tokens = encode(messages)
     if len(tokens) > max_prompt_tokens:
         return None
-    receipt = {"method": "append_until_rebuild", "max_prompt_tokens": max_prompt_tokens,
-               "projected_prompt_tokens": len(tokens), "prompt_tokens_sha256": token_ids_sha256(tokens),
-               "messages_sha256": _sha(_canonical(messages)),
-               "omitted_exchange_ids": [u["id"] for u in exchanges[:start]],
-               "retained_exchange_ids": [u["id"] for u in visible]}
+    receipt = {
+        "method": "append_until_rebuild",
+        "max_prompt_tokens": max_prompt_tokens,
+        "projected_prompt_tokens": len(tokens),
+        "prompt_tokens_sha256": token_ids_sha256(tokens),
+        "messages_sha256": _sha(_canonical(messages)),
+        "omitted_exchange_ids": [u["id"] for u in exchanges[:start]],
+        "retained_exchange_ids": [u["id"] for u in visible],
+    }
     return messages, receipt
 
 
@@ -366,8 +420,11 @@ def rebuild_context(pinned, exchanges, *, encode, max_prompt_tokens, rebuild_pro
     groups, forms = [], []
     if exchanges:
         latest = exchanges[-1]
-        forms_to_try = (("full", "focused", "excerpt", "receipt", "reference")
-                        if latest.get("keep_reasoning") else ("full", "excerpt", "receipt", "reference"))
+        forms_to_try = (
+            ("full", "focused", "excerpt", "receipt", "reference")
+            if latest.get("keep_reasoning")
+            else ("full", "excerpt", "receipt", "reference")
+        )
         for form in forms_to_try:
             group = _display(latest, form)
             if len(encode(pinned + group)) <= max_prompt_tokens:
@@ -397,101 +454,23 @@ def rebuild_context(pinned, exchanges, *, encode, max_prompt_tokens, rebuild_pro
                         continue
                     groups[index] = full
                 forms[index] = "full"
-    projection = segment_projection(pinned, exchanges, len(exchanges) - len(forms), forms,
-                                    encode=encode, max_prompt_tokens=max_prompt_tokens)
+    projection = segment_projection(
+        pinned,
+        exchanges,
+        len(exchanges) - len(forms),
+        forms,
+        encode=encode,
+        max_prompt_tokens=max_prompt_tokens,
+    )
     if projection is None:
         raise ValueError("Rebuilt context exceeds the working window")
     return forms, projection
 
 
-def project_context(pinned_messages, exchanges, *, encode, max_prompt_tokens, compact_workspace=False):
-    """Keep pinned input and the newest contiguous suffix of complete exchanges.
-
-    exchanges is [{"id": str, "messages": [...]}, ...], oldest first. No summary
-    is invented and no original is mutated. The host stores originals and uses
-    the receipt to expose omitted evidence through artifact retrieval.
-    """
-    _bounded_integer(max_prompt_tokens, "max_prompt_tokens", 1)
-    pinned = copy.deepcopy(pinned_messages)
-    units = copy.deepcopy(exchanges)
-    _complete_messages(pinned)
-    if not isinstance(units, list):
-        raise ValueError("exchanges must be a list")
-    ids = []
-    boundary = 0
-    for index, exchange in enumerate(units):
-        if not isinstance(exchange, dict) or not isinstance(exchange.get("id"), str) or not exchange["id"]:
-            raise ValueError("Each exchange requires an ID")
-        if exchange["id"] in ids:
-            raise ValueError("Exchange IDs must be distinct")
-        ids.append(exchange["id"])
-        _complete_messages(exchange.get("messages"))
-        if compact_workspace:
-            messages = exchange["messages"]
-            for message in messages:
-                if message["role"] == "assistant":
-                    message.pop("reasoning_content", None)
-            if _memory_boundary(exchange):
-                boundary = index
-
-    def encoded(messages):
-        tokens = encode(copy.deepcopy(messages))
-        if not isinstance(tokens, (tuple, list)) or any(type(t) is not int or t < 0 for t in tokens):
-            raise ValueError("Encoder must return a sequence of nonnegative integer token IDs")
-        return tokens
-
-    pinned_tokens = encoded(pinned)
-    if len(pinned_tokens) > max_prompt_tokens:
-        raise ValueError(f"Pinned context requires {len(pinned_tokens)} tokens, exceeding {max_prompt_tokens}")
-    full = pinned + [message for exchange in units for message in exchange["messages"]]
-    full_tokens = encoded(full) if units else pinned_tokens
-    projected, projected_tokens, removed = full, full_tokens, 0
-    archived_exchange_id = None
-    if boundary:
-        removed = boundary
-        projected = pinned + [message for unit in units[removed:] for message in unit["messages"]]
-        projected_tokens = encoded(projected)
-    if compact_workspace and len(projected_tokens) > max_prompt_tokens and units:
-        # Preserve recent evidence verbatim when it fits. Under pressure, give
-        # even a very large new tool result a chance to reach the next turn.
-        for unit in units[boundary:-1]:
-            excerpt_tool_pages(unit)
-        last = units[-1]
-        if len(encoded(pinned + last["messages"])) > max_prompt_tokens:
-            excerpt_tool_pages(last)
-            if len(encoded(pinned + last["messages"])) > max_prompt_tokens:
-                receipt, results = _archived_exchange(last)
-                # A large write or group of calls can itself exceed the window.
-                # Keep an exact archive reference even if individual result receipts cannot fit.
-                for summary in ({**receipt, "results": results}, receipt):
-                    notice = [{"role": "user", "content": json.dumps(summary, ensure_ascii=False)}]
-                    if len(encoded(pinned + notice)) <= max_prompt_tokens:
-                        last["messages"] = notice
-                        archived_exchange_id = last["id"]
-                        break
-        projected = pinned + [message for unit in units[boundary:] for message in unit["messages"]]
-        projected_tokens = encoded(projected)
-    while len(projected_tokens) > max_prompt_tokens:
-        removed += 1
-        projected = pinned + [message for exchange in units[removed:] for message in exchange["messages"]]
-        projected_tokens = encoded(projected)
-    receipt = {"method": "pinned_plus_complete_recent_exchanges", "max_prompt_tokens": max_prompt_tokens,
-               "pinned_prompt_tokens": len(pinned_tokens), "full_prompt_tokens": len(full_tokens),
-               "projected_prompt_tokens": len(projected_tokens),
-               "retained_exchange_ids": ids[removed:], "omitted_exchange_ids": ids[:removed],
-               "full_prompt_tokens_sha256": token_ids_sha256(full_tokens),
-               "prompt_tokens_sha256": token_ids_sha256(projected_tokens),
-               "messages_sha256": _sha(_canonical(projected))}
-    if compact_workspace:
-        receipt["method"] = "completed_actions_and_results_since_memory_boundary"
-    if archived_exchange_id is not None:
-        receipt["archived_exchange_id"] = archived_exchange_id
-    return projected, receipt
-
-
 def load_encoder(model_directory, config, tools):
     """Load only local tokenizer files and mirror the Qwen generation protocol."""
     from transformers import AutoTokenizer
+
     from . import investigator as gen
 
     protocol = {"config": copy.deepcopy(config)}
@@ -500,9 +479,17 @@ def load_encoder(model_directory, config, tools):
         protocol["tools_sha256"] = _sha(_canonical(protocol["tools"]))
     options = gen.template_options(protocol, "qwen")
     options["return_dict"] = False  # MLX TokenizerWrapper returns IDs, not BatchEncoding.
-    tokenizer_options = {"fix_mistral_regex": False} if config.get("models", {}).get("qwen", {}).get("loader") == "bonsai_text" else {}
-    tokenizer = AutoTokenizer.from_pretrained(str(Path(model_directory).resolve()),
-                                              local_files_only=True, trust_remote_code=False, **tokenizer_options)
+    tokenizer_options = (
+        {"fix_mistral_regex": False}
+        if config.get("models", {}).get("qwen", {}).get("loader") == "bonsai_text"
+        else {}
+    )
+    tokenizer = AutoTokenizer.from_pretrained(
+        str(Path(model_directory).resolve()),
+        local_files_only=True,
+        trust_remote_code=False,
+        **tokenizer_options,
+    )
 
     def encode(messages):
         return tokenizer.apply_chat_template(messages, **copy.deepcopy(options))

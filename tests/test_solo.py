@@ -1,58 +1,32 @@
 """Only generation is scripted. The real executor, Inspect grader and checker run on tiny target weights."""
-from functools import partial
+
 import json
-from pathlib import Path
 import platform
 import sys
+from functools import partial
+from pathlib import Path
 
 import pytest
 from transformers import AutoTokenizer
 
-from quiblet import causal_case, investigator as gen, overnight, research_evaluation, team_audit, team_investigator
+from quiblet import (
+    causal_case,
+    investigator as gen,
+    overnight,
+    research_evaluation,
+    team_audit,
+    team_investigator,
+)
 from quiblet.benchmark import INSPECT_PYTHON
 from quiblet.cases import write_json
-from test_causal_evaluation import prepared, released_checkpoint, suite_data
+from quiblet_fixtures.checkpoints import released_checkpoint, suite_data
+from quiblet_fixtures.student import call, generate
 
 
-def call(tool, **arguments):
-    params = "".join(f"<parameter={key}>\n{value}\n</parameter>\n" for key, value in arguments.items())
-    return f"<tool_call>\n<function={tool}>\n{params}</function>\n</tool_call>"
-
-
-def generate(protocol_path, model, kind, seed, output, interpreter, *, responses, **options):
-    protocol = gen.read(protocol_path)
-    supplied = next(responses)
-    supplied = {"final": supplied} if isinstance(supplied, str) else dict(supplied)
-    final, reasoning = supplied.pop("final", ""), supplied.pop("reasoning", "Fixture reasoning.\n")
-    output.mkdir()
-    request = {"protocol": protocol, "protocol_sha256": gen.sha(protocol_path),
-               "generator_sha256": gen.sha(gen.__file__), "kind": kind, "seed": seed,
-               "model_directory": str(model), "model_manifest": gen.read(model / "quiblet-manifest.json"),
-               "model_manifest_sha256": gen.sha(model / "quiblet-manifest.json"),
-               "sampling_seed": options.get("sampling_seed", seed)}
-    gen.write(output / "request.json", request)
-    raw = reasoning + "</think>\n" + final + "<|im_end|>"
-    final, reasoning = gen.extract_native_response(raw, "stop", True,
-                                                   reasoning_format=protocol["config"].get("reasoning_format"))
-    for filename, text in (("raw-response.txt", raw), ("final-response.txt", final),
-                           ("reasoning-response.txt", reasoning)):
-        (output / filename).write_text(text)
-    tokens = team_investigator.load_encoder(model, protocol["config"], protocol["tools"])(protocol["messages"])
-    gen.write(output / "prompt-tokens.json", tokens)
-    result = {"status": "response_ready", "finish_reason": "stop", "final_response": final,
-              "reasoning_content": reasoning, "request_sha256": gen.sha(output / "request.json"),
-              "raw_sha256": gen.sha(output / "raw-response.txt"),
-              "final_response_sha256": gen.sha(output / "final-response.txt"),
-              "reasoning_sha256": gen.sha(output / "reasoning-response.txt"),
-              "recorded_generation_tokens": 17, "total_seconds": .25, "paid_usd": 0}
-    result["prompt_tokens_sha256"] = gen.sha(output / "prompt-tokens.json")
-    result.update(supplied)
-    gen.write(output / "generation.json", result)
-    return result
-
-
-@pytest.mark.skipif(platform.system() != "Darwin" or not INSPECT_PYTHON.is_file(),
-                    reason="The production workspace requires macOS and Inspect")
+@pytest.mark.skipif(
+    platform.system() != "Darwin" or not INSPECT_PYTHON.is_file(),
+    reason="The production workspace requires macOS and Inspect",
+)
 def test_solo_submission_from_first_prompt_to_private_replay(prepared, tmp_path, monkeypatch):
     for directory in causal_case.case_paths(prepared).values():
         causal_case.qualify_case(Path(directory) / "private.json")
@@ -84,15 +58,23 @@ def investigate(case_dir, output_dir):
     patch = Path(output_dir) / "patch.safetensors"
     return case.save_patch(patch, [name])
 """
-    calls = iter([
-        call("terminal", command="ls -A"),
-        call("write", path="strategy.py", content=strategy),
-        {"status": "generated", "finish_reason": "length", "termination_detail": "device_context_exhausted",
-         "final": call("python", code="raise ValueError('unfinished')"), "final_response": ""},
-        *([call("guide", name="workspace")] * 3),
-        call("test", strategy="strategy.py"),
-        call("scores", view="losses", limit=1),
-        call("python", code="""import json
+    calls = iter(
+        [
+            call("terminal", command="ls -A"),
+            call("write", path="strategy.py", content=strategy),
+            {
+                "status": "generated",
+                "finish_reason": "length",
+                "termination_detail": "device_context_exhausted",
+                "final": call("python", code="raise ValueError('unfinished')"),
+                "final_response": "",
+            },
+            *([call("guide", name="workspace")] * 3),
+            call("test", strategy="strategy.py"),
+            call("scores", view="losses", limit=1),
+            call(
+                "python",
+                code="""import json
 from safetensors.torch import save_file
 from lab import ResearchCase
 rows = json.loads((SCORES_DIR / 'fit.json').read_text())
@@ -106,21 +88,29 @@ else:
 case = ResearchCase(CASE_DIR)
 weight = case.weight('lm_head.weight')
 weight[:, 1].copy_(case.weight('lm_head.weight', 'reference')[:, 1])
-save_file({'lm_head.weight': weight}, 'repair.safetensors')"""),
-        call("benchmark", patch="workspace:repair.safetensors", split="verify",
-             ids='["verify-regression-1","verify-gain-0"]'),
-        call("scores", result=9, view="fixes"),
-        call("terminal", command="cat $SCORES_DIR/result-9.json"),
-        call("write", path="broken.py", content="raise ValueError('inspect this failed strategy')"),
-        call("test", strategy="broken.py"),
-        call("scores", test=0, split="verify", view="fixes"),
-        call("scores", test=1),
-        call("inspect", test=1, stream="stderr"),
-        call("finish", test=0, reason="Select the measured change"),
-    ])
+save_file({'lm_head.weight': weight}, 'repair.safetensors')""",
+            ),
+            call(
+                "benchmark",
+                patch="workspace:repair.safetensors",
+                split="verify",
+                ids='["verify-regression-1","verify-gain-0"]',
+            ),
+            call("scores", result=9, view="fixes"),
+            call("terminal", command="cat $SCORES_DIR/result-9.json"),
+            call("write", path="broken.py", content="raise ValueError('inspect this failed strategy')"),
+            call("test", strategy="broken.py"),
+            call("scores", test=0, split="verify", view="fixes"),
+            call("scores", test=1),
+            call("inspect", test=1, stream="stderr"),
+            call("finish", test=0, reason="Select the measured change"),
+        ]
+    )
     monkeypatch.setattr(gen, "generate", partial(generate, responses=calls))
     session = tmp_path / "session"
-    run = team_investigator.run_team(config, model, prepared / "update", session, execution_interpreter=sys.executable)
+    run = team_investigator.run_team(
+        config, model, prepared / "update", session, execution_interpreter=sys.executable
+    )
     assert run["phase"] == "finished" and run["selection"]["test"] == 0
     assert run["turns"][2]["actions"] == [] and len(run["commands"]) == 3
     assert run["turns"][7]["observations"][0]["matching"] == 24
@@ -134,7 +124,9 @@ save_file({'lm_head.weight': weight}, 'repair.safetensors')"""),
     assert Path(run["commands"][-1]["stdout"]["path"]).read_bytes() == published.read_bytes()
     independent = run["tests"][0]["development"]["scores"]["verify"]["grades"]["proposed"]
     assert all(r["candidate_correct"] == independent[r["id"]] for r in gen.read(published))
-    assert run["turns"][3]["context"]["omitted_exchange_ids"] == [row["exchange"]["id"] for row in run["turns"][:2]]
+    assert run["turns"][3]["context"]["omitted_exchange_ids"] == [
+        row["exchange"]["id"] for row in run["turns"][:2]
+    ]
     assert len(run["recoveries"]) == 1
     assert run["tests"][1]["valid"] is False
     fixes = run["turns"][-4]["observations"][0]
@@ -172,6 +164,9 @@ save_file({'lm_head.weight': weight}, 'repair.safetensors')"""),
     assert costs["requests"] == costs["worker_processes"] == costs["completed"] == 1
     assert costs["newly_generated_questions_in_completed_requests"] == patch["generated_questions"]
     for name in ("update", "healthy"):
+        replay = gen.read(tmp_path / "checked" / name / "replay.json")
+        assert replay["replay_exact"]
+        assert all(replay["inference"][role]["fresh"] for role in ("reference", "updated"))
         result = checked["outcomes"][name]
         assert result["check_status"] == result["replay_status"] == "complete", result
         assert result["score"]["status"] == "pass", result
@@ -183,11 +178,15 @@ save_file({'lm_head.weight': weight}, 'repair.safetensors')"""),
         team_audit.verify_session(session)
 
 
-@pytest.mark.skipif(platform.system() != "Darwin" or not INSPECT_PYTHON.is_file(),
-                    reason="The production workspace requires macOS and Inspect")
+@pytest.mark.skipif(
+    platform.system() != "Darwin" or not INSPECT_PYTHON.is_file(),
+    reason="The production workspace requires macOS and Inspect",
+)
 def test_standalone_healthy_investigation_qualifies_and_checks_its_own_selection(tmp_path, monkeypatch):
     from contextlib import nullcontext
+
     from safetensors.torch import load_file, save_file
+
     from quiblet import causal_evaluation
 
     reference = released_checkpoint(tmp_path / "original", updated=False)
@@ -207,7 +206,9 @@ def test_standalone_healthy_investigation_qualifies_and_checks_its_own_selection
     with pytest.raises(ValueError, match="positive accuracy floors"):
         causal_evaluation.validate_suite({**suite, "contract": bad_contract}, standalone_healthy=True)
     root = tmp_path / "inputs"
-    options = dict(case_group="PRIVATE_HEALTH_LABEL", max_new_tokens=1, standalone_healthy=True, blind_start=True)
+    options = dict(
+        case_group="PRIVATE_HEALTH_LABEL", max_new_tokens=1, standalone_healthy=True, blind_start=True
+    )
     with pytest.raises(ValueError, match="genuinely changed weight"):
         causal_case.prepare(reference, updated, source, root, **options)
     state = load_file(updated / "model.safetensors")
@@ -219,8 +220,12 @@ def test_standalone_healthy_investigation_qualifies_and_checks_its_own_selection
         causal_case.require_qualification(root / "case/private.json")
     rows = suite["parts"]["qualification"]
     wrong = dict.fromkeys((row["id"] for row in rows), "9")
-    assert causal_evaluation._score(rows, {"reference": wrong, "updated": wrong}, suite["contract"],
-                                    healthy=True, identical=False)["status"] == "fail"
+    assert (
+        causal_evaluation._score(
+            rows, {"reference": wrong, "updated": wrong}, suite["contract"], healthy=True, identical=False
+        )["status"]
+        == "fail"
+    )
 
     model = tmp_path / "investigator"
     write_json(model / "quiblet-manifest.json", {})
@@ -229,12 +234,19 @@ def test_standalone_healthy_investigation_qualifies_and_checks_its_own_selection
     tokenizer.save_pretrained(model)
     monkeypatch.setattr(gen, "verify_model", lambda *args: None)
     monkeypatch.setattr(overnight, "exclusive_run", nullcontext)  # This fixture never starts Bonsai.
-    unchanged = ("from pathlib import Path\nfrom safetensors.torch import save_file\n"
-                 "def investigate(case_dir, output_dir):\n"
-                 "    save_file({}, Path(output_dir) / 'patch.safetensors')\n"
-                 "    return 'patch.safetensors'\n")
-    calls = iter([call("write", path="strategy.py", content=unchanged),
-                  call("test", strategy="strategy.py", limit=3), call("finish", test=0)])
+    unchanged = (
+        "from pathlib import Path\nfrom safetensors.torch import save_file\n"
+        "def investigate(case_dir, output_dir):\n"
+        "    save_file({}, Path(output_dir) / 'patch.safetensors')\n"
+        "    return 'patch.safetensors'\n"
+    )
+    calls = iter(
+        [
+            call("write", path="strategy.py", content=unchanged),
+            call("test", strategy="strategy.py", limit=3),
+            call("finish", test=0),
+        ]
+    )
     monkeypatch.setattr(gen, "generate", partial(generate, responses=calls))
     output = tmp_path / "run"
     result = overnight.run(overnight.COLD_CONFIG, model, root, output)
@@ -252,4 +264,7 @@ def test_standalone_healthy_investigation_qualifies_and_checks_its_own_selection
     assert stopped["evaluation"]["phase"] == "uncompleted", stopped["errors"]
     assert gen.read(tmp_path / "stopped/session/session.json")["termination"] == "model_stop"
     assert stopped["evaluation"]["outcomes"]["case"] == {
-        "selection_status": "not_submitted", "check_status": "not_checked", "replay_status": "not_checked"}
+        "selection_status": "not_submitted",
+        "check_status": "not_checked",
+        "replay_status": "not_checked",
+    }
