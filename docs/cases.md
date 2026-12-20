@@ -65,7 +65,7 @@ Set `contract.alpha` and define one rule in `contract.behaviors` per behavior na
 
 Supply all fields. Use zero for thresholds that do not apply to that role. Choose thresholds from the intended use. Independent families and statistical uncertainty determine whether the available questions establish the claim. An inconclusive qualification is a valid outcome.
 
-By default the control compares the updated checkpoint with itself. Supply `--healthy-updated PATH` during preparation for a distinct healthy update. Run the qualification on both cases before the launcher's `--check`. Keep the entire case root private and expose only the public bundle to the investigator, as the launcher does. [Preparation and run commands](../README.md#prepare-and-qualify-a-target)
+By default the control compares the updated checkpoint with itself. Supply `--healthy-updated PATH` during preparation for a distinct healthy update. Run the qualification on both cases before the launcher's `--check`. Keep the entire case root private and expose only the public bundle to the investigator, as the launcher does. [Preparation and run commands](running.md#prepare-a-target)
 
 ## Investigate a healthy update from the beginning
 

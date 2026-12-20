@@ -24,6 +24,8 @@ We kept a single owner for the investigation. Scripts, notes and command output 
 | RoBERTa, second update | The same frozen strategy ran on a second update. | Recovered all 15 regressions and broke 14 previously correct answers. It also edited the unchanged control. |
 | Llama 3.2 3B math update | In 25 hours Bonsai saved two candidate patches. The development checker crashed on a scoring type mismatch. The run ended without a submission. | After the checker was corrected, a separate follow-up tested both saved patches. Each recovered all 10 regressions on 48 unseen questions. The first broke 3 previously correct answers and the second broke 2. Both lost the two newly learned answers. |
 
+![On the twelve Llama questions whose verdict changed during fine-tuning, the patch recovered ten losses and erased both gains.](repair-example.svg)
+
 On the Llama set, the original scored **9/24 on math and 13/24 on instructions**. The fine-tune scored **10/24 and 4/24**. One additional math answer gave little evidence of a useful net gain. Treating that pair as a proven math improvement would have made the whole repair claim weak. None of these Bonsai results established a selective repair that met its declared preservation rule.
 
 ## What changed in the experiment

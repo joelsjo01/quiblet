@@ -79,16 +79,7 @@ For the supplied program, identify whether Bonsai tests that exact version. For 
 
 If sufficient time remains before 12:45 CET, admit seed 343 first for both implementation exercises, then for an original-versus-workspace replication. Each block needs its full student allowance and ten minutes of headroom. Selection depends only on remaining time. Keep the primary results separate.
 
-Use the [study runner](../tools/bonsai_night.py) from the repository root with a new destination and an explicit local cutoff for additional blocks. The cutoff never truncates an admitted attempt.
-
-```sh
-caffeinate -i .venv/bin/python -u -m tools.bonsai_night artifacts/new-study \
-  --case /path/to/cases/update --until YYYY-MM-DDTHH:MM:SS+01:00
-.venv/bin/python -m quiblet.harness status artifacts/new-study/autonomous
-.venv/bin/python -m tools.bonsai_results artifacts/new-study/autonomous
-```
-
-For a clean pause, put `PAUSE` in the active comparison directory. The study root also checks `PAUSE` and `STOP` between comparisons. Resume the registered study with its destination alone after resolving the pause. The [results reader](../tools/bonsai_results.py) rechecks completed comparisons against the frozen environment before reporting. Preserve the source tree until this check finishes.
+The one-night schedule and its scripted starts are preserved in Git at `5d1b089` in `tools/bonsai_night.py` and `tools/bonsai_diagnostics.py`. The launcher hash matches the saved registration. For new comparisons use the [general runner](#operating-a-comparison). Keep assisted starts separate when analyzing the results with [the results reader](../tools/bonsai_results.py).
 
 ### Further investigations
 
@@ -116,7 +107,7 @@ Retain a candidate only with credible independent improvements on multiple unrel
 
 ## Operating a comparison
 
-Use the repository's [local environments](../README.md#try-the-workflow-locally) with the pinned Bonsai 2.5 27B checkpoint installed via `.venv/bin/python -m quiblet.investigator download`. Run from the repository root. Supply the published `cases/update` directory from the [public census](../README.md#screen-a-checkpoint-pair-in-minutes), never a reserved panel. The first command prepares a new queue. It validates the case, model, tools and source versions and renders both opening prompts without sampling. The second runs the registered queue sequentially.
+[Install the local environments and Bonsai](running.md#install-bonsai). Run from the repository root. Supply the published `cases/update` directory from the [public census](running.md#screen-a-checkpoint-pair), never a reserved panel. The first command prepares a new queue. It validates the case, model, tools and source versions and renders both opening prompts without sampling. The second runs the registered queue sequentially.
 
 ```sh
 .venv/bin/python -m quiblet.harness pilot /path/to/cases/update artifacts/harness-opening --prepare-only
@@ -157,4 +148,4 @@ The first entry in `arms` is the baseline. Unspecified fields use the original o
 
 A scripted prefix is executed once through the offline action loop. For example, `"prefix": [{"action": "scores"}]` starts after public inspection. A runnable-program exercise can instead write a known development strategy. A choice exercise can write, test, revise and test again. Use only material authorized for that public case. Never put private answers or a final case in the script. Each continuation gets a separate copy of the audited state, a fresh time budget and a forced context rebuild. Only memory may differ between branches. Scripted actions are excluded from student progress. Assisted rows have no autonomous success label or reward.
 
-For independent repair checks supply the full development entry including `panel` and `panel_sha256`. For a qualified standalone healthy control omit both and supply its public directory, private file digest and development labels. The checker requires an explicit replayed empty patch for abstention. A repair case without a separate panel receives public replay only, even after a successful submission. Use the [conventional comparison](../README.md#1-see-what-rollback-costs) on the same independent repair entries before interpreting a gain.
+For independent repair checks supply the full development entry including `panel` and `panel_sha256`. For a qualified standalone healthy control omit both and supply its public directory, private file digest and development labels. The checker requires an explicit replayed empty patch for abstention. A repair case without a separate panel receives public replay only, even after a successful submission. Run the [conventional comparison](running.md#compare-three-baselines) on the same independent repair entries with `--split development` before interpreting a gain.
