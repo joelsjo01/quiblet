@@ -148,6 +148,7 @@ def _copy_verified(state, destination):
     for pattern in (
         "command-*/execution.json",
         "test-*/run/execution/execution.json",
+        "test-*/development.process.json",
         "test-*/test.json",
         "benchmarks/*/result.process.json",
     ):

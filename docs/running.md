@@ -69,11 +69,27 @@ Read `artifacts/readme-study/jobs/fit/update/checkpoint.json` for the adapter, o
 
 For a bounded two-attempt RL trial, add `--pair` when creating the fixture and choose new directories throughout. This calibration permits a single informative case. Equal rewards skip the update. The [study guide](04-training-research.md#operating-the-local-study) describes real training registries, matched attempts, reference policies and supervised controls.
 
-### The twelve-case pilot
+## Compare supervised adapters
 
-The [paired study](04-training-research.md#paired-supervised-pilot) depends on the original local collections, teaching sessions, pinned source snapshot, model cache and reviewed worker inputs. A fresh clone includes the code and [case descriptions](models.md), while these large artifacts stay on the collection machine.
+The [edit study](04-training-research.md#learning-to-test-and-submit-a-weight-edit) compares frozen Bonsai, a feed-forward adapter and an equally sized adapter that also trains attention queries. It requires the [original local case registry](models.md#supervised-pilot), model cache, independent panels and measured controls. A fresh clone can use the [tiny case](#train-on-the-tiny-case) instead.
 
-On that machine, `.venv/bin/python -m tools.paired_sft check` reconstructs the examples and validates the job queue without training. The separate `run` action starts or resumes the full comparison. Keep original artifacts immutable. A changed execution release needs its own review before reusing those inputs.
+On the collection machine, validate the inputs without starting jobs or inspect the completed December study.
+
+```sh
+.venv/bin/python -B -m tools.edit_study check
+.venv/bin/python -B -m tools.edit_study status --name 20261224
+```
+
+For an authorized training run, choose a new name. The following commands start and inspect a 25-job study with six scripted lessons, a paired fit and 18 unaided investigations. The original run took about ten hours.
+
+```sh
+.venv/bin/python -B -m tools.edit_study run --name repeat-1
+.venv/bin/python -B -m tools.edit_study status --name repeat-1
+```
+
+Create `artifacts/edit-study-repeat-1/PAUSE` to request a pause at a safe boundary. After the worker pauses, remove the marker and repeat the same run command. A changed registration requires a new name. The controller checks both saved adapters before reuse. Read `report.json` for the independent outcomes. The query adapter supports supervised inference only.
+
+The [original paired pilot](04-training-research.md#paired-supervised-pilot) requires [its pinned release](https://github.com/joelsjo01/quiblet/tree/2de97ec9d45f5d8ea1a1d7adcee5640715b38f99). Keep the historical registrations and weights intact. The edit study starts from frozen Bonsai and uses the pilot’s case split.
 
 ## Prepare a target
 
@@ -135,5 +151,7 @@ python3.14 -m venv .venv-quality
 .venv-quality/bin/ruff format --check .
 .venv/bin/python -m pytest -q -rs
 ```
+
+With the pinned Bonsai checkpoint installed, run `.venv-mlx/bin/python -B -m tests.test_edit_optimizer` to check reload, gradients and prediction accuracy against native inference on synthetic labels.
 
 Keep sources unchanged during an experiment. Quiblet verifies the code it started with before accepting results. The [formatter exclusions](../pyproject.toml) preserve the exact bytes of historically measured graders, evaluators and example programs. To change one, preserve its registered version and measure the replacement separately.

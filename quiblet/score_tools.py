@@ -201,7 +201,7 @@ def lookup(directory, action, previous, tests=()):
             )
         index = action["test"]
         if type(index) is not int or not 0 <= index < len(tests) or tests[index]["valid"] is not True:
-            raise ValueError("Use the number of a valid strategy test. For a benchmark use scores(result=N).")
+            raise ValueError("Use the number of a valid test, or omit test to read the baseline scores.")
         test = tests[index]
         rows, size = _test_rows(Path(directory).parent / "case", test, split)
         page = score_view(rows, split=split, **options)

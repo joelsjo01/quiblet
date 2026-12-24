@@ -9,7 +9,7 @@ import time
 import zipfile
 from pathlib import Path
 
-from . import automatic_tests, continuity, edit_program, investigator as gen, research_investigator as flow
+from . import continuity, edit_program, investigator as gen, research_investigator as flow
 from .cases import atomic_json
 from .supervision import ControlledInterrupt, CycleDetector, ExecutionControl, fingerprint
 from .team_memory import (
@@ -160,17 +160,18 @@ def validate_config(config):
             raise ValueError("Unknown test memory policy")
         if type(policy.get("rebuild_after_test", False)) is not bool:
             raise ValueError("rebuild_after_test must be boolean")
+    if "feedback_screen" in config:
+        raise ValueError("The automatic feedback experiment has been retired")
     edits = config.get("edit_study", False)
     if type(edits) is not bool:
         raise ValueError("Edit studies require a boolean flag")
     if edits and (
         config.get("learning_offline") is not True
         or config.get("repair_assignment") is not True
-        or config.get("feedback_screen")
         or team.get("opening") != "workspace"
         or team.get("continuity", {}).get("track_patches") is not True
     ):
-        raise ValueError("Edit studies require an offline repair workspace without automatic feedback")
+        raise ValueError("Edit studies require an offline repair workspace with patch tracking")
     rebuild = team["rebuild_prompt_tokens"]
     limit = config.get("device_context_tokens")
     if type(rebuild) is not int or not 0 < rebuild < team["max_prompt_tokens"]:
@@ -588,6 +589,7 @@ class Team:
                 track_patches=policy["track_patches"],
                 test_memory=continuity.test_memory_policy(policy, self.record, len(turns)),
                 workspace_tests=self.record["tests"] if self.workspace_view else None,
+                inline_edit=self.config.get("edit_study", False),
             )
         else:
             compact_briefing_refs(briefing)
@@ -834,44 +836,6 @@ class Team:
             self.record["test_evidence"][str(feedback["test"])] = [artifact["id"]]
         return feedback
 
-    def candidate_feedback(self, experiments, turn, role):
-        """Complete a public test at a batch boundary. Never forge an assistant tool call."""
-        meta = self.record.get("learning", {})
-        if not automatic_tests.enabled(meta, self.config):
-            return
-        turns = self.record["turns"]
-        previous = turns[-1]["python_sources"] if turns else {}
-        sources = experiments["python_sources"]
-        if previous == sources:
-            return
-        scan = automatic_tests.scan(self.output, previous, sources)
-        experiments["strategy_scan"] = scan
-        if not meta.get("automatic_tests"):
-            return
-        action = automatic_tests.choose(turns, sources, scan["strategies"])
-        if not action or self.record["phase"] != "developing":
-            return
-        if any(event["turn"] == turn for event in self.record["interruptions"]):
-            return
-        if event := self.control.poll():
-            self.handle_control(event, turn, "automatic_test")
-            return
-        self.record["pending"] = {"operation": "automatic_test", "turn": turn, "action": action}
-        self.save()
-        feedback = self.execute(action, turn, role)
-        artifact = self.store.publish(
-            {"turn": turn, "action": action, "observation": feedback},
-            kind="automatic_test",
-            producer="host",
-            description=f"Automatic public test {feedback['test']} after turn {turn}",
-        )
-        if feedback["valid"]:
-            self.record["test_evidence"][str(feedback["test"])].append(artifact["id"])
-        experiments["automatic_test"] = {
-            "action": action,
-            "observation": {**feedback, "evidence_artifact": artifact},
-        }
-
     def work_state(self):
         return fingerprint(
             {
@@ -1100,7 +1064,11 @@ class Team:
                             "executed_calls": 0,
                             "role": role,
                             "available_tools": [t["function"]["name"] for t in self.active_tools(role)],
-                            "next": "Use the supplied tools. Benchmark, test, finish and stop must be sole calls.",
+                            "next": (
+                                "Use one of the supplied tools per turn."
+                                if self.config.get("edit_study")
+                                else "Use the supplied tools. Benchmark, test, finish and stop must be sole calls."
+                            ),
                         }
                         observations.append(feedback)
                         messages_out = [
@@ -1197,7 +1165,6 @@ class Team:
                     experiments["python_sources"] = {
                         k: v for k, v in workspace_after.items() if k.endswith(".py")
                     }
-                    self.candidate_feedback(experiments, turn, role)
                 exchange = self.store.publish(
                     {
                         "role": role,

@@ -4,13 +4,7 @@ These are scripts to run again under the new contract. No historical grade
 enters a prompt or substitutes for fresh independent verification.
 """
 
-import json
 from textwrap import indent
-
-from quiblet.cases import verified_bytes
-from quiblet.learning import cases as registry
-from tools.feedback_screen.inputs import CASE_IDS, REGISTRATION
-from tools.paired_sft import pilot
 
 # Keep large specialist updates. The cutoff is local to each weight matrix.
 _SPARSE = """for name, weight in model.named_parameters():
@@ -200,18 +194,3 @@ def lessons():
         )
         for i, (name, actions, exclude) in enumerate(rows, 1)
     ]
-
-
-def cases():
-    """Revalidate the complete original split before issuing any teaching case."""
-    saved = json.loads(verified_bytes(pilot.OUTPUT / "registration.json", REGISTRATION))
-    plan = registry.validate_plan(saved["plan"]["cases"])
-    requested = [lesson["case"] for lesson in lessons()]
-    train = {c["id"]: c for c in plan["cases"] if c["split"] == "train"}
-    if (
-        len(requested) != len(set(requested))
-        or set(requested).intersection(CASE_IDS)
-        or not set(requested) <= train.keys()
-    ):
-        raise ValueError("Expected distinct original training cases outside the comparison")
-    return {name: train[name] for name in requested}

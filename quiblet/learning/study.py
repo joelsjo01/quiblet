@@ -11,6 +11,7 @@ from .. import investigator as gen, research_investigator as flow
 from ..supervision import ExecutionControl, fingerprint
 from ..team_audit import verify_session
 from ..team_investigator import ROOT, _sources
+from ..workspace_tools import team_tools
 from . import batches, branches, teacher_api
 from .assessment import assess_attempt
 from .cases import load_panel
@@ -145,10 +146,7 @@ class Study:
         split="train",
         turns=None,
         collect=False,
-        automatic_tests=False,
     ):
-        if automatic_tests and (prefix or teacher or capture or collect or split != "train"):
-            raise ValueError("Automatic tests are restricted to fresh training-case comparisons")
         self.guard()
         case = self.case(case_id, split)
         state = self.results[prefix]["snapshot"] if prefix else {}
@@ -163,14 +161,12 @@ class Study:
             "capture": capture,
             "start_turn": start,
             "prefix_seed": state.get("prefix_seed"),
-            "assisted": bool(teacher or automatic_tests),
+            "assisted": bool(teacher),
             "arm_seed": seed,
             "deadline": state.get("deadline", self.registration["epoch"] + self.plan["wall_seconds"]),
             "max_turns": turns or self.plan["max_turns"] - start,
             "wall_seconds": state.get("remaining", self.plan["wall_seconds"]),
         }
-        if automatic_tests:
-            meta["automatic_tests"] = True
         path = folder / "session"
 
         def run():
@@ -191,7 +187,11 @@ class Study:
             if teacher and active:
                 hosted = teacher["provider"] == "openai"
                 terms = _hosted_terms(teacher, self.renewal) if hosted else teacher
-                actor = make_teacher(terms, ROOT / "artifacts/teacher-ledger.jsonl")
+                actor = make_teacher(
+                    terms,
+                    ROOT / "artifacts/teacher-ledger.jsonl",
+                    tools=team_tools(config=self.plan["config"]),
+                )
                 if hosted:
                     if not self.key:
                         raise ValueError("Hosted teaching requires paid authorization and an API key")
@@ -224,7 +224,7 @@ class Study:
                 stop_path=self.root / "STOP", deadline_unix_seconds=time.time() + budget
             )
             prepare_local_retry(folder / "grade")
-            grade = assess_attempt(path, case, folder / "grade", control=control, assisted=meta["assisted"])
+            grade = assess_attempt(path, case, folder / "grade", control=control, assisted=bool(teacher))
             if grade["status"] == "infra_error":
                 raise RuntimeError(f"Invalid investigation at {path}: {grade['reason']}")
             return {

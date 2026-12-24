@@ -13,7 +13,6 @@ def team_tools(role="lead", config=None):
         raise ValueError("Only the solo investigator can act")
     config = config or {}
     offline = config.get("learning_offline", False)
-    guides = [g["name"] for g in guide_catalog() if not offline or g["name"] != "methods"]
     text = {"type": "string", "minLength": 1}
     string = {"type": "string"}
     ordinal = {"type": "integer", "minimum": 0}
@@ -24,7 +23,6 @@ def team_tools(role="lead", config=None):
         "default": 12000,
         "description": f"Requested Unicode characters. Each reply returns up to {MAX_PAGE_CHARACTERS}. Continue at next_offset.",
     }
-    file_page = {**page, "default": config.get("read_page_characters", page["default"])}
     stream = {"type": "string", "enum": ["stdout", "stderr"]}
     split = {"type": "string", "enum": ["fit", "verify"]}
     tools = []
@@ -41,6 +39,83 @@ def team_tools(role="lead", config=None):
             {"type": "function", "function": dict(name=name, description=description, parameters=parameters)}
         )
 
+    def add_finish():
+        add(
+            "finish",
+            "Submit a tested strategy by its test number and end the session. Call alone.",
+            dict(test=ordinal, reason=string),
+            required=["test"],
+        )
+
+    def add_stop():
+        add("stop", "End the session without a submission. Call alone.", dict(reason=string), required=[])
+
+    def add_retrieval():
+        add(
+            "recall",
+            "Read immutable evidence or an archived exchange by artifact ID. Authored claims are not "
+            "established facts.",
+            dict(id=text, offset=offset, length=page),
+            required=["id"],
+        )
+        add(
+            "search",
+            "Search your investigation history and saved evidence. Use scores(id=...) for benchmark "
+            "questions. Empty query lists history. Use recall for full content.",
+            dict(query={**string, "default": ""}, offset=offset),
+            required=[],
+        )
+
+    def add_inspect_test():
+        add(
+            "inspect_test",
+            "Read the exact immutable file from a tested workspace. Use a relative path, workspace: alias "
+            "or absolute shared-workspace path; it resolves inside the selected snapshot.",
+            dict(test=ordinal, path=text, offset=offset, length=page),
+            required=["test", "path"],
+        )
+
+    score_options = dict(
+        split=split,
+        behavior=text,
+        id=text,
+        row=ordinal,
+        field=text,
+        view={"type": "string", "enum": list(VIEWS)},
+        offset=ordinal,
+        limit={**positive, "maximum": MAX_PAGE_ROWS},
+    )
+
+    if config.get("edit_study"):
+        # One self-contained edit is the unit of execution and replay.
+        add(
+            "test",
+            "Run your Python weight edit on a fresh updated model and measure both public splits. "
+            "Supply the entire script body. model, case, torch and Path are ready. Modify model "
+            "in place under the supplied no_grad context. The host saves the patch. Call alone.",
+            dict(code=text),
+        )
+        add_finish()
+        add(
+            "scores",
+            "Read public fit or verify grades. Omit test for baselines. Use losses or gains for "
+            "the update, fixes or newly_wrong for a measured test. Page with offset and limit.",
+            dict(test=ordinal, **score_options),
+            required=[],
+        )
+        add(
+            "inspect",
+            "Read stdout or stderr of an edit by test number.",
+            dict(test=ordinal, stream=stream, offset=offset, length=page),
+            required=["test", "stream"],
+        )
+        add_inspect_test()
+        add_retrieval()
+        add_stop()
+        return tools
+
+    guides = [g["name"] for g in guide_catalog() if not offline or g["name"] != "methods"]
+    file_page = {**page, "default": config.get("read_page_characters", page["default"])}
     add(
         "python",
         "Execute arbitrary Python in the writable workspace. CASE_DIR and WORKSPACE_DIR are Path "
@@ -102,13 +177,8 @@ def team_tools(role="lead", config=None):
         dict(strategy=text, limit=positive),
         required=["strategy"],
     )
-    add(
-        "finish",
-        "Submit a tested strategy by its test number and end the session. Call alone.",
-        dict(test=ordinal, reason=string),
-        required=["test"],
-    )
-    add("stop", "End the session without a submission. Call alone.", dict(reason=string), required=[])
+    add_finish()
+    add_stop()
     add(
         "list",
         "List files in the workspace (default) or case:. Accepts relative workspace directories and "
@@ -129,27 +199,8 @@ def team_tools(role="lead", config=None):
         dict(note=text, evidence={**string, "default": ""}),
         required=["note"],
     )
-    add(
-        "recall",
-        "Read immutable evidence or an archived exchange by artifact ID. Authored claims are not "
-        "established facts.",
-        dict(id=text, offset=offset, length=page),
-        required=["id"],
-    )
-    add(
-        "search",
-        "Search your investigation history and saved evidence. Use scores(id=...) for benchmark "
-        "questions. Empty query lists history. Use recall for full content.",
-        dict(query={**string, "default": ""}, offset=offset),
-        required=[],
-    )
-    add(
-        "inspect_test",
-        "Read the exact immutable file from a tested workspace. Use a relative path, workspace: alias "
-        "or absolute shared-workspace path; it resolves inside the selected snapshot.",
-        dict(test=ordinal, path=text, offset=offset, length=page),
-        required=["test", "path"],
-    )
+    add_retrieval()
+    add_inspect_test()
     add(
         "inspect_source",
         "Read the exact source executed by a python/run command, even if its workspace file has been "
@@ -177,18 +228,7 @@ def team_tools(role="lead", config=None):
         "compare original to updated, fixes/newly_wrong compare updated to candidate. Filter by "
         "behavior, page with offset/limit. Use id or row for one question, field for one value. When "
         "rows_file is present, Python can read SCORES_DIR / rows_file.",
-        dict(
-            test=ordinal,
-            result=ordinal,
-            split=split,
-            behavior=text,
-            id=text,
-            row=ordinal,
-            field=text,
-            view={"type": "string", "enum": list(VIEWS)},
-            offset=ordinal,
-            limit={**positive, "maximum": MAX_PAGE_ROWS},
-        ),
+        dict(test=ordinal, result=ordinal, **score_options),
         required=[],
     )
     benchmark = dict(
@@ -213,34 +253,4 @@ def team_tools(role="lead", config=None):
         benchmark,
         required=["patch"],
     )
-    if config.get("edit_study"):
-        # One self-contained edit is the unit of execution and replay.
-        index = {t["function"]["name"]: t for t in tools}
-        tools.clear()
-        add(
-            "test",
-            "Run your Python weight edit on a fresh updated model and measure both public splits. "
-            "Supply the entire script body. model, case, torch and Path are ready. Modify model "
-            "in place under the supplied no_grad context. The host saves the patch. Call alone.",
-            dict(code=text),
-        )
-        tools.append(index["finish"])
-        add(
-            "scores",
-            "Read public fit or verify grades. Omit test for baselines. Use losses or gains for "
-            "the update, fixes or newly_wrong for a measured test. Page with offset and limit.",
-            {
-                k: v
-                for k, v in index["scores"]["function"]["parameters"]["properties"].items()
-                if k != "result"
-            },
-            required=[],
-        )
-        add(
-            "inspect",
-            "Read stdout or stderr of an edit by test number.",
-            dict(test=ordinal, stream=stream, offset=offset, length=page),
-            required=["test", "stream"],
-        )
-        tools.extend(index[k] for k in ("inspect_test", "recall", "search", "stop"))
     return tools

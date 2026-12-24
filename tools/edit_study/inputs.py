@@ -3,14 +3,13 @@
 import json
 from pathlib import Path
 
-from quiblet import investigator as gen
+from quiblet import investigator as gen, research_investigator as flow
 from quiblet.cases import digest, read_json, verified_bytes
 from quiblet.learning import assessment, cases, comparison
 from quiblet.supervision import fingerprint
-from tools.paired_sft import pilot
+from tools.paired_sft import evaluation, pilot
 
 REGISTRATION = "f9d082e27872d7e25f0fe1a6cfba9c5ba8eae26b4bb69577d2ece1b981252163"
-REPORT = "361bb9b3c6eff05ff382d51ffb8c82f09cd19fac1270995ca5beb79118cf6c38"
 CONTROLS = {
     "train-extract": "f67a8aa472ec7a4082915dad25a82670230b67e1c21112f43a1833227f56dbb5",
     "train-carry": "df072dd2a39737556772ce6d1d88d9d5b109ca08e86da892a8f76ef1d66e3187",
@@ -23,25 +22,7 @@ def _read(path, checksum):
     return json.loads(verified_bytes(path, checksum))
 
 
-def _policy(base, plan, training):
-    """Inference needs the original adapter and base, never a resumed optimizer."""
-    model = Path(plan["model"])
-    gen.verify_model(model, plan["config"]["models"]["qwen"])
-    manifest = digest(model / "quiblet-manifest.json")
-    adapter = pilot.OUTPUT / "jobs/correction/update/adapter.safetensors"
-    policy = training["policy"]
-    if (
-        base != dict(rank=plan["settings"]["rank"], sha256=manifest, base=manifest, adapter=None)
-        or policy != dict(base, adapter=str(adapter), sha256=policy["sha256"])
-        or len(training["history"]) != 1
-        or adapter.resolve() != adapter
-    ):
-        raise ValueError("Expected the original one-step corrective policy")
-    verified_bytes(adapter, policy["sha256"])
-    return policy
-
-
-def verify_score(case, panel, folder, patch_sha256, result):
+def _verify_score(case, panel, folder, patch_sha256, result):
     """Recompute a training score on its independent rows, for controls or investigators."""
     measurement = _read(folder / "measurement.json", result["measurement_sha256"])
     evidence = _read(folder / "evidence.json", result["evidence_sha256"])
@@ -97,7 +78,7 @@ def _controls(case):
         result = report["results"][method]
         if result["reference_fraction"] != public[i]["reference_fraction"]:
             raise ValueError("Independent control differs from the public selection")
-        verify_score(case, panel, root / f"candidate-{i}", public[i]["patch_sha256"], result)
+        _verify_score(case, panel, root / f"candidate-{i}", public[i]["patch_sha256"], result)
         arms[method] = {k: result[k] for k in ("reference_fraction", "success", "status", "objective")}
     return dict(
         controls_sha256=checksum,
@@ -117,9 +98,8 @@ def _controls(case):
 
 
 def inputs():
-    """Validate the original split boundary, then issue only the three training cases."""
+    """Verify the complete pilot split. Issue training cases and the three matched controls."""
     registration = _read(pilot.OUTPUT / "registration.json", REGISTRATION)
-    training = _read(pilot.OUTPUT / "report.json", REPORT)["training"]["correction"]
     plan = registration["plan"]
     config = plan["config"]
     if (
@@ -128,23 +108,47 @@ def inputs():
         or pilot._runtime() != plan["paired"]["versions"]
     ):
         raise ValueError("Expected the supervised pilot's offline runtime")
-    policy = _policy(registration["base"], plan, training)
+    model = Path(plan["model"])
+    gen.verify_model(model, config["models"]["qwen"])
+    manifest = digest(model / "quiblet-manifest.json")
+    if registration["base"] != dict(
+        rank=plan["settings"]["rank"], sha256=manifest, base=manifest, adapter=None
+    ):
+        raise ValueError("Expected the frozen investigator from the supervised pilot")
     registry = cases.validate_plan(plan["cases"])
     train = {c["id"]: c for c in registry["cases"] if c["split"] == "train"}
     if CONTROLS.keys() - train.keys():
-        raise ValueError("Screen requires the original training cases")
+        raise ValueError("Missing training cases for the edit comparison")
     return dict(
         config=config,
         model=plan["model"],
         settings=plan["settings"],
         base=registration["base"],
-        policy=policy,
+        train=train,
         cases={name: train[name] for name in CASE_IDS},
         controls={name: _controls(train[name]) for name in CASE_IDS},
         provenance=dict(
-            registration_sha256=REGISTRATION,
-            report_sha256=REPORT,
-            correction_elapsed_seconds=training["elapsed_seconds"],
-            correction_prepared_sha256=training["prepared_sha256"],
+            registration_sha256=REGISTRATION, worker_versions=plan["paired"]["versions"]["worker"]
         ),
     )
+
+
+def verify_submission(case, output, session, grade):
+    """Recheck frozen replay evidence and score independent rows under the original training contract."""
+    selected = session["selection"]
+    if grade["submitted"] != (selected is not None) or grade["submitted"] != (
+        session["termination"] == "model_finish"
+    ):
+        raise ValueError("Only an explicit finish may submit a repair")
+    if selected is not None:
+        if flow.select_test(session["tests"], grade["test"]) != selected:
+            raise ValueError("Submission differs from the selected snapshot")
+        evaluation._verify_replay(case, output, session, grade)
+    if not grade["replayed"]:
+        if grade["status"] != "failed" or grade["success"] or grade["reward"] != 0:
+            raise ValueError("A successful repair requires independent replay")
+        return
+    if not selected or selected["patch_sha256"] != grade["patch_sha256"]:
+        raise ValueError("Independent measurement requires the selected patch")
+    panel = _read(Path(case["panel"]), case["panel_sha256"])
+    _verify_score(case, panel, output, grade["patch_sha256"], grade)

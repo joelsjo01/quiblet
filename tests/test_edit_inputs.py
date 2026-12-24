@@ -1,4 +1,4 @@
-"""The feedback screen must import the reviewed weights and the original control outcomes."""
+"""Verify the conventional controls against the original independent outcomes."""
 
 from pathlib import Path
 
@@ -8,20 +8,7 @@ from quiblet.cases import digest, read_json, write_json
 from quiblet.learning import assessment
 from quiblet.supervision import fingerprint
 from quiblet_fixtures.outcomes import rules
-from tools.feedback_screen import inputs
-
-
-def test_correction_is_bound_to_the_actual_adapter(update, monkeypatch):
-    root, job, result = update
-    monkeypatch.setattr(inputs.pilot, "OUTPUT", root)
-    adapter = root / "jobs/correction/update/adapter.safetensors"
-    adapter.parent.mkdir(parents=True)
-    Path(result["policy"]["adapter"]).rename(adapter)
-    result["policy"]["adapter"] = str(adapter)
-    assert inputs._policy(job["policy"], job, result) == result["policy"]
-    adapter.write_bytes(b"other weights")
-    with pytest.raises(ValueError, match="Changed input"):
-        inputs._policy(job["policy"], job, result)
+from tools.edit_study import inputs
 
 
 def test_controls_use_public_choice_and_independent_training_scores(case, monkeypatch):

@@ -1,6 +1,5 @@
 """Verify the offline curriculum and compare the inline edits with their full-program versions."""
 
-import json
 import runpy
 import sys
 from copy import deepcopy
@@ -8,12 +7,14 @@ from types import SimpleNamespace
 
 import pytest
 
-from quiblet import edit_program
+from quiblet import edit_program, investigator as gen, overnight
 from quiblet.learning.teacher import make_teacher, native_answer
 from quiblet.research_investigator import parse_native_calls
+from quiblet.supervision import fingerprint
+from quiblet.team_investigator import ROOT
 from quiblet.workspace_tools import team_tools
 from tools import blend_demo
-from tools.edit_study import lessons
+from tools.edit_study import design, lessons
 
 
 def test_native_comparisons_and_selected_labels(tmp_path):
@@ -21,7 +22,7 @@ def test_native_comparisons_and_selected_labels(tmp_path):
     choices = []
     for row in lessons.lessons():
         actions = row["actions"]
-        make_teacher(dict(provider="scripted", actions=actions), tmp_path / "unused")
+        make_teacher(dict(provider="scripted", actions=actions), tmp_path / "unused", tools=tools)
         tests = []
         for i, action in enumerate(actions):
             _, calls = parse_native_calls(native_answer(action, tools), tools=tools)
@@ -46,22 +47,30 @@ def test_native_comparisons_and_selected_labels(tmp_path):
     assert sorted(choices) == [(1, 0), (2, 0), (2, 0), (2, 1), (2, 1), (3, 2)]
 
 
-def test_only_authenticated_noncomparison_cases(monkeypatch):
-    cohort = [dict(id=row["case"], split="train") for row in lessons.lessons()]
-    plan = dict(cases=cohort)
-
-    def verified(path, digest):
-        assert path == lessons.pilot.OUTPUT / "registration.json"
-        assert digest == lessons.REGISTRATION
-        return json.dumps(dict(plan=dict(cases=plan)))
-
-    monkeypatch.setattr(lessons, "verified_bytes", verified)
-    monkeypatch.setattr(lessons.registry, "validate_plan", lambda p: p)
-    assert list(lessons.cases()) == [c["id"] for c in cohort]
-    assert set(lessons.cases()).isdisjoint(lessons.CASE_IDS)
-    cohort[0]["split"] = "development"
-    with pytest.raises(ValueError, match="training cases"):
-        lessons.cases()
+def test_preflight_separates_teaching_and_comparison_panels(monkeypatch):
+    names = [row["case"] for row in lessons.lessons()]
+    targets = design.inputs.CASE_IDS
+    train = {k: dict(id=k, split="train", panel_sha256=k) for k in [*names, *targets, "extra"]}
+    original = dict(
+        config=dict(gen.read(overnight.COLD_CONFIG), learning_offline=True, repair_assignment=True),
+        train=train,
+        cases={k: train[k] for k in targets},
+        controls=dict.fromkeys(targets),
+        model="local",
+        base={},
+        settings={},
+        provenance={},
+    )
+    monkeypatch.setattr(design.inputs, "inputs", lambda: original)
+    plan = design.preflight()
+    assert [row["id"] for row in plan["cases"]["cases"]] == [*names, *targets]
+    assert plan["provenance"]["script_sha256"] == fingerprint(lessons.lessons())
+    train[names[0]]["split"] = "development"
+    with pytest.raises(ValueError, match="training split"):
+        design.preflight()
+    train[names[0]].update(split="train", panel_sha256=targets[0])
+    with pytest.raises(ValueError, match="training split"):
+        design.preflight()
 
 
 def test_inline_edit_parity_on_small_cpu_model(tmp_path, monkeypatch):
@@ -130,7 +139,7 @@ def test_inline_edit_parity_on_small_cpu_model(tmp_path, monkeypatch):
             return str(path)
 
     monkeypatch.setitem(sys.modules, "lab", SimpleNamespace(ResearchCase=Case))
-    tools = lessons.pilot.ROOT / "tools"
+    tools = ROOT / "tools"
     pairs = [
         (lessons._KEEP_ATTENTION, "repair_programs/attention.py"),
         (lessons._SPARSE, "repair_programs/sparse.py"),

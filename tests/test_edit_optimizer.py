@@ -27,17 +27,62 @@ def test_reject_stale_job_and_overflow(update):
     dims = gen.read(folder / "model/config.json")
     dims["text_config"]["vocab_size"] = 100
     gen.write(folder / "model/config.json", dims)
-    job["settings"].update(opt.SETTINGS)
+    job["settings"].update(opt.SETTINGS, sft_lr=opt.SETTINGS["lr"])
     job["config"].update(team=dict(max_prompt_tokens=6), device_context_tokens=8)
     row = job["items"][0]
     row["weight"] = 1.0
     opt.validate(job)
-    with pytest.raises(ValueError, match="paired SFT"):
-        opt.validate(dict(job, optimizer={}))
+    for changed in (
+        dict(optimizer={}),
+        dict(settings=dict(job["settings"], sft_lr=0.1)),
+        dict(settings=dict(job["settings"], seed=True)),
+        dict(config=dict(job["config"], prefill_step_size=1.5)),
+        dict(items=[dict(row, weight=True)]),
+    ):
+        with pytest.raises(ValueError, match="paired SFT"):
+            opt.validate(dict(job, **changed))
     with pytest.raises(ValueError, match="supervision mask"):
         opt.validate(dict(job, items=[dict(row, mask=[1, 0, 1])]))
     with pytest.raises(ValueError, match="context"):
         opt.validate(dict(job, items=[dict(row, prompt=[1] * 6)]))
+
+
+def test_missing_adapter_and_unsupported_capture_stop_before_generation(generation):
+    import pytest
+
+    base = gen.sha(generation.model / "quiblet-manifest.json")
+    trained = dict(base=base, sha256="a" * 64, rank=8, adapter=None)
+    query = dict(trained, query_rank=12)
+    for policy in (trained, dict(query, sha256=base), dict(query, adapter="")):
+        with pytest.raises(ValueError, match="adapter"):
+            generation.run(learning=dict(policy=policy, capture=False))
+    with pytest.raises(ValueError, match="pre-attention"):
+        generation.run(learning=dict(policy=dict(query, adapter="query.safetensors"), capture=True))
+    assert not generation.output.exists() and not generation.child.commands
+
+
+def test_saved_cache_binds_labels_to_exact_predictors(update):
+    import numpy as np
+    import pytest
+
+    from quiblet.supervision import fingerprint
+    from quiblet_fixtures.checkpoints_sft import _save
+
+    folder, job, _ = update
+    row = job["items"][0]
+    dims = dict(hidden_size=16, num_key_value_heads=1, head_dim=8)
+    receipt = dict(item_sha256=fingerprint(row), count=2, length=7, reused_prompt=0, slot=None)
+    kv = np.ones((1, 1, 7, 8), np.float32)
+    tensors = dict(h=np.ones((2, 16), np.float32), k=kv, v=kv, tokens=np.array([0, 3], np.int32))
+
+    def check(positions):
+        tensors["positions"] = np.array(positions, np.int32)
+        receipt["sha256"] = _save(opt._cache(folder, 0), tensors)
+        return opt._verify_features(folder, job, dims, [receipt])
+
+    assert check([5, 6]) == 2
+    with pytest.raises(ValueError, match="predictor"):
+        check([4, 5])
 
 
 def _synthetic():

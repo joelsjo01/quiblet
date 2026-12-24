@@ -19,6 +19,6 @@ Train a small pretrained language model to design experiments, diagnose learned 
 5. **Coordination** (`05-coordination-research.md`). Evaluate orchestration when it changes the outcome. Development evidence currently favors a solo investigator with a persistent workspace.
 6. **Final evaluation** (`06-evaluation-research.md`). Freeze methods and run the reserved evaluation.
 
-Case quality remains the immediate bottleneck. The historical stage findings are consolidated in [How Quiblet got here](lessons.md). Record consequential new stage results under the project's numbered research-document convention.
+See the [next experiment](next_task.md) for current priorities and [How Quiblet got here](lessons.md) for earlier findings. Record consequential new stage results under the project's numbered research-document convention.
 
 The initial project budget is USD 100 with a standing EUR 100 total ceiling, including evaluation, overhead and failures. Paid resources and substantial training require explicit authorization.

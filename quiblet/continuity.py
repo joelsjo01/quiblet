@@ -4,7 +4,7 @@ import json
 import re
 from pathlib import Path
 
-from . import investigator as gen
+from . import edit_program, investigator as gen
 
 WRITERS = {"python", "run", "terminal", "write", "edit", "research"}
 
@@ -144,9 +144,7 @@ def summarize(sample, versions):
 
 
 def _test_result(turn):
-    """Keep host measurements distinct from model calls while sharing test memory."""
-    if "automatic_test" in turn:
-        return turn["automatic_test"]["observation"]
+    """A completed test is exclusive. A rejected call has no test number."""
     if turn["actions"] and turn["actions"][0]["action"] == "test":
         observation = turn["observations"][0]
         if "test" in observation:
@@ -220,7 +218,11 @@ def _test_memory(observation, *, detailed):
     return memory
 
 
-def _workspace(briefing, turns, tests):
+def _edit_budget(attempts, valid):
+    return {"test_attempts_left": edit_program.MAX_TESTS - attempts, "available_for_finish": list(valid)}
+
+
+def _workspace(briefing, turns, tests, *, inline_edit):
     """Compare entire Python trees, including helpers. Never read a live file during replay."""
     sources = turns[-1]["python_sources"] if turns else {}
     briefing["python_files"] = [name[:160] for name in sorted(sources)[:8]]
@@ -228,6 +230,8 @@ def _workspace(briefing, turns, tests):
         briefing["more_python_files"] = len(sources) - 8
     valid = [i for i, t in enumerate(tests) if t["valid"]]
     briefing["valid_tests"] = len(valid)
+    if inline_edit and tests:
+        briefing.update(_edit_budget(len(tests), valid))
     # Keep two measured versions in view even after a string of failed revisions.
     recent = set(valid[-2:])
     for i in reversed(range(len(tests))):
@@ -238,38 +242,34 @@ def _workspace(briefing, turns, tests):
         {"test": i, "strategy": tests[i]["strategy"][:160], "valid": tests[i]["valid"]}
         for i in sorted(recent)
     ]
-    inline = {
-        row["observations"][0]["test"]
-        for row in turns
-        if row.get("actions")
-        and row["actions"][0]["action"] == "test"
-        and "code" in row["actions"][0]
-        and "test" in row["observations"][0]
-    }
     for candidate in briefing["tested_candidates"]:
         if not candidate["valid"]:
             continue
         test = tests[candidate["test"]]
         files = test["files"]
-        tested = {name: digest for name, digest in files.items() if name.endswith(".py")}
         candidate.update(
             strategy_sha256_prefix=files[test["strategy"]][:12],
             patch_sha256_prefix=test["patch_sha256"][:12],
+        )
+        if inline_edit:
+            candidate["self_contained"] = True
+            continue
+        tested = {name: digest for name, digest in files.items() if name.endswith(".py")}
+        candidate.update(
             strategy_matches=sources.get(test["strategy"]) == files[test["strategy"]],
             python_files_match=tested == sources,
         )
-        if candidate["test"] in inline:
-            candidate.pop("strategy_matches")
-            candidate.pop("python_files_match")
-            candidate["self_contained"] = True
-    automatic = {row["automatic_test"]["observation"]["test"] for row in turns if "automatic_test" in row}
-    for candidate in briefing["tested_candidates"]:
-        if candidate["test"] in automatic:
-            candidate["automatic"] = True
 
 
 def compact_briefing(
-    briefing, turns, versions, *, track_patches, test_memory="current", workspace_tests=None
+    briefing,
+    turns,
+    versions,
+    *,
+    track_patches,
+    test_memory="current",
+    workspace_tests=None,
+    inline_edit=False,
 ):
     """Keep immutable IDs in the archive and use command/result numbers in the live window."""
     briefing["activity"] = [[r["turn"], r["action"]] for r in briefing["activity"][-4:]]
@@ -286,12 +286,15 @@ def compact_briefing(
     for test in briefing["tested_candidates"]:
         test.pop("evidence")
     if workspace_tests is not None:
-        _workspace(briefing, turns, workspace_tests)
+        _workspace(briefing, turns, workspace_tests, inline_edit=inline_edit)
     if test_memory != "current" and briefing["tested_candidates"]:
         candidates = briefing["tested_candidates"]
-        # A failed revision should not evict the last two measurements.
-        measured = [test for test in candidates if test.get("valid")][-2:]
-        recent = {test["test"]: test for test in [*measured, candidates[-1]]}
+        # A failed revision should not evict useful measurements. The bounded
+        # edit workspace has room for every attempt, including the first one.
+        if not inline_edit:
+            measured = [test for test in candidates if test.get("valid")][-2:]
+            candidates = [*measured, candidates[-1]]
+        recent = {test["test"]: test for test in candidates}
         for turn in reversed(turns):
             obs = _test_result(turn)
             if obs and obs["test"] in recent:
@@ -335,30 +338,10 @@ def history_view(history, turns, policy, now, deadline, *, max_turns=None, works
                     )
             if result := _test_result(row):
                 has_valid_test = has_valid_test or result["valid"]
-                if row["actions"] and "code" in row["actions"][0] and row["actions"][0]["action"] == "test":
-                    from .edit_program import MAX_TESTS
-
+                if "code" in row["actions"][0]:
                     if result["valid"]:
                         selectable.append(result["test"])
-                    update["test_attempts_left"] = MAX_TESTS - result["test"] - 1
-                    update["available_for_finish"] = list(selectable)
-                if receipt := row.get("automatic_test"):
-                    notice = {
-                        "strategy": receipt["action"]["strategy"][:160],
-                        "test": result["test"],
-                        "valid": result["valid"],
-                        **_test_memory(result, detailed=False),
-                    }
-                    if result["valid"]:
-                        notice["details"] = (
-                            f"Use scores(test={result['test']}) for details. Selection is yours."
-                        )
-                    else:
-                        execution = result["execution"]
-                        stream = execution.get("stderr_tail") or execution.get("stderr") or {}
-                        if error := stream.get("text") or stream.get("excerpt_end"):
-                            notice["stderr_tail"] = error[-1200:]
-                    update["automatic_test"] = notice
+                    update.update(_edit_budget(result["test"] + 1, selectable))
         if policy["track_patches"]:
             if row.get("patch_changes"):
                 changes = {d["path"]: d["after"] for d in row["patch_changes"]}
@@ -433,8 +416,9 @@ def compact_result(message, *, repeated, workspace=False, inline_edit=False):
             # Keep the model's prints. Successful load warnings and snapshot
             # metadata remain available through inspect and recall.
             execution = page.pop("execution")
-            if execution.get("stdout", {}).get("text"):
-                page["stdout"] = execution["stdout"]
+            for key in ("stdout", "stdout_tail"):
+                if execution.get(key, {}).get("text"):
+                    page[key] = execution[key]
             page.pop("tested_snapshot", None)
         page["details"] = f'Use scores(test={page["test"]}, split="fit") or split="verify" for details.'
     if message.get("name") == "benchmark" and "split_questions" in page:

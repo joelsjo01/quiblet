@@ -5,7 +5,44 @@ from itertools import permutations
 import pytest
 
 from quiblet import investigator as gen
+from quiblet.learning import plan
 from tools.edit_study import data, design, runner
+
+
+def test_teaching_uses_the_registered_workspace_before_starting_jobs():
+    cases = {"cases": [dict(id="fixture", split="train")]}
+    config = dict(edit_study=True, learning_offline=True)
+    job = dict(kind="teach", id="lesson", case="fixture")
+
+    def check(teacher, **overrides):
+        study = {"jobs": [dict(job, teacher=teacher)]}
+        plan._validate_jobs(study, cases, config=dict(config, **overrides))
+
+    inline = dict(provider="scripted", actions=[dict(action="test", code="pass")])
+    check(inline)
+    with pytest.raises(ValueError):
+        check(inline, edit_study=False)
+    with pytest.raises(ValueError):
+        check(dict(provider="scripted", actions=[dict(action="test", strategy="method.py")]))
+    with pytest.raises(ValueError, match="scripted teaching only"):
+        check(dict(provider="openai"))
+
+
+def test_named_output_rejects_aliases_and_unregistered_artifacts(tmp_path, monkeypatch):
+    monkeypatch.setattr(design, "ROOT", tmp_path.resolve())
+    monkeypatch.setattr(design, "preflight", lambda: dict(config={}))
+    root = design.output("repeat-1")
+    root.mkdir(parents=True)
+    evidence = root / "report.json"
+    evidence.write_text("preserve")
+    with pytest.raises(ValueError, match="Expected new output"):
+        runner.run("repeat-1")
+    assert evidence.read_text() == "preserve" and not (root / "LOCK").exists()
+    design.output("alias").symlink_to(root)
+    with pytest.raises(ValueError, match="alias"):
+        runner.run("alias")
+    with pytest.raises(ValueError, match="study name"):
+        runner.run("x/../../outside")
 
 
 def test_fresh_matched_starts_and_lesson_separation():
@@ -46,37 +83,27 @@ def test_mask_only_deliberate_mistake_and_verify_real_error(tmp_path, monkeypatc
         *[dict(valid=True, validation=dict(empty=False), patch_sha256=h) for h in ("a", "b")],
     ]
     turns = [dict(actions=[a], observations=[{"valid": i != 0}]) for i, a in enumerate(actions)]
-    record = dict(learning=dict(start_turn=0), tests=tests, turns=turns)
-    grade = dict(
-        case_id=job["case"],
-        success=True,
-        assisted=True,
-        eligible_for_rl=False,
-        status="graded",
-        paid_usd=0,
-        paid_eur=0,
-        test=2,
-    )
-    monkeypatch.setattr(data.batches, "admitted", lambda _: (record, grade))
+    record = dict(tests=tests, turns=turns)
+    attempt = dict(grade=dict(success=True, test=2))
     monkeypatch.setattr(data, "_check_script", lambda *args: None)
     rows = [_row(i) for i in range(1, len(turns))]
     monkeypatch.setattr(data.batches, "supervised", lambda *_: (rows, []))
-    assert data._admit(job, {}, None) == (rows, "admitted")
+    assert data._admit(job, attempt, record, None) == (rows, "admitted")
     tests[1]["patch_sha256"] = "b"
-    assert data._admit(job, {}, None) == ([], "unusable_comparison")
+    assert data._admit(job, attempt, record, None) == ([], "unusable_comparison")
     path.write_text("unrelated failure")
     log["sha256"] = gen.sha(path)
     with pytest.raises(ValueError, match="Unexpected error"):
-        data._admit(job, {}, None)
+        data._admit(job, attempt, record, None)
 
 
 def test_single_submission_cannot_substitute_for_earlier_choice(monkeypatch):
     jobs = design.jobs()[:6]
-    results = {j["id"]: dict(grade_sha256="hash", grade=j["teacher"]["actions"][-1]) for j in jobs}
+    lessons = [(j, dict(grade_sha256="hash", grade=j["teacher"]["actions"][-1]), {}) for j in jobs]
     monkeypatch.setattr(data, "_admit", lambda *_: ([_row(0)], "admitted"))
-    assert data.assemble(jobs, results, None)[1]["decisions"] == 6
+    assert data.assemble(lessons, None)[1]["decisions"] == 6
     with pytest.raises(ValueError, match="Insufficient contrasting"):
-        data.assemble([jobs[i] for i in (1, 2, 4, 5)], results, None)
+        data.assemble([lessons[i] for i in (1, 2, 4, 5)], None)
 
 
 def test_replication_is_separate_from_winning_against_both_controls(monkeypatch):

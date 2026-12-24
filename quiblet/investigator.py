@@ -356,6 +356,22 @@ def memory_feedback(folder, generation):
     }
 
 
+def _validate_learning(learning, manifest_sha):
+    """Keep the reported policy and the weights that will actually run in sync."""
+    policy = learning["policy"]
+    if policy["base"] != manifest_sha:
+        raise ValueError("Adapter belongs to a different base model")
+    if type(learning["capture"]) is not bool:
+        raise ValueError("Expected a boolean capture flag")
+    if policy["adapter"] is None:
+        if policy["sha256"] != manifest_sha or "query_rank" in policy:
+            raise ValueError("A trained policy requires an adapter")
+    elif not isinstance(policy["adapter"], str) or not policy["adapter"]:
+        raise ValueError("Expected an adapter path")
+    if "query_rank" in policy and learning["capture"]:
+        raise ValueError("Query policies require pre-attention capture and cannot supply RL samples")
+
+
 def worker(request_path):
     """Called only in the isolated MLX interpreter, with offline environment."""
     request = read(request_path)
@@ -373,6 +389,9 @@ def worker(request_path):
         or read(manifest_path) != request["model_manifest"]
     ):
         raise ValueError("Stale generator or model manifest in worker request")
+    learning = request.get("learning")
+    if learning is not None:
+        _validate_learning(learning, request["model_manifest_sha256"])
     started = time.monotonic()
     result = {
         "status": "started",
@@ -430,17 +449,12 @@ def worker(request_path):
         from .bonsai import load_text
 
         model, tokenizer = load_text(request["model_directory"])
-        learning = request.get("learning")
         recorder = None
         if learning is not None:
             from .learning.adapter import Recorder, attach, load_factors
 
             policy = learning["policy"]
-            if policy.get("query_rank") and learning["capture"]:
-                raise ValueError("Query policies require pre-attention capture and cannot supply RL samples")
-            if policy["base"] != request["model_manifest_sha256"]:
-                raise ValueError("Adapter belongs to a different base model")
-            params = load_factors(policy, model.args) if policy["adapter"] else None
+            params = load_factors(policy, model.args) if policy["adapter"] is not None else None
             tap = attach(model, params)
             if learning["capture"]:
                 recorder = Recorder(tap, config["models"][request["kind"]]["sampling"])
@@ -771,6 +785,8 @@ def generate(
         raise ValueError("Model or seed outside declared comparison")
     manifest = verify_model(model_directory, config["models"][kind])
     manifest_sha = sha(Path(model_directory) / "quiblet-manifest.json")
+    if learning is not None:
+        _validate_learning(learning, manifest_sha)
     output = Path(output).resolve()
     output.mkdir(parents=True, exist_ok=False)
     request = {

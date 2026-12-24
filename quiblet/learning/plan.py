@@ -5,6 +5,7 @@ from pathlib import Path
 
 from .. import investigator as gen
 from ..team_investigator import validate_config
+from ..workspace_tools import team_tools
 from . import teacher_api, validate_sampling
 from .cases import validate_plan
 from .teacher import make_teacher
@@ -66,7 +67,8 @@ def _settings(overrides):
     return settings
 
 
-def _validate_jobs(study, cases, *, resume=False):
+def _validate_jobs(study, cases, *, resume=False, config=None):
+    tools = team_tools(config=config) if config is not None else None
     prior = {"base": {"kind": "base"}}
     names = {"base"}
     registered = {(e["id"], e["split"]) for e in cases["cases"]}
@@ -106,10 +108,15 @@ def _validate_jobs(study, cases, *, resume=False):
 
         if kind == "teach":
             teacher = job["teacher"]
+            if not isinstance(teacher, dict):
+                raise ValueError("Expected a teacher configuration")
             if teacher.get("provider") == "openai":
+                if config and config.get("edit_study"):
+                    # The hosted public-data filter accepts the standard task format only.
+                    raise ValueError("The edit workspace supports scripted teaching only")
                 teacher_api.validate(teacher, skip_expiry=resume)
             else:
-                make_teacher(teacher, Path("unused"))
+                make_teacher(teacher, Path("unused"), tools=tools)
         elif kind == "evaluate":
             refs = _nonempty(job["policies"])
             if (
@@ -211,5 +218,5 @@ def resolve(path, *, resume=False):
     _integer(config["prefill_step_size"])
     if 1 not in config["seeds"] or config["enable_thinking"] is not True:
         raise ValueError("Expected native thinking and episode identity 1")
-    _validate_jobs(study, cases, resume=resume)
+    _validate_jobs(study, cases, resume=resume, config=config)
     return {**study, "settings": settings, "model": str(directory), "config": config, "cases": cases}

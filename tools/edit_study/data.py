@@ -30,20 +30,13 @@ def _check_script(record, teacher):
             raise ValueError("Changed teacher or decision context")
 
 
-def _admit(job, result, model):
-    record, grade = batches.admitted(result)
-    if (
-        grade["case_id"] != job["case"]
-        or grade["status"] == "infra_error"
-        or not grade["assisted"]
-        or grade["eligible_for_rl"]
-        or record["learning"]["start_turn"] != 0
-        or grade["paid_usd"]
-        or grade["paid_eur"]
-    ):
-        raise ValueError("Unregistered teaching attempt")
+def _admit(job, result, record, model):
+    grade = result["grade"]
     if not grade["success"]:
         return [], "independent_check_failed"
+    # supervised() already audits the full session and independently re-scores
+    # the grade. Do it once before reading any paths from the lesson.
+    rows, _ = batches.supervised([result], model)
     _check_script(record, job["teacher"])
     if grade["test"] != job["teacher"]["actions"][-1]["test"]:
         raise ValueError("Submitted the wrong teaching snapshot")
@@ -68,7 +61,6 @@ def _admit(job, result, model):
         or not all(batches._usable(t) for t in record["turns"][start:])
     ):
         return [], "unusable_comparison"
-    rows, _ = batches.supervised([result], model)
     if [r["turn"] for r in rows] != list(range(start, len(record["turns"]))):
         raise ValueError("Incomplete decision record")
     return [r for r in rows if r["turn"] not in job["exclude"]], "admitted"
@@ -93,11 +85,10 @@ def _balance(groups):
     return items
 
 
-def assemble(jobs, results, model):
+def assemble(lessons, model):
     groups, review, choices = [], {}, set()
-    for j in jobs:
-        attempt = results[j["id"]]
-        rows, status = _admit(j, attempt, model)
+    for j, attempt, record in lessons:
+        rows, status = _admit(j, attempt, record, model)
         review[j["case"]] = dict(
             status=status, assessment=attempt["grade_sha256"], turns=[r["turn"] for r in rows]
         )

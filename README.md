@@ -31,31 +31,26 @@ flowchart LR
 ```
 
 1. **Build a case.** [Qualify the update](docs/cases.md) on separate examples. It must show a gain worth keeping and a regression worth repairing. Define acceptable side effects before the investigation.
-2. **Investigate.** Bonsai can read public answers, inspect tensors and activations, run experiments and revise scripts. A quick `benchmark` measures a patch. A formal `test` runs the program that creates the patch, then grades it on both public splits.
+2. **Investigate.** Bonsai reads public answers, inspects weights and writes Python edits. A formal `test` runs the program on a fresh copy of the updated model and measures the patch on both public splits.
 3. **Verify.** With `finish`, Bonsai submits the exact version saved by a test. The [checker](quiblet/learning/assessment.py) rebuilds the patch and checks the target against private examples. On a healthy control, an explicit empty patch keeps the weights unchanged. Stopping without submitting is a separate outcome.
 
 ### Why the workspace matters
 
 Early investigators got stuck rereading files or losing track of which edit produced a score. Quiblet gives one investigator a [persistent workspace](quiblet/research_workspace.py). Scripts and logs stay on disk. When the prompt fills up, [context rebuilding](quiblet/continuity.py) brings back recent experiments, failing examples and the matching patch versions. Editing a patch makes its old score stale.
 
-In a [24-hour public run](docs/04-training-research.md#decision-after-the-full-day) on [TactLM](docs/models.md#other-models) with this simpler harness, Bonsai made 441 decisions and repeated 99 of 183 file reads. It never ran a formal test. That failure shapes what we teach first.
+In a [24-hour run on TactLM](docs/04-training-research.md#decision-after-the-full-day), Bonsai made 441 decisions and repeated 99 of 183 file reads without running a formal test. The [guided repair workspace](quiblet/edit_program.py) lets Bonsai call `test(code)` directly. Quiblet loads the model and saves each patch. The [prompt](quiblet/team_prompts.py) encourages a first test by turn four. Bonsai chooses the edits, gets four test attempts and can submit any valid attempt or stop.
 
 ## How Bonsai learns
 
-Quiblet trains the **investigator**. The target checkpoints stay fixed between attempts. A rank-8 [LoRA adapter](quiblet/learning/adapter.py) on Bonsai’s last feed-forward block gives the optimizer 540,672 trainable parameters while the base model stays frozen.
+Quiblet trains the **investigator** through [LoRA adapters](quiblet/learning/adapter.py) in Bonsai’s final block. Bonsai’s base weights and the target checkpoints stay fixed.
 
 ### Supervised fine-tuning
 
 A model that rarely submits a program gets little feedback about repair quality. Scripted demonstrations show the full sequence from the first experiment to a tested submission.
 
-The [paired study](docs/04-training-research.md#paired-supervised-pilot) compares two ways to teach the same actions. Each case contributes equally to both fits.
+The [first study](docs/04-training-research.md#paired-supervised-pilot) taught the same actions from a fresh workspace and after four of Bonsai’s own turns. Only verified teacher calls and their end tokens receive training loss. Earlier mistakes provide context.
 
-| Training set | What Bonsai sees before the teacher takes over |
-| --- | --- |
-| Clean demonstrations | The original task and a fresh workspace |
-| Corrections | The same task after four of Bonsai’s own turns, including any mistakes |
-
-Both fits use identical verified teacher actions. Only the teacher’s tool calls and end-of-turn tokens receive training loss. Earlier mistakes provide context without becoming examples to imitate.
+The [edit study](docs/04-training-research.md#learning-to-test-and-submit-a-weight-edit) used six lessons with 21 decisions and 2,323 labeled tokens. It compared two adapters with **675,840 trainable parameters each**. One trained only the feed-forward projections. The other split the same budget between feed-forward projections and attention queries.
 
 ### Reinforcement learning
 
@@ -65,11 +60,11 @@ Quiblet runs two unaided attempts from the same starting state with different sa
 
 For repairs that pass the preservation checks, the [reward](docs/04-training-research.md#what-gets-rewarded) is `(success + recovery × retention × (1 − damage)) / 2`. Success is 1 if every required check passes and 0 otherwise. A confirmed preservation failure scores zero. Worker failures are excluded.
 
-A separate supervised comparison reuses successful actions from the same attempts to measure what RL adds beyond imitation.
+A separate supervised comparison reuses successful actions from the same attempts to measure what RL adds beyond imitation. The current RL trainer supports feed-forward adapters only.
 
 ## Models and data
 
-Of 21 candidate cases, 14 produced verified repairs. The pilot uses **12 checkpoint pairs** across four model families. Each has a demonstration and a correction. The two training sets each contain **74 teacher decisions** and **11,903 labeled tokens**.
+Of 21 candidate cases, 14 produced verified repairs. The first supervised pilot used **12 checkpoint pairs** across four model families. Each has a demonstration and a correction. The two training sets each contain **74 teacher decisions** and **11,903 labeled tokens**.
 
 | Role | Starting model | Updated targets |
 | --- | --- | --- |
@@ -107,8 +102,16 @@ Quiblet is designed for local runs on the 16 GB M4 used for development. MLX run
 
 ## Results
 
-**The paired supervised study is next.** Frozen Bonsai and the two supervised adapters will each get the same Gemma task and budget. We’ll measure whether they write, test and submit a working program without help.
+In [18 matched investigations](docs/04-training-research.md#learning-to-test-and-submit-a-weight-edit), each version of Bonsai tried three familiar training cases twice in the same guided workspace. Only the adapter that trained attention queries submitted changed weights in all six attempts.
 
-A simple rule using public scores reproduces all 11 demonstrated choices between two repairs. We’ll need independent comparisons on unfamiliar targets to establish whether supervised learning or RL improves repair judgment.
+| Investigator | Submitted changed weights | Passed independent checks |
+| --- | ---: | ---: |
+| Frozen Bonsai | 2/6 | 1/6 |
+| Feed-forward only | 3/6 | 1/6 |
+| Feed-forward + attention queries | **6/6** | **2/6** |
+
+Bonsai passed only on extraction. A simple weight blend passed both extraction and arithmetic. On routing, both submissions from the attention adapter erased all 164 new gains.
+
+**Next step** — Keep the attention and feed-forward adapter as the leading candidate. Continue supervised training to teach Bonsai when to change methods or decline a harmful edit before moving to RL.
 
 [Research plan](docs/PROJECT.md) · [Harness experiments](docs/harness-experiments.md) · [Training design and evidence](docs/04-training-research.md)

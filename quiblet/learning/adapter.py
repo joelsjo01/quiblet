@@ -21,7 +21,7 @@ def save_training_tensors(path, tensors):
 
 def load_training_tensors(path):
     tensors, metadata = mx.load(str(path), return_metadata=True)
-    if metadata.get("base_sha256") != BONSAI_FILES["model.safetensors"]:
+    if not metadata or metadata.get("base_sha256") != BONSAI_FILES["model.safetensors"]:
         raise ValueError(f"Training tensors require the current base model: {path}")
     return tensors
 
@@ -68,21 +68,23 @@ def load_factors(policy, args):
     return params
 
 
-def project(base, x, params, name):
+def _delta(x, params, name):
     """Apply the low-rank branch in the original basis. Scaling alpha/rank = 1."""
+    return (x.astype(mx.float32) @ params[name + "_a"]) @ params[name + "_b"]
+
+
+def project(base, x, params, name):
     y = base(x)
     if params is None:
         return y
-    delta = (x.astype(mx.float32) @ params[name + "_a"]) @ params[name + "_b"]
-    return y + delta.astype(y.dtype)
+    return y + _delta(x, params, name).astype(y.dtype)
 
 
 def project_queries(base, x, params, heads):
     """The packed projection interleaves query and gate *within each head*."""
     q, gate = mx.split(base(x).reshape(*x.shape[:-1], heads, -1), 2, axis=-1)
     if params is not None and "query_a" in params:
-        delta = (x.astype(mx.float32) @ params["query_a"]) @ params["query_b"]
-        q = q + delta.reshape(q.shape).astype(q.dtype)
+        q = q + _delta(x, params, "query").reshape(q.shape).astype(q.dtype)
     return q, gate
 
 

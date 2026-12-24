@@ -45,17 +45,25 @@ def _spans(positions, chunk):
             start = i
 
 
+def _positive(value):
+    return type(value) in (float, int) and 0 < value < math.inf
+
+
 def validate(job):
-    config, model = job["config"], Path(job["model"])
+    config, model, settings = job["config"], Path(job["model"]), job["settings"]
     base = gen.sha(model / "quiblet-manifest.json")
     if (
         job["mode"] != "sft"
         or job["optimizer"] is not None
         or job["reference"] is not None
+        or type(job["divisor"]) is not int
         or job["divisor"] != 1
-        or job["policy"] != dict(rank=8, base=base, adapter=None, sha256=base)
-        or any(job["settings"][k] != v for k, v in SETTINGS.items())
+        or job["policy"] != dict(rank=SETTINGS["rank"], base=base, adapter=None, sha256=base)
+        or any(type(settings[k]) is not type(v) or settings[k] != v for k, v in SETTINGS.items())
+        or settings["sft_lr"] != settings["lr"]
+        or type(config["prefill_step_size"]) is not int
         or config["prefill_step_size"] <= 0
+        or any(not _positive(r["weight"]) or r["weight"] > 1 for r in job["items"])
         or not math.isclose(math.fsum(r["weight"] for r in job["items"]), 1.0, rel_tol=1e-10)
     ):
         raise ValueError("Expected a fresh normalized paired SFT job")
@@ -69,15 +77,14 @@ def validate(job):
             not 0 < len(row["prompt"]) <= config["team"]["max_prompt_tokens"]
             or len(seq) > limit
             or any(type(t) is not int or not 0 <= t < dims["vocab_size"] for t in seq)
-            or not 0 < row["weight"] <= 1
         ):
-            raise ValueError("Labels must fit the unquantized context and have positive weights")
+            raise ValueError("Labels must fit the vocabulary and unquantized context")
 
 
 def _verify_features(folder, job, dims, receipts):
     import numpy as np
 
-    from tools.paired_sft.checkpoint import _load
+    from tools.paired_sft.checkpoint import _load, _regular
 
     size = dims["hidden_size"]
     total = 0
@@ -86,7 +93,7 @@ def _verify_features(folder, job, dims, receipts):
     for i, (row, receipt) in enumerate(zip(job["items"], receipts, strict=True)):
         if not i or job["items"][i - 1]["case"] != row["case"]:
             previous.clear()
-        path = _cache(folder, i)
+        path = _regular(_cache(folder, i))
         positions, tokens = _labels(row)
         length = len(row["prompt"]) + len(row["tokens"]) - 1
         n = receipt["reused_prompt"]
@@ -99,8 +106,7 @@ def _verify_features(folder, job, dims, receipts):
             or not 0 <= n < len(row["prompt"])
             or n % step
             or receipt["slot"] not in (("opening", "latest") if n else (None,))
-            or n
-            and not any(p[:n] == row["prompt"][:n] for p in previous)
+            or (n and not any(p[:n] == row["prompt"][:n] for p in previous))
         ):
             raise ValueError(f"Different or altered paired SFT cache at {path}")
         previous.append(row["prompt"])
@@ -118,68 +124,83 @@ def _verify_features(folder, job, dims, receipts):
     return total
 
 
-def _positive(value):
-    return type(value) in (float, int) and 0 < value < math.inf
+def _verify_adapter(folder, name, policy, base, dims):
+    from tools.paired_sft.checkpoint import _load, _regular
+
+    file = _regular(folder / f"{name}.safetensors")
+    spec = ARMS[name]
+    expected = dict(base=base, **spec, adapter=str(file), sha256=gen.sha(file))
+    if fingerprint(policy) != fingerprint(expected):
+        raise ValueError(f"Different {name} adapter")
+    h, ff, rank = dims["hidden_size"], dims["intermediate_size"], spec["rank"]
+    shapes = dict(
+        up_a=(h, rank),
+        up_b=(rank, ff),
+        gate_a=(h, rank),
+        gate_b=(rank, ff),
+        down_a=(ff, rank),
+        down_b=(rank, h),
+    )
+    if q := spec.get("query_rank"):
+        shapes.update(query_a=(h, q), query_b=(q, dims["num_attention_heads"] * dims["head_dim"]))
+    values = _load(file, shapes)
+    if sum(v.size for v in values.values()) != PARAMETERS or not all(v.any() for v in values.values()):
+        raise ValueError("Empty or mismatched paired factors")
 
 
 def verify(path, result, job):
     """Validate fresh and resumed fits using only saved files and the host runtime."""
-    from tools.paired_sft.checkpoint import _load, _regular
+    from tools.paired_sft.checkpoint import _regular
 
     folder = path.parent
     validate(job)
     if (
         folder.resolve() != folder
         or fingerprint(gen.read(_regular(path))) != fingerprint(job)
-        or result != gen.read(_regular(folder / "fit.json"))
+        or fingerprint(result) != fingerprint(gen.read(_regular(folder / "fit.json")))
         or gen.sha(path) != result["job_sha256"]
         or result["policies"].keys() != ARMS.keys()
         or result["runs"].keys() != ARMS.keys()
         or result["runs"]["mlp"]["before"] != result["runs"]["query"]["before"]
-        or not 0 < result["preparation_seconds"] < result["worker_seconds"] < math.inf
+        or not _positive(result["preparation_seconds"])
+        or not _positive(result["worker_seconds"])
         or type(result["mlx_peak_bytes"]) is not int
         or result["mlx_peak_bytes"] <= 0
-        or not all(result["versions"][p] for p in ("mlx", "mlx-metal", "mlx-lm"))
+        or not all(
+            isinstance(result["versions"][p], str) and result["versions"][p]
+            for p in ("mlx", "mlx-metal", "mlx-lm")
+        )
     ):
         raise ValueError("Changed paired training request or receipt")
-    dims = gen.read(Path(job["model"]) / "config.json")["text_config"]
+    model = Path(job["model"])
+    gen.verify_model(model, job["config"]["models"]["qwen"])
+    dims = gen.read(model / "config.json")["text_config"]
     total = _verify_features(folder, job, dims, result["features"])
-    h, ff = dims["hidden_size"], dims["intermediate_size"]
-    for name, spec in ARMS.items():
-        file = folder / f"{name}.safetensors"
-        policy = result["policies"][name]
+    elapsed = result["preparation_seconds"]
+    for name in ARMS:
+        _verify_adapter(folder, name, result["policies"][name], job["policy"]["base"], dims)
         run = result["runs"][name]
         if (
-            policy != dict(base=job["policy"]["base"], **spec, adapter=str(file), sha256=gen.sha(file))
-            or run["parameters"] != PARAMETERS
+            run["parameters"] != PARAMETERS
             or not _positive(run["seconds"])
             or not _positive(run["before"])
             or not _positive(run["after"])
             or len(run["history"]) != SETTINGS["epochs"]
             or run["before"] != run["history"][0]["objective"]
         ):
-            raise ValueError("Different adapter or incomplete training record")
+            raise ValueError("Incomplete paired training record")
+        elapsed += run["seconds"]
         for i, row in enumerate(run["history"], 1):
             if (
-                row["step"] != i
+                type(row["step"]) is not int
+                or row["step"] != i
+                or type(row["tokens"]) is not int
                 or row["tokens"] != total
                 or not all(_positive(row[k]) for k in ("gradient_norm", "change_norm", "objective"))
             ):
                 raise ValueError("Invalid paired update")
-        rank = spec["rank"]
-        shapes = dict(
-            up_a=(h, rank),
-            up_b=(rank, ff),
-            gate_a=(h, rank),
-            gate_b=(rank, ff),
-            down_a=(ff, rank),
-            down_b=(rank, h),
-        )
-        if q := spec.get("query_rank"):
-            shapes.update(query_a=(h, q), query_b=(q, dims["num_attention_heads"] * dims["head_dim"]))
-        values = _load(file, shapes)
-        if sum(v.size for v in values.values()) != PARAMETERS or not all(v.any() for v in values.values()):
-            raise ValueError("Empty or mismatched paired factors")
+    if elapsed > result["worker_seconds"]:
+        raise ValueError("Paired update durations exceed worker time")
 
 
 def _attention(query, keys, values, scale):

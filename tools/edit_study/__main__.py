@@ -11,13 +11,21 @@ from tools.edit_study import design, runner
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("check", "run", "status"))
-    command = parser.parse_args().command
-    if command == "run":
-        print(runner.run()["successes"])
-    elif command == "status":
-        report = status.status(design.OUTPUT)
-        folder = design.OUTPUT / "jobs/fit/update"
+    commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("check", help="Validate the registered inputs without starting jobs")
+    run = commands.add_parser("run", help="Start a new study or resume that exact registration")
+    run.add_argument("--name", required=True, help="Local output suffix for artifacts/edit-study-NAME")
+    inspect = commands.add_parser("status", help="Inspect a study without loading models")
+    inspect.add_argument("--name", default="20261224", help="Study suffix (default 20261224)")
+    args = parser.parse_args()
+    if args.command == "run":
+        print(runner.run(args.name)["successes"])
+    elif args.command == "status":
+        root = design.output(args.name)
+        if not (root / "registration.json").is_file():
+            parser.error(f"No registered study at {root}")
+        report = status.status(root)
+        folder = root / "jobs/fit/update"
         if folder.exists():
             report["cached_decisions"] = len(list(folder.glob("features-*.safetensors")))
         if (folder / "fit.json").exists():

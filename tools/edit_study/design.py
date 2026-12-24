@@ -1,28 +1,37 @@
 """One fixed offline comparison of two equal-size adapters and frozen Bonsai."""
 
+import re
 from pathlib import Path
 
 from quiblet import investigator as gen
 from quiblet.learning import validate_sampling
-from quiblet.learning.teacher import make_teacher, native_answer
+from quiblet.learning.teacher import make_teacher
 from quiblet.supervision import fingerprint
 from quiblet.team_investigator import ROOT, validate_config
 from quiblet.workspace_tools import team_tools
-from tools.edit_study import lessons, optimizer
-from tools.feedback_screen import inputs
-from tools.feedback_screen.runner import _sources as verification_sources
+from tools.edit_study import inputs, lessons, optimizer
+from tools.paired_sft import pilot
 
-OUTPUT = ROOT / "artifacts/edit-study-20261224"
 ARMS = ("base", *optimizer.ARMS)
 SECONDS = 10_800
 TURNS = 32
-PARENT = "8e6de7c95f072724734a23c1e2c367c86deb5758b43004bb4be000aba03cf8c5"
+
+
+def output(name):
+    """Keep separate registrations for runs with different source revisions."""
+    if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,63}", name):
+        raise ValueError("Use a short lowercase study name with letters, digits, hyphens or underscores")
+    root = ROOT / "artifacts" / f"edit-study-{name}"
+    if root.resolve() != root:
+        raise ValueError("Unexpected output alias")
+    return root
 
 
 def sources():
     return {
-        **verification_sources(),
-        **{str(p.relative_to(ROOT)): gen.sha(p) for p in sorted(Path(__file__).parent.glob("*.py"))},
+        str(path.relative_to(ROOT)): gen.sha(path)
+        for folder in (Path(__file__).parent, Path(pilot.__file__).parent)
+        for path in sorted(folder.glob("*.py"))
     }
 
 
@@ -82,25 +91,25 @@ def jobs():
 def preflight():
     code = sources()
     original = inputs.inputs()
-    train = lessons.cases()
     targets = original["cases"]
     cfg = config(original["config"])
     queue = jobs()
+    teaching = [j for j in queue if j["kind"] == "teach"]
+    train = {j["case"]: original["train"].get(j["case"]) for j in teaching}
     if (
-        gen.sha(OUTPUT.parent / "corrective-sft-20261222/report.json") != PARENT
-        or set(train) & set(targets)
+        set(train) & set(targets)
         or targets.keys() != set(inputs.CASE_IDS)
-        or len(train) != 6
-        or any(c["split"] != "train" or c["id"] != k for k, c in {**train, **targets}.items())
+        or original["controls"].keys() != targets.keys()
+        or len(train) != len(teaching)
+        or len(teaching) != 6
+        or any(not c or c["split"] != "train" or c["id"] != k for k, c in {**train, **targets}.items())
         or set(c["panel_sha256"] for c in train.values()) & set(c["panel_sha256"] for c in targets.values())
         or len({j["id"] for j in queue}) != len(queue)
     ):
         raise ValueError("Expected distinct teaching and comparison tasks in the reviewed training split")
-    for j in queue:
-        if j["kind"] == "teach":
-            make_teacher(j["teacher"], OUTPUT / "unused")
-            for action in j["teacher"]["actions"]:
-                native_answer(action, team_tools(config=cfg))
+    tools = team_tools(config=cfg)
+    for j in teaching:
+        make_teacher(j["teacher"], ROOT / "artifacts/teacher-ledger.jsonl", tools=tools)
     spec = dict(
         version=1,
         config=cfg,
@@ -116,9 +125,8 @@ def preflight():
         max_turns=TURNS,
         runner_sources=code,
         arms=optimizer.ARMS,
-        provenance=dict(
-            original["provenance"], prior_report_sha256=PARENT, script_sha256=fingerprint(lessons.lessons())
-        ),
+        # Preserve the original study's lesson identity independently of job seeds and scheduling.
+        provenance=dict(original["provenance"], script_sha256=fingerprint(lessons.lessons())),
     )
     if code != sources():
         raise ValueError("Changed study during preflight")

@@ -3,14 +3,16 @@
 import json
 import shutil
 from collections import defaultdict
+from pathlib import Path
 
 from quiblet import investigator as gen, research_investigator as flow
 from quiblet.cases import verified_bytes
 from quiblet.learning import assessment, journal, study
 from quiblet.learning.evaluation import compare_attempts
 from quiblet.supervision import fingerprint
+from quiblet.team_audit import verify_session
 from tools.edit_study import data, design, optimizer
-from tools.feedback_screen.runner import _check_submission
+from tools.edit_study.inputs import verify_submission
 
 
 def _bind(path, value):
@@ -91,12 +93,18 @@ class EditStudy(study.Study):
         if self.base != plan["base"] or plan["jobs"] != design.jobs() or plan["arms"] != optimizer.ARMS:
             raise ValueError("Unexpected base, jobs or adapter sizes")
         self.policies = {"base": self.base}
+        self.worker_versions = plan["provenance"]["worker_versions"]
         self.openings = {}
         self.traces = {}
 
     def _dataset(self):
-        teaching = [j for j in self.plan["jobs"] if j["kind"] == "teach"]
-        rows, manifest = data.assemble(teaching, self.results, self.model)
+        def lessons():
+            for job in self.plan["jobs"]:
+                if job["kind"] == "teach":
+                    result = self.results[job["id"]]
+                    yield job, result, self._verified_attempt(job, result)
+
+        rows, manifest = data.assemble(lessons(), self.model)
         job = study.update_job(self.plan, "sft", self.results["base"], rows)
         optimizer.validate(job)
         return job, manifest
@@ -135,6 +143,7 @@ class EditStudy(study.Study):
             job, manifest = self._dataset()
             if (
                 result["fit_sha256"] != gen.sha(folder / "fit.json")
+                or result["fit"]["versions"] != self.worker_versions
                 or result["mixture"] != manifest
                 or manifest != gen.read(self.root / "mixture.json")
             ):
@@ -161,20 +170,21 @@ class EditStudy(study.Study):
             teacher=teacher,
         )
 
-    def _accept(self, job, result):
+    def _verified_attempt(self, job, result):
+        """Bind lessons and trials to their own nested journal, start and independent replay."""
         case = self.cases[job["case"], "train"]
         folder = self.root / "jobs" / job["id"] / "attempt"
         g = result["grade"]
         session = json.loads(verified_bytes(folder / "session/session.json", g["session_sha256"]))
-        policy = self.policies[job["arm"]]
-        meta = session["learning"]
+        teacher = job.get("teacher")
+        policy = self.policies[job.get("arm", "base")]
         key = fingerprint(case)
         expected = dict(
             case_sha256=key,
             state=fingerprint(dict(case=key, study=self.identity, start=0)),
-            actor="student",
+            actor="teacher" if teacher else "student",
             policy=policy,
-            assisted=False,
+            assisted=bool(teacher),
             capture=False,
             split="train",
             start_turn=0,
@@ -184,41 +194,82 @@ class EditStudy(study.Study):
             wall_seconds=self.plan["wall_seconds"],
             deadline=self.registration["epoch"] + self.plan["wall_seconds"],
         )
-        attempt = journal._committed(folder, fingerprint([expected, None, False]))
-        opening = fingerprint(gen.read(folder / "session/turn-000/prompt-tokens.json"))
+        attempt = journal._committed(folder, fingerprint([expected, teacher, False]))
         if (
-            meta != expected
-            or attempt["grade"] != g
+            session["learning"] != expected
+            or any(attempt[k] != result[k] for k in ("grade", "grade_sha256", "directory"))
             or result["directory"] != str(folder / "session")
             or json.loads(verified_bytes(folder / "grade/assessment.json", result["grade_sha256"])) != g
-            or g["case_id"] != case["id"]
-            or g["case_sha256"] != key
-            or g["panel_sha256"] != case["panel_sha256"]
-            or g["qualification_sha256"] != self.plan["controls"][case["id"]]["qualification_sha256"]
-            or g["config_sha256"] != gen.sha(self.config)
-            or g["model_sha256"] != self.base["base"]
-            or g["sources_sha256"] != fingerprint(self.registration["sources"])
-            or g["split"] != "train"
-            or g["status"] == "infra_error"
+            or session["private_sha256"] != case["private_sha256"]
+            or session["config_sha256"] != gen.sha(self.config)
+            or session["model_manifest_sha256"] != self.base["base"]
+            or session["sources"] != self.registration["sources"]
+        ):
+            raise ValueError("Mismatched study, policy or attempt receipt")
+
+        # A journal entry seals the session index, not each file referenced by it.
+        # Successful lessons get the same full audit when building the training batch.
+        if (
+            not (teacher and g["success"])
+            and verify_session(folder / "session", control=self.control) != session
+        ):
+            raise ValueError("Investigation changed during audit")
+
+        calls = session["generations"]
+        if (
+            not 0 < len(calls) <= expected["max_turns"]
+            or len(calls) != len(session["turns"])
+            or any(c["sampling_seed"] != flow.turn_sampling_seed(job["seed"], i) for i, c in enumerate(calls))
+        ):
+            raise ValueError("Unmatched turn budget or sampling seed")
+        labels = ("kind", "lineage", "mechanism", "family", "split", "panel_sha256")
+        attribution = dict(
+            assessment._attribution(session),
+            **{name: case[name] for name in labels},
+            case_id=case["id"],
+            case_sha256=key,
+            config_sha256=session["config_sha256"],
+            model_sha256=session["model_manifest_sha256"],
+            sources_sha256=fingerprint(session["sources"]),
+            first_prompt_sha256=session["turns"][0]["prompt_tokens_sha256"],
+            seed=session["seed"],
+            turns=len(calls),
+            tests=len(session["tests"]),
+            termination=session["termination"],
+            investigation_seconds=session["wall_seconds"],
+            output_tokens=sum(c.get("recorded_generation_tokens", 0) for c in calls),
+            eligible_for_rl=False,
+            paid_usd=0,
+            paid_eur=0,
+        )
+        if g["status"] == "infra_error" or any(g[k] != v for k, v in attribution.items()):
+            raise ValueError("Assessment disagrees with the registered case or recorded attempt")
+        verify_submission(case, folder / "grade", session, g)
+        return session
+
+    def _accept(self, job, result):
+        session = self._verified_attempt(job, result)
+        g = result["grade"]
+        opening = fingerprint(gen.read(Path(result["directory"]) / "turn-000/prompt-tokens.json"))
+        policy = self.policies[job["arm"]]
+        if (
+            g["qualification_sha256"] != self.plan["controls"][job["case"]]["qualification_sha256"]
             or g["assisted"]
-            or g["eligible_for_rl"]
-            or g["paid_usd"]
-            or g["paid_eur"]
-            or any(g[k] != v for k, v in assessment._attribution(session).items())
             or opening != g["first_prompt_sha256"]
             or opening != self.openings.setdefault((job["case"], job["seed"]), opening)
             or any(
-                call["sampling_seed"] != flow.turn_sampling_seed(job["seed"], i)
-                or (call.get("supervision") or {}).get("reason") != "session_deadline"
-                and call.get("learning") != dict(policy=policy, capture=False)
-                for i, call in enumerate(session["generations"])
+                (call.get("supervision") or {}).get("reason") != "session_deadline"
+                and (
+                    call.get("learning") != dict(policy=policy, capture=False)
+                    or any(call.get("environment", {}).get(k) != v for k, v in self.worker_versions.items())
+                )
+                for call in session["generations"]
             )
         ):
-            raise ValueError("Mismatched policy, start, grade or independent evidence")
-        _check_submission(case, folder / "grade", session, g)
+            raise ValueError("Different opening, policy, environment or assistance in matched trials")
         return dict(
             _trace(session),
-            case=case["id"],
+            case=job["case"],
             arm=job["arm"],
             seed=job["seed"],
             success=g["success"],
@@ -251,11 +302,14 @@ class EditStudy(study.Study):
         return report
 
 
-def run():
-    root = design.OUTPUT
+def run(name):
     with study.isolated_teacher_key():
-        if root.resolve() != root or (root / "extensions.json").exists():
-            raise ValueError("Expected the fixed local output")
+        plan = design.preflight()
+        root = design.output(name)
         root.mkdir(mode=0o700, exist_ok=True)
+        if not (root / "registration.json").exists():
+            journal.check_initial_output(root, plan["config"])
         with journal.locked_output(root):
-            return EditStudy(design.preflight(), root).execute()
+            if (root / "extensions.json").exists():
+                raise ValueError("The edit comparison has a fixed queue")
+            return EditStudy(plan, root).execute()
