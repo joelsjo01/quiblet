@@ -10,7 +10,7 @@ import math
 import zipfile
 from pathlib import Path
 
-from . import continuity, investigator as gen, research_investigator as flow
+from . import automatic_tests, continuity, edit_program, investigator as gen, research_investigator as flow
 from .supervision import ControlledInterrupt, canonical_action, fingerprint
 from .team_investigator import recent_commands, team_tools, validate_config
 from .team_memory import (
@@ -820,6 +820,7 @@ class _Replay:
 
     def __init__(self, directory, record, store, config):
         self.directory, self.record, self.store = directory, record, store
+        self.edit_study = config.get("edit_study", False)
         self.role, self.activation = "lead", 0
         self.activity, self.memories = [], {}
         self.available = set()
@@ -936,7 +937,58 @@ class _Replay:
             }
         )
 
-    def call(self, action, observation, turn):
+    def candidate_feedback(self, row, exchange, config):
+        """Recover the trigger from archived bytes, separately from the native call list."""
+        turn = row["turn"]
+        turns = self.record["turns"][:turn]
+        previous = turns[-1]["python_sources"] if turns else {}
+        sources = row["python_sources"]
+        meta = self.record.get("learning", {})
+        expected = None
+        if automatic_tests.enabled(meta, config) and previous != sources:
+            scan = row["strategy_scan"]
+            _require(
+                exchange.pop("strategy_scan") == scan
+                and scan == automatic_tests.scan(self.directory, previous, sources, recorded=scan),
+                "Strategy declarations differ from the archived Python sources",
+            )
+            if meta.get("automatic_tests"):
+                expected = automatic_tests.choose(turns, sources, scan["strategies"])
+        else:
+            _require("strategy_scan" not in row, "Unexpected strategy scan")
+        if "automatic_test" not in row:
+            _require(
+                expected is None or any(e["turn"] == turn for e in self.record["interruptions"]),
+                "Missing automatic test for a new strategy",
+            )
+            return
+        receipt = row["automatic_test"]
+        _require(
+            expected is not None
+            and exchange.pop("automatic_test") == receipt
+            and set(receipt) == {"action", "observation"}
+            and receipt["action"] == expected,
+            "Unexpected or altered automatic test",
+        )
+        observation = receipt["observation"]
+        public = {k: v for k, v in observation.items() if k != "evidence_artifact"}
+        self.artifact(
+            observation["evidence_artifact"],
+            "automatic_test",
+            "host",
+            {"turn": turn, "action": expected, "observation": public},
+        )
+        _require("test" in public, "Automatic test lacks a test number")
+        self.call(expected, observation, turn, automatic=True)
+        test = self.record["tests"][public["test"]]
+        _require(
+            sources == {k: v for k, v in test["files"].items() if k.endswith(".py")}
+            and Path(test["snapshot"]) == self.directory / f"test-{public['test']:03d}" / "snapshot"
+            and flow.tree_identity(test["snapshot"]) == test["files"],
+            "Automatic test snapshot differs from the saved program",
+        )
+
+    def call(self, action, observation, turn, *, automatic=False):
         name, role = action["action"], self.role
         origin = self.record.get("branch_origin")
         historical_workspace = (
@@ -949,7 +1001,11 @@ class _Replay:
             # Raw action dictionaries were already checked against the native
             # response and immutable observation artifact. Only execution uses
             # this copy, matching the host's public path contract independently.
-            if name in {"write", "edit", "run", "test", "publish", "inspect_test"}:
+            if name == "test" and self.edit_study:
+                _require(len(self.tests) < edit_program.MAX_TESTS, "Edit attempts exceed the study limit")
+                _require(set(action) == {"action", "code"} and not automatic, "Unexpected edit test")
+                action = dict(action, strategy=edit_program.FILENAME)
+            elif name in {"write", "edit", "run", "test", "publish", "inspect_test"}:
                 field = "strategy" if name == "test" else "path"
                 action = {**action, field: _workspace_path(historical_workspace, action[field])}
             if name == "scores":
@@ -1070,6 +1126,17 @@ class _Replay:
                     "Investigation test ledger differs from actual investigator tests",
                 )
                 test = self.record["tests"][index]
+                if self.edit_study:
+                    # Check failed versions too. They can influence the next edit.
+                    source = edit_program.source(action["code"])
+                    snapshot = self.directory / f"test-{index:03d}" / "snapshot"
+                    _require(
+                        Path(test["snapshot"]) == snapshot
+                        and not snapshot.is_symlink()
+                        and test["files"] == {edit_program.FILENAME: hashlib.sha256(source).hexdigest()}
+                        and flow.tree_identity(snapshot) == test["files"],
+                        "Tested edit differs from the investigator's code",
+                    )
                 _require(
                     test["strategy"] == action["strategy"]
                     and test["valid"] == public.get("valid")
@@ -1143,17 +1210,22 @@ class _Replay:
                     "The investigator selected a candidate before a valid test",
                 )
         self.available.add(artifact["id"])
-        if accepted and name in {
-            "write",
-            "edit",
-            "python",
-            "run",
-            "terminal",
-            "benchmark",
-            "test",
-            "research",
-            "publish",
-        }:
+        if (
+            accepted
+            and not automatic
+            and name
+            in {
+                "write",
+                "edit",
+                "python",
+                "run",
+                "terminal",
+                "benchmark",
+                "test",
+                "research",
+                "publish",
+            }
+        ):
             self.activity.append({"turn": turn, "role": role, "action": name, "artifact": artifact})
 
     def finish(self):
@@ -1319,6 +1391,7 @@ def verify_session(directory, *, control=None):
         record = gen.read(_file(directory, directory / "session.json"))
         _require(record.get("session_type") == "solo_v1", "Unknown solo session type")
         config = _sources(directory, record)
+        automatic_tests.enabled(record.get("learning", {}), config)
         if "harness_diagnostic" in record:
             from .harness_diagnostics import verify_diagnostic
 
@@ -1487,10 +1560,12 @@ def verify_session(directory, *, control=None):
                         sources == (record["turns"][index - 1]["python_sources"] if index else {}),
                         "Python files changed without a writer",
                     )
+                replay.candidate_feedback(row, exchange, config)
                 if (
                     row["actions"]
                     and row["actions"][0]["action"] == "test"
                     and row["observations"][0].get("valid")
+                    and not replay.edit_study  # Self-contained edits were checked in replay.call.
                 ):
                     files = record["tests"][row["observations"][0]["test"]]["files"]
                     _require(

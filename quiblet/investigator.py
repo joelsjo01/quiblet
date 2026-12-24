@@ -436,6 +436,8 @@ def worker(request_path):
             from .learning.adapter import Recorder, attach, load_factors
 
             policy = learning["policy"]
+            if policy.get("query_rank") and learning["capture"]:
+                raise ValueError("Query policies require pre-attention capture and cannot supply RL samples")
             if policy["base"] != request["model_manifest_sha256"]:
                 raise ValueError("Adapter belongs to a different base model")
             params = load_factors(policy, model.args) if policy["adapter"] else None

@@ -1,4 +1,4 @@
-"""Last-block LoRA for the native rotated Bonsai pack. Only the six factors train."""
+"""Last-block LoRA for Bonsai. Optional query factors are for supervised policies only."""
 
 from collections import deque
 from pathlib import Path
@@ -26,15 +26,23 @@ def load_training_tensors(path):
     return tensors
 
 
-def factors(hidden, intermediate, rank, seed):
+def factors(hidden, intermediate, rank, seed, *, query_rank=0, query_width=0):
     if type(rank) is not int or rank < 1 or rank > min(hidden, intermediate):
         raise ValueError("Invalid LoRA rank")
+    if type(query_rank) is not int or not 0 <= query_rank <= min(hidden, query_width):
+        raise ValueError("Invalid query LoRA rank")
     params = {}
     for name, key in zip(PROJECTIONS, mx.random.split(mx.random.key(seed), 3), strict=True):
         width, rows = (intermediate, hidden) if name == "down" else (hidden, intermediate)
         bound = width**-0.5
         params[name + "_a"] = mx.random.uniform(-bound, bound, (width, rank), key=key)
         params[name + "_b"] = mx.zeros((rank, rows))
+    if query_rank:
+        bound = hidden**-0.5
+        params["query_a"] = mx.random.uniform(
+            -bound, bound, (hidden, query_rank), key=mx.random.key(seed + 1)
+        )
+        params["query_b"] = mx.zeros((query_rank, query_width))
     return params
 
 
@@ -43,7 +51,15 @@ def load_factors(policy, args):
     if sha(path) != policy["sha256"]:
         raise ValueError("Adapter identity changed")
     params = load_training_tensors(path)
-    expected = factors(args.hidden_size, args.intermediate_size, policy["rank"], 0)
+    query = policy.get("query_rank", 0)
+    expected = factors(
+        args.hidden_size,
+        args.intermediate_size,
+        policy["rank"],
+        0,
+        query_rank=query,
+        query_width=args.num_attention_heads * args.head_dim if query else 0,
+    )
     if set(params) != set(expected) or any(
         p.shape != expected[key].shape or p.dtype != mx.float32 or not mx.isfinite(p).all().item()
         for key, p in params.items()
@@ -61,6 +77,25 @@ def project(base, x, params, name):
     return y + delta.astype(y.dtype)
 
 
+def project_queries(base, x, params, heads):
+    """The packed projection interleaves query and gate *within each head*."""
+    q, gate = mx.split(base(x).reshape(*x.shape[:-1], heads, -1), 2, axis=-1)
+    if params is not None and "query_a" in params:
+        delta = (x.astype(mx.float32) @ params["query_a"]) @ params["query_b"]
+        q = q + delta.reshape(q.shape).astype(q.dtype)
+    return q, gate
+
+
+class AdaptedQueries(nn.Module):
+    def __init__(self, base, params, heads):
+        super().__init__()
+        self.base, self.factors, self.heads = base, params, heads
+
+    def __call__(self, x):
+        pair = project_queries(self.base, x, self.factors, self.heads)
+        return mx.concatenate(pair, axis=-1).reshape(*x.shape[:-1], -1)
+
+
 class AdaptedProjection(nn.Module):
     def __init__(self, base, params, name):
         super().__init__()
@@ -71,7 +106,7 @@ class AdaptedProjection(nn.Module):
 
 
 class ResidualTap(nn.Module):
-    """The input to the last post-attention norm precedes every trainable operation."""
+    """Record the residual entering a normalization without changing its computation."""
 
     def __init__(self, norm):
         super().__init__()
@@ -90,6 +125,9 @@ def attach(model, params=None):
     tap = ResidualTap(layer.post_attention_layernorm)
     layer.post_attention_layernorm = tap
     if params is not None:
+        if "query_a" in params:
+            attn = layer.self_attn
+            attn.q_proj = AdaptedQueries(attn.q_proj, params, attn.num_attention_heads)
         for name in PROJECTIONS:
             key = name + "_proj"
             setattr(layer.mlp, key, AdaptedProjection(getattr(layer.mlp, key), params, name))
@@ -144,6 +182,11 @@ class Tail:
         )
 
     def __call__(self, params, h):
+        if params is not None and "query_a" in params:
+            raise ValueError("A query adapter needs pre-attention inputs and the causal KV history")
+        return self.forward_mlp(params, h)
+
+    def forward_mlp(self, params, h):
         x = self.post_norm(h)
         gate, up = (project(self.projections[name], x, params, name) for name in ("gate", "up"))
         return self.head(self.norm(h + project(self.projections["down"], swiglu(gate, up), params, "down")))

@@ -145,7 +145,10 @@ class Study:
         split="train",
         turns=None,
         collect=False,
+        automatic_tests=False,
     ):
+        if automatic_tests and (prefix or teacher or capture or collect or split != "train"):
+            raise ValueError("Automatic tests are restricted to fresh training-case comparisons")
         self.guard()
         case = self.case(case_id, split)
         state = self.results[prefix]["snapshot"] if prefix else {}
@@ -160,12 +163,14 @@ class Study:
             "capture": capture,
             "start_turn": start,
             "prefix_seed": state.get("prefix_seed"),
-            "assisted": bool(teacher),
+            "assisted": bool(teacher or automatic_tests),
             "arm_seed": seed,
             "deadline": state.get("deadline", self.registration["epoch"] + self.plan["wall_seconds"]),
             "max_turns": turns or self.plan["max_turns"] - start,
             "wall_seconds": state.get("remaining", self.plan["wall_seconds"]),
         }
+        if automatic_tests:
+            meta["automatic_tests"] = True
         path = folder / "session"
 
         def run():
@@ -219,7 +224,7 @@ class Study:
                 stop_path=self.root / "STOP", deadline_unix_seconds=time.time() + budget
             )
             prepare_local_retry(folder / "grade")
-            grade = assess_attempt(path, case, folder / "grade", control=control, assisted=bool(teacher))
+            grade = assess_attempt(path, case, folder / "grade", control=control, assisted=meta["assisted"])
             if grade["status"] == "infra_error":
                 raise RuntimeError(f"Invalid investigation at {path}: {grade['reason']}")
             return {

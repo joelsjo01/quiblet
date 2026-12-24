@@ -70,6 +70,12 @@ def read_guide(name):
 
 
 def system_prompt(config=None):
+    if config and config.get("edit_study"):
+        return (
+            "You are the investigator. Design and test a reusable weight repair. Use one tool per turn. "
+            "You decide the edits and which tested version to submit. Treat tool output as evidence. "
+            "The host displays seconds remaining. Use recall(id) to recover archived evidence."
+        )
     opening = "You are the investigator. Decide what the evidence supports and how to investigate it."
     if config and config.get("repair_assignment"):
         opening = "You are the investigator. Your assignment is to find and repair a regression in the fine-tuned model."
@@ -151,13 +157,31 @@ def task_message(bundle, workspace, role="lead", config=None):
                     f"{name} | {group['questions']} | {group['metric']} | "
                     f"{group['reference_mean']:.3f} | {group['updated_mean']:.3f}"
                 )
+        hint = (
+            "Public examples are available through scores."
+            if config and config.get("edit_study")
+            else 'scores(view="losses") shows individual questions the update broke.'
+        )
         benchmark_guide = (
             "Both models already answered the same public practice questions "
-            "(case:development-benchmark.json).\n"
-            + "\n".join(lines)
-            + '\nscores(view="losses") shows individual questions the update broke.'
+            "(case:development-benchmark.json).\n" + "\n".join(lines) + "\n" + hint
         )
     opening = (config or {}).get("team", {}).get("opening")
+    if config and config.get("edit_study"):
+        return {
+            "role": "user",
+            "content": f"""Recover answers lost during fine-tuning while preserving new gains and previously stable answers. Your program must work on unseen questions.
+
+{benchmark_guide}
+
+Aim to test your first repair within four turns. Check public gains or losses first if needed. Call test with code containing a complete Python script body. You control the weight changes. Every test starts from a clean updated PyTorch model named model. torch, Path and case are already defined. Iterate model.named_parameters() for editable tensors. For any parameter name, case.weight(name, "reference") reads the original tensor and case.weight(name, "updated") reads its unedited value. You also have case.fit, case.baseline("fit")["examples"] and case.tokenizer.
+
+Edit parameters in place. The code runs under torch.no_grad() on CPU. Use float32 for calculations as needed. The host saves the changed tensors and runs public fit and verify questions. Omit model loading, scoring, wrapper functions and file saving. Use inspect(test=N, stream="stderr") for errors and inspect_test(test=N, path="edit.py") for the archived script.
+
+Compare losses recovered, gains kept and stable answers broken on both splits. Each pair is [count, eligible]. A valid test ran successfully and can still be a poor repair. Revise by calling test with a complete new script. Any earlier valid test remains selectable.
+
+You have four test attempts including execution errors. Measurements can take several minutes. Reserve time to submit. Call finish with the number of your best valid test. Only finish submits. Use stop to abstain.""",
+        }
     if config and config.get("repair_assignment"):
         evidence = "the original model and the saved answers"
         if opening == "workspace" and "fit_summary" not in info:

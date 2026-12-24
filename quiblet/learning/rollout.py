@@ -4,7 +4,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from .. import investigator as gen, research_investigator as flow
+from .. import automatic_tests, investigator as gen, research_investigator as flow
 from ..supervision import ExecutionControl, fingerprint
 from ..team_investigator import Team
 from .cases import load_panel, require_screen_qualification
@@ -120,6 +120,7 @@ class Episode(Team):
 
     def start(self, meta, teacher=None, *, parent=None, pause=None):
         try:
+            automatic_tests.enabled(meta, self.config)
             if (
                 meta["case_sha256"] != fingerprint(self.registered_case)
                 or meta["split"] != self.registered_case["split"]

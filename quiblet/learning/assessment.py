@@ -542,6 +542,8 @@ def _attribution(record):
     assisted = (
         actor == "teacher"
         or meta.get("assisted", False)
+        or meta.get("automatic_tests", False)
+        or any("automatic_test" in row for row in record.get("turns", ()))
         or any("teacher" in g for g in calls)
         or any(event["reason"] == "host_interrupt" for event in record["interruptions"])
     )

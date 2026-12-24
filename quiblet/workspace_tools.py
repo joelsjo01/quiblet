@@ -213,4 +213,34 @@ def team_tools(role="lead", config=None):
         benchmark,
         required=["patch"],
     )
+    if config.get("edit_study"):
+        # One self-contained edit is the unit of execution and replay.
+        index = {t["function"]["name"]: t for t in tools}
+        tools.clear()
+        add(
+            "test",
+            "Run your Python weight edit on a fresh updated model and measure both public splits. "
+            "Supply the entire script body. model, case, torch and Path are ready. Modify model "
+            "in place under the supplied no_grad context. The host saves the patch. Call alone.",
+            dict(code=text),
+        )
+        tools.append(index["finish"])
+        add(
+            "scores",
+            "Read public fit or verify grades. Omit test for baselines. Use losses or gains for "
+            "the update, fixes or newly_wrong for a measured test. Page with offset and limit.",
+            {
+                k: v
+                for k, v in index["scores"]["function"]["parameters"]["properties"].items()
+                if k != "result"
+            },
+            required=[],
+        )
+        add(
+            "inspect",
+            "Read stdout or stderr of an edit by test number.",
+            dict(test=ordinal, stream=stream, offset=offset, length=page),
+            required=["test", "stream"],
+        )
+        tools.extend(index[k] for k in ("inspect_test", "recall", "search", "stop"))
     return tools

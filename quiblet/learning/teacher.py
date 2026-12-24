@@ -184,7 +184,17 @@ def make_teacher(config: dict, ledger_path: Path) -> Teacher:
             or not config["actions"]
         ):
             raise ValueError("Supply a nonempty scripted action list")
-        tools = team_tools(config={"learning_offline": True, "team": {"continuity": {"track_patches": True}}})
+        # Initial syntax validation. respond() rechecks each call under the actual episode schema.
+        inline = any(
+            isinstance(a, dict) and a.get("action") == "test" and "code" in a for a in config["actions"]
+        )
+        tools = team_tools(
+            config={
+                "learning_offline": True,
+                "edit_study": inline,
+                "team": {"continuity": {"track_patches": True}},
+            }
+        )
         for action in config["actions"]:
             if not isinstance(action, dict) or not isinstance(action.get("action"), str):
                 raise ValueError("Invalid scripted action")

@@ -10,9 +10,10 @@ import stat
 import subprocess
 import tempfile
 import time
+from contextlib import nullcontext
 from pathlib import Path
 
-from . import investigator as gen
+from . import edit_program, investigator as gen
 from .workspace_tools import EXCLUSIVE, MAX_PAGE_CHARACTERS, team_tools
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -763,18 +764,20 @@ class WorkspaceActions:
         if kind_action == "test":
             index = len(record["tests"])
             directory = output / f"test-{index:03d}"
+            inputs = edit_program.workspace(action["code"]) if "code" in action else nullcontext(workspace)
             try:
-                result = test_strategy(
-                    workspace,
-                    action["strategy"],
-                    bundle,
-                    private_manifest,
-                    directory,
-                    interpreter=execution_interpreter,
-                    limit=action.get("limit"),
-                    episode_cache="learning" in record,
-                    **({"control": control} if control is not None else {}),
-                )
+                with inputs as source:
+                    result = test_strategy(
+                        source,
+                        action["strategy"],
+                        bundle,
+                        private_manifest,
+                        directory,
+                        interpreter=execution_interpreter,
+                        limit=action.get("limit"),
+                        episode_cache="learning" in record,
+                        **({"control": control} if control is not None else {}),
+                    )
             except BaseException as error:
                 receipt = directory / "test.json"
                 if receipt.is_file():

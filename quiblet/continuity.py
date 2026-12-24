@@ -144,7 +144,9 @@ def summarize(sample, versions):
 
 
 def _test_result(turn):
-    """A completed test is exclusive. A rejected call has no test number."""
+    """Keep host measurements distinct from model calls while sharing test memory."""
+    if "automatic_test" in turn:
+        return turn["automatic_test"]["observation"]
     if turn["actions"] and turn["actions"][0]["action"] == "test":
         observation = turn["observations"][0]
         if "test" in observation:
@@ -236,6 +238,14 @@ def _workspace(briefing, turns, tests):
         {"test": i, "strategy": tests[i]["strategy"][:160], "valid": tests[i]["valid"]}
         for i in sorted(recent)
     ]
+    inline = {
+        row["observations"][0]["test"]
+        for row in turns
+        if row.get("actions")
+        and row["actions"][0]["action"] == "test"
+        and "code" in row["actions"][0]
+        and "test" in row["observations"][0]
+    }
     for candidate in briefing["tested_candidates"]:
         if not candidate["valid"]:
             continue
@@ -248,6 +258,14 @@ def _workspace(briefing, turns, tests):
             strategy_matches=sources.get(test["strategy"]) == files[test["strategy"]],
             python_files_match=tested == sources,
         )
+        if candidate["test"] in inline:
+            candidate.pop("strategy_matches")
+            candidate.pop("python_files_match")
+            candidate["self_contained"] = True
+    automatic = {row["automatic_test"]["observation"]["test"] for row in turns if "automatic_test" in row}
+    for candidate in briefing["tested_candidates"]:
+        if candidate["test"] in automatic:
+            candidate["automatic"] = True
 
 
 def compact_briefing(
@@ -295,6 +313,7 @@ def history_view(history, turns, policy, now, deadline, *, max_turns=None, works
     if len(history) != len(turns):
         raise ValueError("Continuity requires one committed exchange per turn")
     rendered, seen, measurements = [], set(), []
+    selectable = []
     has_valid_test = reminded = False
     for i, exchange in enumerate(history):
         row = turns[i]
@@ -316,6 +335,30 @@ def history_view(history, turns, policy, now, deadline, *, max_turns=None, works
                     )
             if result := _test_result(row):
                 has_valid_test = has_valid_test or result["valid"]
+                if row["actions"] and "code" in row["actions"][0] and row["actions"][0]["action"] == "test":
+                    from .edit_program import MAX_TESTS
+
+                    if result["valid"]:
+                        selectable.append(result["test"])
+                    update["test_attempts_left"] = MAX_TESTS - result["test"] - 1
+                    update["available_for_finish"] = list(selectable)
+                if receipt := row.get("automatic_test"):
+                    notice = {
+                        "strategy": receipt["action"]["strategy"][:160],
+                        "test": result["test"],
+                        "valid": result["valid"],
+                        **_test_memory(result, detailed=False),
+                    }
+                    if result["valid"]:
+                        notice["details"] = (
+                            f"Use scores(test={result['test']}) for details. Selection is yours."
+                        )
+                    else:
+                        execution = result["execution"]
+                        stream = execution.get("stderr_tail") or execution.get("stderr") or {}
+                        if error := stream.get("text") or stream.get("excerpt_end"):
+                            notice["stderr_tail"] = error[-1200:]
+                    update["automatic_test"] = notice
         if policy["track_patches"]:
             if row.get("patch_changes"):
                 changes = {d["path"]: d["after"] for d in row["patch_changes"]}
@@ -368,7 +411,7 @@ def history_view(history, turns, policy, now, deadline, *, max_turns=None, works
     return rendered
 
 
-def compact_result(message, *, repeated, workspace=False):
+def compact_result(message, *, repeated, workspace=False, inline_edit=False):
     """Leave every full receipt in the evidence store, including any omitted text."""
     try:
         page = json.loads(message["content"])
@@ -386,6 +429,13 @@ def compact_result(message, *, repeated, workspace=False):
         development["scores"] = {
             split: _test_counts(result["totals"]) for split, result in development["scores"].items()
         }
+        if inline_edit:
+            # Keep the model's prints. Successful load warnings and snapshot
+            # metadata remain available through inspect and recall.
+            execution = page.pop("execution")
+            if execution.get("stdout", {}).get("text"):
+                page["stdout"] = execution["stdout"]
+            page.pop("tested_snapshot", None)
         page["details"] = f'Use scores(test={page["test"]}, split="fit") or split="verify" for details.'
     if message.get("name") == "benchmark" and "split_questions" in page:
         # The full receipt is recallable. Keep one set of paired effects in view.

@@ -352,6 +352,8 @@ def _display(exchange, form):
             reference["results"] = results
         if update:
             reference["budget"] = {k: update[k] for k in ("turn", "seconds_left")}
+            if "automatic_test" in update:
+                reference["automatic_test"] = update["automatic_test"]
         return [{"role": "user", "content": json.dumps(reference, ensure_ascii=False)}]
     if form not in ("full", "focused", "excerpt"):
         raise ValueError("Unknown exchange presentation")
@@ -368,6 +370,7 @@ def _display(exchange, form):
                 message,
                 repeated=tool_index in exchange["repeated_reads"],
                 workspace=exchange.get("workspace", False),
+                inline_edit="test_attempts_left" in update,
             )
             tool_index += 1
     if update:
