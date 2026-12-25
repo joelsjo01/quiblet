@@ -242,6 +242,15 @@ def test_rebuild_reuses_archived_page_with_recall_and_preserves_evidence_across_
 def test_rebuild_keeps_latest_receipt_when_raw_action_exceeds_hard_cap():
     pinned = [{"role": "user", "content": "Investigate"}]
     huge = exchange("archived", "important error")
+    huge["update"] = dict(
+        turn=31,
+        seconds_left=300,
+        turns_left=1,
+        test_attempts_left=0,
+        available_for_finish=[2],
+        notice="One call left.",
+    )
+    huge["repeated_reads"] = []
     huge["messages"][0]["tool_calls"][0]["function"]["arguments"] = {"code": "a" * 12000}
     huge["messages"][-1]["content"] = json.dumps({"error": "bad shape", "evidence_artifact": {"id": "e"}})
     forms, (messages, receipt) = memory.rebuild_context(
@@ -249,6 +258,7 @@ def test_rebuild_keeps_latest_receipt_when_raw_action_exceeds_hard_cap():
     )
     assert forms == ["receipt"] and receipt["retained_exchange_ids"] == ["archived"]
     archived = json.loads(messages[-1]["content"])
+    assert archived["budget"] == huge["update"]
     assert (
         archived["recall_exchange"] == "archived" and archived["results"][0]["error_excerpt"] == "bad shape"
     )

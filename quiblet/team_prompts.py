@@ -2,6 +2,8 @@
 
 import ast
 import json
+import re
+from collections import defaultdict
 from pathlib import Path
 
 from . import edit_program
@@ -119,6 +121,35 @@ def lab_interface(bundle):
     return doc + "\n" + "\n".join(signatures)
 
 
+def _parameter_map(parameters):
+    """Group only identical public names and shapes across numbered layers."""
+    if not parameters:
+        return ""
+    layers = defaultdict(list)
+    lines = [f"Checkpoint parameters ({len(parameters)} tensors, shapes in brackets)"]
+    for name, spec in sorted(parameters.items()):
+        group = re.fullmatch(r"(.+?\.layers\.)([0-9]+)(\..+)", name)
+        if group:
+            prefix, index, tail = group.groups()
+            layers[prefix, tail, tuple(spec["shape"])].append(int(index))
+        else:
+            lines.append(f"{name} {spec['shape']}")
+    for (prefix, tail, shape), indices in layers.items():
+        indices.sort()
+        if len(indices) > 1 and indices[-1] - indices[0] + 1 == len(indices):
+            span = f"{indices[0]}..{indices[-1]}"
+        else:
+            span = ",".join(map(str, indices))
+        lines.append(f"{prefix}{{{span}}}{tail} {list(shape)}")
+    # Keep whole entries. Unusual layouts can still be read in full from the public case.
+    output = ""
+    for line in lines:
+        if len(output) + len(line) > 1800:
+            return output + 'More tensors in case.info["parameters"].\n'
+        output += line + "\n"
+    return output
+
+
 def task_message(bundle, workspace, role="lead", config=None):
     bundle, workspace = Path(bundle), Path(workspace)
     info = json.loads((bundle / "case.json").read_text())
@@ -170,14 +201,15 @@ def task_message(bundle, workspace, role="lead", config=None):
     opening = (config or {}).get("team", {}).get("opening")
     if config and config.get("edit_study"):
         attempts = edit_program.ATTEMPTS[edit_program.limit(config)]
+        layout = _parameter_map(info.get("parameters"))
         archive = 'inspect_test(test=N, path="edit.py")'
         probe = ""
         if config.get("edit_probe"):
             archive = "inspect_test(test=N)"
             probe = (
-                "For inspection, python(code) provides the same fresh model and case. Print what you need. "
-                "It uses a turn and time, discards changes and produces no test number or score. "
-                "Only test(code) saves a patch. patch_tensors counts the tensors in that patch.\n\n"
+                "python(code) inspects a fresh copy. Output is previewed. Use inspect(command=N, "
+                'stream="stdout") for more. Changes are discarded. Only test(code) saves and scores '
+                "a patch. patch_tensors counts changed tensors.\n\n"
             )
         return {
             "role": "user",
@@ -185,13 +217,14 @@ def task_message(bundle, workspace, role="lead", config=None):
 
 {benchmark_guide}
 
-Aim to test your first repair within four turns. Check public gains or losses first if needed. Call test with code containing a complete Python script body. You control the weight changes. Every test starts from a clean updated PyTorch model named model. torch, Path and case are already defined. Iterate model.named_parameters() for editable tensors. For any parameter name, case.weight(name, "reference") reads the original tensor and case.weight(name, "updated") reads its unedited value. You also have case.fit, case.baseline("fit")["examples"] and case.tokenizer.
+{layout}
+Aim to test your first repair within four turns. Call test(code) with a complete Python script body. Each call starts with the clean updated PyTorch model named model, torch, Path and case. Edit parameters in place on CPU under torch.no_grad(). Use float32 as needed. The host handles loading, patch saving and public fit and verify scoring.
 
-Edit parameters in place. The code runs under torch.no_grad() on CPU. Use float32 for calculations as needed. The host saves the changed tensors and runs public fit and verify questions. Omit model loading, scoring, wrapper functions and file saving. Use inspect(test=N, stream="stderr") for errors and {archive} for the archived script.
+model.named_parameters() yields exact (name, tensor) pairs. Use model.get_input_embeddings() for the embedding module. case.weight(name, "reference") reads the original tensor and case.weight(name, "updated") its unedited value. case.tokenizer is ready. case.fit and case.verify list questions with id, behavior, prompt and check. When available, case.baseline("fit")["examples"] is a list of answers and grades. Match rows by id.
 
-{probe}Compare losses recovered, gains kept and stable answers broken on both splits. Each pair is [count, eligible]. A valid test ran successfully and can still be a poor repair. Revise by calling test with a complete new script. Any earlier valid test remains selectable.
+{probe}Compare losses recovered, gains kept and stable answers broken on both splits. Valid means the test ran successfully. Use inspect(test=N, stream="stderr") for errors and {archive} for the archived script.
 
-You have {attempts} test attempts including execution errors. Measurements can take several minutes. Reserve time to submit. Call finish with the number of your best valid test. Only finish submits. Use stop to abstain.""",
+You have {attempts} test attempts including execution errors. Measurements can take several minutes. Every call uses a turn, including finish and stop. Reserve a turn for your decision. Only finish(test=N) submits a repair. Any valid test remains selectable. Use stop to abstain.""",
         }
     if config and config.get("repair_assignment"):
         evidence = "the original model and the saved answers"

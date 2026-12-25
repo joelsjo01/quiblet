@@ -27,14 +27,18 @@ MAX_PUBLISHED_TEXT_BYTES = 16 << 20
 ACTIVITY_ACTIONS = {"write", "edit", "python", "run", "terminal", "benchmark", "test", "research", "publish"}
 
 
-def execution_outcome(command):
-    """Identify repeated failures independent of changing launcher paths."""
+def execution_outcome(command, *, probe=False):
+    """Track stable observations independently of launcher paths and model loading noise."""
     value = {
         "status": command["status"],
         "returncode": command.get("returncode"),
         "stdout_sha256": command.get("stdout", {}).get("sha256"),
     }
     if command["status"] == "ok":
+        # A successful inspection shows stdout only. Loader timings on the
+        # archived stderr stream must not reset the stagnation detector.
+        if probe:
+            return value
         return {**value, "stderr_sha256": command.get("stderr", {}).get("sha256")}
     diagnostic = command.get("error", command["status"])
     path = command.get("stderr", {}).get("path")
@@ -760,6 +764,8 @@ class Team:
         if name == "recall":
             return self.store.read(action["id"], action["offset"], action["length"])
         if name == "search":
+            if self.config.get("edit_study"):
+                return continuity.edit_history(self.record["turns"], action["query"], action["offset"])
             return self.store.index(action["query"], action["offset"], limit=10)
         if name == "publish":
             path = flow.relative_file(self.workspace, action["path"])
@@ -863,7 +869,12 @@ class Team:
                         for t in self.record["tests"]
                     }
                 ),
-                "observations": sorted({fingerprint(execution_outcome(c)) for c in self.record["commands"]}),
+                "observations": sorted(
+                    {
+                        fingerprint(execution_outcome(c, probe=self.actions.edit_probe))
+                        for c in self.record["commands"]
+                    }
+                ),
                 "research": sorted({r.get("response_sha256", "") for r in self.record["research"]}),
             }
         )
@@ -914,7 +925,7 @@ class Team:
             command = self.record["commands"][index]
             if command.get("supervision"):
                 continue
-            outcome = execution_outcome(command)
+            outcome = execution_outcome(command, probe=self.actions.edit_probe)
             detector = self.cycles.setdefault(
                 "execution:" + role,
                 CycleDetector(max_period=1, min_repeats=self.config["supervision"]["cycle_repeats"]),

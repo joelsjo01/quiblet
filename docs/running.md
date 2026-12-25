@@ -80,7 +80,7 @@ On the collection machine, validate the inputs without starting jobs or inspect 
 .venv/bin/python -B -m tools.edit_study status --name 20261224
 ```
 
-For an authorized training run, choose a new name. The following commands start and inspect a 25-job study with six scripted lessons, a paired fit and 18 unaided investigations. The original run took about ten hours.
+For an authorized training run, choose a new name. The following commands start and inspect a 25-job study with six scripted lessons, a paired fit and 18 unaided investigations. New lessons and all three investigators use the same guided workspace. The [original adapter study](https://github.com/joelsjo01/quiblet/tree/0531e1f44665a809af5ac7e82c7d9bf7c0acc104) used four attempts without disposable inspection.
 
 ```sh
 .venv/bin/python -B -m tools.edit_study run --name repeat-1
@@ -91,17 +91,32 @@ Create `artifacts/edit-study-repeat-1/PAUSE` to request a pause at a safe bounda
 
 The [original paired pilot](04-training-research.md#paired-supervised-pilot) requires [its pinned release](https://github.com/joelsjo01/quiblet/tree/2de97ec9d45f5d8ea1a1d7adcee5640715b38f99). Keep the historical registrations and weights intact. The edit study starts from frozen Bonsai and uses the pilot’s case split.
 
+### Guided repair workspace
+
+The [study configuration](../tools/edit_study/design.py) gives Bonsai 32 turns, three active hours and six test attempts. Each tool call uses one turn. The opening shows the public tensor layout. A range such as `model.layers.{0..15}` represents layers 0 through 15. Use the actual parameter names in Python.
+
+| Call | Effect |
+| --- | --- |
+| `python(code)` | Load a clean updated model. Show a preview and discard edits and files. Read longer logs with `inspect(command=N, stream="stdout", offset=...)`. |
+| `test(code)` | Start fresh, execute a complete edit, save changed tensors and measure both public splits. Errors and empty patches count toward the limit. |
+| `scores(test=N, split="verify")` | Read a public breakdown. Omit the test number for the baseline. |
+| `inspect_test(test=N)` | Read the archived program. Test and command numbers each start at zero. |
+| `search(query)` and `recall(id)` | Find prior calls and read their recorded results. The index excludes search and recall calls themselves. |
+| `finish(test=N)` or `stop()` | Submit a valid test or end without a submission. Either action needs its own turn. |
+
+The supervisor records a recovery notice on a repeated cycle. If a cycle recurs with the same work state, the session ends without a submission. This is separate from voluntary abstention. The general investigation launcher keeps its persistent file workspace.
+
 ### Compare workspaces without training
 
-The [workspace study](04-training-research.md#workspace-comparison-with-the-investigator-held-fixed) requires the saved December query adapter and its fit receipt on the collection machine. The runner checks them before starting 18 investigations. Use a new output name for a repeat. The pause and resume instructions above also apply here. Keep `--workspace` on both check and run.
+The [workspace study](04-training-research.md#workspace-comparison-with-the-investigator-held-fixed) requires the saved December query adapter and its fit receipt on the collection machine. The runner compares four tests without disposable inspection, four with inspection and six with inspection. All arms use the current code. [Revision 08ea54f](https://github.com/joelsjo01/quiblet/tree/08ea54f1111b94856036f762e60ec98464e7bd4c) preserves the original workspace-a prompts and supervisor. Use a new name for each comparison. The pause and resume instructions above also apply here. Keep `--workspace` on both check and run.
 
 ```sh
 .venv/bin/python -B -m tools.edit_study check --workspace
-caffeinate -i .venv/bin/python -Bu -m tools.edit_study run --workspace --name workspace-a
-.venv/bin/python -B -m tools.edit_study status --name workspace-a
+caffeinate -i .venv/bin/python -Bu -m tools.edit_study run --workspace --name workspace-repeat-1
+.venv/bin/python -B -m tools.edit_study status --name workspace-repeat-1
 ```
 
-Read `artifacts/edit-study-workspace-a/report.json` after completion. It compares paired independent outcomes, preservation failures, public attempts, inspection use and elapsed costs. The original checkpoint stays in its own study directory.
+Read `artifacts/edit-study-workspace-repeat-1/report.json` after completion. It compares paired independent outcomes, preservation failures, public attempts, inspection use and elapsed costs. The original checkpoint stays in its own study directory.
 
 ## Prepare a target
 

@@ -44,6 +44,31 @@ def encode(messages):
     return list(json.dumps(messages, separators=(",", ":")).encode())
 
 
+def test_search_pages_only_public_calls_and_reports_remaining_decision():
+    turns = [
+        dict(
+            turn=i,
+            actions=[dict(action=tool)],
+            observations=[dict(text="weight", evidence_artifact={"id": str(i)})],
+            python_sources={},
+            context={"presented_at": i},
+            private="never searchable",
+        )
+        for i, tool in enumerate(["recall", "search"] + ["scores"] * 11)
+    ]
+    first = continuity.edit_history(turns, "WEIGHT", 0)
+    second = continuity.edit_history(turns, "weight", first["next_offset"])
+    assert first["total"] == 11 and len(first["matches"]) == 10
+    assert second == dict(total=11, matches=[dict(turn=13, tool="scores", recall="12")], next_offset=None)
+    assert continuity.edit_history(turns, "never searchable", 0)["total"] == 0
+    rendered = continuity.history_view(
+        [{}] * len(turns), turns, POLICY, 13, 30, workspace=True, edit_limit=6, max_turns=14
+    )
+    assert "notice" not in rendered[-2]["update"]
+    assert "One call left" in rendered[-1]["update"]["notice"]
+    assert rendered[-1]["update"]["test_attempts_left"] == 6
+
+
 def test_immutable_prefix_clock_duplicate_pages_and_legacy_behavior():
     rows, history = zip(page(0), page(1), page(2, digest="updated"), strict=True)
     original = copy.deepcopy(history)

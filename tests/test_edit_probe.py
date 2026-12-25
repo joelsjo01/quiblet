@@ -22,6 +22,10 @@ def test_inspection_is_explicit_isolated_and_unambiguous():
         parse_native_calls(inspect, tools=original)
     with pytest.raises(ValueError, match="only call"):
         parse_native_calls(inspect + inspect, tools=tools)
+    queries = call("scores") + call("search")
+    with pytest.raises(ValueError, match="only call"):
+        parse_native_calls(queries, tools=tools)
+    assert len(parse_native_calls(queries)[1]) == 2
     for fields in ({}, {"command": 0, "test": 0}):
         with pytest.raises(ValueError, match="exactly one"):
             parse_native_calls(call("inspect", stream="stdout", **fields), tools=tools)
@@ -33,12 +37,45 @@ def test_inspection_is_explicit_isolated_and_unambiguous():
     assert "case.save_patch" not in script
 
 
-@pytest.mark.skipif(platform.system() != "Darwin", reason="Uses real sandboxed probes and edit execution")
-def test_disposable_inspection_reset_logs_and_branch(tmp_path, monkeypatch):
+@pytest.fixture
+def probe_case(tmp_path, monkeypatch):
+    if platform.system() != "Darwin":
+        pytest.skip("Uses real sandboxed probes and edit execution")
     settings = tmp_path / "config.json"
     gen.write(settings, dict(gen.read(overnight.COLD_CONFIG), edit_study=True, edit_probe=True))
     monkeypatch.setattr(overnight, "COLD_CONFIG", settings)
-    case = training_plan(tmp_path)["cases"][0]
+    return training_plan(tmp_path)["cases"][0]
+
+
+def test_identical_inspections_with_changing_loader_noise_stop_and_replay(tmp_path, monkeypatch, probe_case):
+    # Vary only the hidden stream, regardless of the installed loader's verbosity.
+    code = "import sys\nprint('same measurement')\nprint(Path.cwd(), file=sys.stderr)"
+    session, record = scripted_episode(tmp_path, monkeypatch, probe_case, [call("python", code=code)] * 5)
+    assert record["termination"] == "repeated_stagnation"
+    assert len(record["commands"]) == 4 and len(record["recoveries"]) == 1
+    assert len({c["stderr"]["sha256"] for c in record["commands"]}) == 4
+    update = gen.read(session / "protocol-002.json")["messages"][-1]
+    assert json.loads(update["content"].removeprefix("Host update "))["stdout_identical_to_command"] == 0
+    assert team_audit.verify_session(session) == record
+    (session / "command-001/stderr.txt").write_text("changed")
+    with pytest.raises(ValueError, match="output evidence changed"):
+        team_audit.verify_session(session)
+
+
+def test_search_cannot_feed_itself(tmp_path, monkeypatch, probe_case):
+    session, record = scripted_episode(
+        tmp_path, monkeypatch, probe_case, [call("scores", view="losses")] + [call("search")] * 5
+    )
+    assert record["termination"] == "repeated_stagnation"
+    first, *searches = (t["observations"][0] for t in record["turns"])
+    assert len(searches) == 4
+    for search in searches:
+        assert search["matches"] == [dict(turn=1, tool="scores", recall=first["evidence_artifact"]["id"])]
+    assert team_audit.verify_session(session) == record
+
+
+def test_disposable_inspection_reset_logs_and_branch(tmp_path, monkeypatch, probe_case):
+    case = probe_case
     check = """assert not torch.is_grad_enabled()
 head = dict(model.named_parameters())["lm_head.weight"]
 assert torch.equal(head, case.weight("lm_head.weight", "updated"))
@@ -83,6 +120,8 @@ print("diagnostic", file=sys.stderr)
 
     output, before = previous(1)
     assert output["stdout"]["more"] and output["stdout_tail"]["text"].strip().endswith("end")
+    assert output["stdout"]["next_offset"] == len(output["stdout"]["text"]) == 600
+    assert output["stdout_tail"]["offset"] == output["stdout"]["characters"] - 600
     assert "stderr" not in output and "test" not in output and "development" not in output
     assert before["test_attempts_left"] == 4 and not before["available_for_finish"]
     failure, failed = previous(5)

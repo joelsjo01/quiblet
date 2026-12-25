@@ -142,8 +142,8 @@ assert torch.equal(head, case.weight("lm_head.weight", "updated"))
     assert rebuilt["test_attempts_left"] == 0 and rebuilt["available_for_finish"] == [1, 2]
     candidates = rebuilt["tested_candidates"]
     assert candidates[0]["failure"] and candidates[3]["failure"]
-    assert candidates[1]["verify"]["recovered"] == [24, 24] and candidates[1]["self_contained"]
-    assert candidates[2]["verify"]["recovered"] == [0, 24]
+    assert candidates[1]["verify"]["recovered"] == "24 of 24" and candidates[1]["self_contained"]
+    assert candidates[2]["verify"]["recovered"] == "0 of 24"
     assert "All four edit attempts used" in record["turns"][4]["observations"][0]["error"]
     assert all(not row["python_sources"] for row in record["turns"])
     assert not any((session / "workspace").iterdir())

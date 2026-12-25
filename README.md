@@ -38,7 +38,7 @@ flowchart LR
 
 Early investigators got stuck rereading files or losing track of which edit produced a score. Quiblet gives one investigator a [persistent workspace](quiblet/research_workspace.py). Scripts and logs stay on disk. When the prompt fills up, [context rebuilding](quiblet/continuity.py) brings back recent experiments, failing examples and the matching patch versions. Editing a patch makes its old score stale.
 
-In a [24-hour run on TactLM](docs/04-training-research.md#decision-after-the-full-day), Bonsai made 441 decisions and repeated 99 of 183 file reads without running a formal test. The [guided repair workspace](quiblet/edit_program.py) lets Bonsai call `test(code)` directly. Quiblet loads the model and saves each patch. The [prompt](quiblet/team_prompts.py) encourages a first test by turn four. Bonsai chooses the edits, gets four test attempts and can submit any valid attempt or stop.
+In a [24-hour run on TactLM](docs/04-training-research.md#decision-after-the-full-day), Bonsai made 441 decisions and repeated 99 of 183 file reads without running a formal test. The [guided repair workspace](quiblet/edit_program.py) opens with the target’s tensor names and shapes. Bonsai can inspect a fresh model with `python(code)` or measure a complete edit with `test(code)`. Only a test creates a selectable patch. Guided studies allow six test attempts. Bonsai can submit any valid attempt or stop.
 
 ## How Bonsai learns
 
@@ -111,6 +111,8 @@ In [18 matched investigations](docs/04-training-research.md#learning-to-test-and
 | Feed-forward + attention queries | **6/6** | **2/6** |
 
 Bonsai passed only on extraction. A simple weight blend passed both extraction and arithmetic. On routing, both submissions from the attention adapter erased all 164 new gains.
+
+In a [separate workspace comparison](docs/04-training-research.md#workspace-comparison-with-the-investigator-held-fixed), disposable inspection eliminated empty tests, but Bonsai spent 304 of 365 turns in the two inspection variants using Python. The only verified repair matched a simple blend. The revised workspace makes repeated work visible and keeps the remaining budget and public results in view.
 
 **Next step** — Keep the attention and feed-forward adapter as the leading candidate. Continue supervised training to teach Bonsai when to change methods or decline a harmful edit before moving to RL.
 

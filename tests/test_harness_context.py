@@ -101,6 +101,20 @@ def _result():
     )
 
 
+def test_edit_map_separates_hybrid_layers_and_caps_unusual_layouts():
+    from quiblet.team_prompts import _parameter_map
+
+    layout = {f"model.layers.{i}.proj.weight": {"shape": [8, 8] if i % 2 else [4, 8]} for i in range(12)}
+    layout["model.norm.weight"] = {"shape": [8]}
+    text = _parameter_map(layout)
+    assert "model.layers.{0,2,4,6,8,10}.proj.weight [4, 8]" in text
+    assert "model.layers.{1,3,5,7,9,11}.proj.weight [8, 8]" in text
+    assert "model.norm.weight [8]" in text
+    layout.update({f"other.{i}.weight": {"shape": [1]} for i in range(300)})
+    text = _parameter_map(layout)
+    assert len(text) < 1900 and 'case.info["parameters"]' in text
+
+
 def test_workspace_keeps_valid_snapshots_after_failures_and_helper_edits(team):
     team.config["team"].update(opening="workspace")
     team.config["team"]["continuity"].update(test_memory="compact")
@@ -195,6 +209,18 @@ def test_workspace_feedback_keeps_support_and_a_route_to_complete_results():
     assert scores["verify"]["gains_kept"] == [0, 0]
     assert scores["verify"]["metric_delta_vs_updated"]["rouge"]["delta"] == -0.25
     assert "by_behavior" not in scores["fit"] and "by_behavior" in observation["development"]["scores"]["fit"]
+
+    observation["execution"] = {}
+    message = dict(name="test", content=json.dumps(observation))
+    continuity.compact_result(message, repeated=False, workspace=True, inline_edit=True)
+    scores = json.loads(message["content"])["development"]["scores"]
+    assert scores["fit"]["stable_broken"] == "1 of 1"
+    assert scores["verify"]["gains_kept"] == "none eligible"
+    assert scores["verify"]["metric_delta_vs_updated"]["rouge"]["delta"] == -0.25
+    page = dict(test=1, gains_kept=[4, 87], evidence_artifact={"id": "test-outcome"})
+    message = dict(name="scores", content=json.dumps(page))
+    continuity.compact_result(message, repeated=False, workspace=True, inline_edit=True)
+    assert json.loads(message["content"])["gains_kept"] == "4 of 87"
 
 
 @pytest.mark.parametrize("stream", ["stderr", "stderr_tail"])

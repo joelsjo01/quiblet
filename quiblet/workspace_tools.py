@@ -60,8 +60,13 @@ def team_tools(role="lead", config=None):
         )
         add(
             "search",
-            "Search your investigation history and saved evidence. Use scores(id=...) for benchmark "
-            "questions. Empty query lists history. Use recall for full content.",
+            (
+                "Find past tool calls and results by text. Empty query lists calls. Excludes search and "
+                "recall. Use recall(id) on a match for the original call and result."
+                if config.get("edit_study")
+                else "Search your investigation history and saved evidence. Use scores(id=...) for benchmark "
+                "questions. Empty query lists history. Use recall for full content."
+            ),
             dict(query={**string, "default": ""}, offset=offset),
             required=[],
         )

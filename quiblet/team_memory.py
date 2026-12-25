@@ -351,7 +351,9 @@ def _display(exchange, form):
         if form == "receipt":
             reference["results"] = results
         if update:
-            reference["budget"] = {k: update[k] for k in ("turn", "seconds_left")}
+            reference["budget"] = (
+                update if "test_attempts_left" in update else {k: update[k] for k in ("turn", "seconds_left")}
+            )
         return [{"role": "user", "content": json.dumps(reference, ensure_ascii=False)}]
     if form not in ("full", "focused", "excerpt"):
         raise ValueError("Unknown exchange presentation")

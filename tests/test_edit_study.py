@@ -64,8 +64,9 @@ def test_workspace_comparison_holds_investigator_fixed_and_rotates_order():
     original = dict(gen.read(overnight.COLD_CONFIG), learning_offline=True, repair_assignment=True)
     cfg = design.config(original)
     variants = design.workspaces(cfg)
-    assert variants["current"] == cfg
-    assert variants["inspect"] == dict(cfg, edit_probe=True)
+    assert cfg == variants["six"]
+    assert "edit_probe" not in variants["current"] and "edit_tests" not in variants["current"]
+    assert variants["inspect"] == dict(variants["current"], edit_probe=True)
     assert variants["six"] == dict(variants["inspect"], edit_tests=6)
     assert [edit_program.limit(c) for c in variants.values()] == [4, 4, 6]
     assert team_tools(config=variants["inspect"]) == team_tools(config=variants["six"])

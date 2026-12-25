@@ -587,7 +587,7 @@ def _workspace_path(workspace, name):
     return relative
 
 
-def _execution_outcome(command):
+def _execution_outcome(command, *, probe=False):
     """Reconstruct failure evidence from original streams, not its host summary."""
     outcome = {
         "status": command["status"],
@@ -595,6 +595,8 @@ def _execution_outcome(command):
         "stdout_sha256": command.get("stdout", {}).get("sha256"),
     }
     if command["status"] == "ok":
+        if probe:
+            return outcome
         return {**outcome, "stderr_sha256": command.get("stderr", {}).get("sha256")}
     diagnostic = command.get("error", command["status"])
     path = command.get("stderr", {}).get("path")
@@ -1043,6 +1045,14 @@ class _Replay:
                     gen.read(rows) == candidate_rows(bundle, report), "Published patch score rows changed"
                 )
                 self.benchmarks[turn] = public
+            elif name == "search" and self.edit_study:
+                _require(
+                    public
+                    == continuity.edit_history(
+                        self.record["turns"][:turn], action["query"], action["offset"]
+                    ),
+                    "Search differs from the preceding public calls",
+                )
             elif name == "find_output":
                 from .team_investigator import find_output
 
@@ -1126,7 +1136,7 @@ class _Replay:
                     event["turn"] == turn for event in self.record["interruptions"]
                 ):
                     self.execution_history[role].append(
-                        {"command": index, "turn": turn, "outcome": _execution_outcome(command)}
+                        {"command": index, "turn": turn, "outcome": _execution_outcome(command, probe=probe)}
                     )
             elif name == "test":
                 _require("test" in public, "Accepted test has no public test number")
@@ -1303,7 +1313,10 @@ def _recovery(directory, replay, row, generation, recovery, config, snapshot):
                 }
             ),
             "observations": sorted(
-                {fingerprint(_execution_outcome(replay.record["commands"][i])) for i in replay.commands}
+                {
+                    fingerprint(_execution_outcome(replay.record["commands"][i], probe=replay.edit_probe))
+                    for i in replay.commands
+                }
             ),
             "research": sorted(
                 {replay.record["research"][i].get("response_sha256", "") for i in replay.research}

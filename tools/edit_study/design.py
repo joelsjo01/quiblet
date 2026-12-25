@@ -37,6 +37,7 @@ def sources():
 
 
 def config(original):
+    """Use the same guided workspace for fresh lessons and all three investigator arms."""
     # Native direct tool mode. Keep lower-ranked action names in sampling
     # support on the calibration example, including the frozen control.
     qwen = original["models"]["qwen"]
@@ -45,6 +46,8 @@ def config(original):
         original,
         models={"qwen": qwen},
         edit_study=True,
+        edit_probe=True,
+        edit_tests=6,
         enable_thinking=False,
         learning_max_turns=TURNS,
         supervision=dict(original["supervision"], wall_seconds=SECONDS),
@@ -97,9 +100,12 @@ def workspace_jobs():
 
 
 def workspaces(cfg):
-    """Keep the original prompt and tool schema in the control arm."""
+    """Pin the historical arms independently of the workspace used for new lessons."""
+    control = {k: v for k, v in cfg.items() if k not in {"edit_probe", "edit_tests"}}
     variants = dict(
-        current=cfg, inspect=dict(cfg, edit_probe=True), six=dict(cfg, edit_probe=True, edit_tests=6)
+        current=control,
+        inspect=dict(control, edit_probe=True),
+        six=dict(control, edit_probe=True, edit_tests=6),
     )
     for variant in variants.values():
         validate_config(variant)
@@ -109,7 +115,7 @@ def workspaces(cfg):
 def workspace_plan():
     code = sources()
     original = inputs.inputs()
-    cfg = config(original["config"])
+    variants = workspaces(config(original["config"]))
     folder = output("20261224") / "jobs/fit/update"
     fit = inputs._read(folder / "fit.json", QUERY_FIT)
     policy = fit["policies"]["query"]
@@ -120,12 +126,11 @@ def workspace_plan():
         raise ValueError("Expected the original query adapter and worker versions")
     dims = gen.read(Path(original["model"]) / "config.json")["text_config"]
     optimizer._verify_adapter(folder, "query", policy, original["base"]["base"], dims)
-    variants = workspaces(cfg)
     if code != sources() or tuple(variants) != workspace_results.ARMS:
         raise ValueError("Workspace comparison changed during preflight")
     return dict(
         version=1,
-        config=cfg,
+        config=variants["current"],
         model=original["model"],
         base=original["base"],
         settings=original["settings"],

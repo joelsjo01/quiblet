@@ -138,12 +138,8 @@ def parse_native_calls(final, turn=0, *, tools=None):
         rest = rest[match.end() :]
     if len(calls) != 1 and any(a["action"] in EXCLUSIVE for a in actions):
         raise ValueError("/".join(EXCLUSIVE) + " must be the only call in a turn")
-    if (
-        len(calls) != 1
-        and "code" in schemas.get("test", {})
-        and any(a["action"] == "python" for a in actions)
-    ):
-        raise ValueError("An edit workspace python inspection must be the only call in a turn")
+    if len(calls) != 1 and "code" in schemas.get("test", {}):
+        raise ValueError("An edit workspace tool must be the only call in a turn")
     return {"role": "assistant", "content": preamble, "tool_calls": calls}, actions
 
 
@@ -319,14 +315,14 @@ def execution_feedback(result, command, *, probe=False):
         path = result.get(stream, {}).get("path")
         if path and Path(path).is_file():
             # Experiments often print their measurement after a long model description.
-            compact = stream == "stdout"
-            feedback[stream] = read_page(path, length=2000 if compact else 12000)
-            if compact and feedback[stream]["more"]:
+            head, tail = (600, 600) if probe else (2000, 1500)
+            feedback[stream] = read_page(path, length=head if stream == "stdout" else 12000)
+            if stream == "stdout" and feedback[stream]["more"]:
                 end = feedback[stream]["characters"]
-                start = max(2000, end - 1500)
+                start = max(head, end - tail)
                 feedback["stdout_tail"] = {
                     "label": "End of stdout. Use inspect with next_offset for intervening characters.",
-                    **read_page(path, start, 1500),
+                    **read_page(path, start, tail),
                 }
             if stream == "stderr" and feedback[stream]["more"]:
                 feedback["stderr_tail"] = {

@@ -96,6 +96,7 @@ class EditStudy(study.Study):
         if self.workspaces is not None:
             if (
                 self.workspaces != design.workspaces(plan["config"])
+                or self.workspaces["current"] != plan["config"]
                 or plan["jobs"] != design.workspace_jobs()
                 or plan["policy"]["base"] != self.base["base"]
                 or not plan["policy"].get("query_rank")

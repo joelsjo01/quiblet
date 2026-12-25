@@ -9,6 +9,26 @@ from . import investigator as gen
 WRITERS = {"python", "run", "terminal", "write", "edit", "research"}
 
 
+def edit_history(turns, query, offset):
+    """Search public calls in order. Retrieving evidence must not create new search hits."""
+    needle = query.casefold()
+    hits = []
+    for row in turns:
+        for action, obs in zip(row["actions"], row["observations"], strict=False):
+            tool = action["action"]
+            if tool in {"search", "recall"}:
+                continue
+            if needle and needle not in json.dumps([action, obs], ensure_ascii=False).casefold():
+                continue
+            hit = dict(turn=row["turn"] + 1, tool=tool, recall=obs["evidence_artifact"]["id"])
+            for key in ("test", "command", "status", "valid"):
+                if key in obs:
+                    hit[key] = obs[key]
+            hits.append(hit)
+    end = offset + 10
+    return dict(matches=hits[offset:end], total=len(hits), next_offset=end if end < len(hits) else None)
+
+
 def changes(before, after, call):
     """Bind each changed patch to the precise call that created, replaced or deleted it."""
     return [
@@ -194,7 +214,21 @@ def _test_counts(counts):
     return row
 
 
-def _test_memory(observation, *, detailed):
+def _edit_counts(row):
+    """Distinguish retained counts from their denominators on the rendered copy."""
+    for key in ("recovered", "gains_kept", "stable_broken"):
+        if key in row:
+            observed, eligible = row[key]
+            row[key] = f"{observed} of {eligible}" if eligible else "none eligible"
+    return row
+
+
+def _display_counts(counts, *, inline_edit):
+    row = _test_counts(counts)
+    return _edit_counts(row) if inline_edit else row
+
+
+def _test_memory(observation, *, detailed, inline_edit):
     """Use only the committed public tool response. The archive retains all omitted rows."""
     memory = {"recall": observation["evidence_artifact"]["id"]}
     if not observation["valid"]:
@@ -204,10 +238,12 @@ def _test_memory(observation, *, detailed):
     memory["public_limit_per_split"] = result.get("public_limit_per_split", "all")
     for split in ("fit", "verify"):
         scores = result["scores"][split]
-        row = _test_counts(scores["totals"])
+        row = _display_counts(scores["totals"], inline_edit=inline_edit)
         if detailed:
             groups = scores["by_behavior"]
-            row["by_behavior"] = {name: _test_counts(groups[name]) for name in sorted(groups)[:4]}
+            row["by_behavior"] = {
+                name: _display_counts(groups[name], inline_edit=inline_edit) for name in sorted(groups)[:4]
+            }
             if len(groups) > 4:
                 row["more_behaviors"] = len(groups) - 4
             if changes := scores.get("changed_ids"):
@@ -272,7 +308,11 @@ def compact_briefing(
     edit_limit=None,
 ):
     """Keep immutable IDs in the archive and use command/result numbers in the live window."""
-    briefing["activity"] = [[r["turn"], r["action"]] for r in briefing["activity"][-4:]]
+    # Guided turns are one-based in search and host updates. Test and command IDs stay zero-based.
+    offset = 1 if edit_limit else 0
+    briefing["activity"] = [[r["turn"] + offset, r["action"]] for r in briefing["activity"][-4:]]
+    if edit_limit and "loop_notice" in briefing:
+        briefing["loop_notice"]["turn"] += 1
     briefing["command_index"] = [{k: r[k] for k in ("command", "status")} for r in briefing["command_index"]]
     briefing["public_artifact_index_page"] = {
         "retrieval": "search(query) finds older evidence. recall(id) pages an archived result."
@@ -299,7 +339,9 @@ def compact_briefing(
             obs = _test_result(turn)
             if obs and obs["test"] in recent:
                 candidate = recent.pop(obs["test"])
-                candidate.update(_test_memory(obs, detailed=test_memory == "detailed"))
+                candidate.update(
+                    _test_memory(obs, detailed=test_memory == "detailed", inline_edit=bool(edit_limit))
+                )
                 if "patch_tensors" in obs:
                     candidate["patch_tensors"] = obs["patch_tensors"]
             if not recent:
@@ -319,6 +361,7 @@ def history_view(history, turns, policy, now, deadline, *, max_turns=None, works
     if len(history) != len(turns):
         raise ValueError("Continuity requires one committed exchange per turn")
     rendered, seen, measurements = [], set(), []
+    probe_outputs = {}
     selectable = []
     attempts = 0
     has_valid_test = reminded = False
@@ -328,6 +371,8 @@ def history_view(history, turns, policy, now, deadline, *, max_turns=None, works
         update = {"turn": i + 1, "seconds_left": max(0, int(deadline - stamp))}
         if max_turns is not None:
             update["turns_left"] = max_turns - i - 1
+            if edit_limit and update["turns_left"] == 1:
+                update["notice"] = "One call left. A new test cannot be submitted on the same turn."
         if workspace:
             before = turns[i - 1]["python_sources"] if i else {}
             after = row["python_sources"]
@@ -346,9 +391,15 @@ def history_view(history, turns, policy, now, deadline, *, max_turns=None, works
                     attempts = result["test"] + 1
                     if result["valid"]:
                         selectable.append(result["test"])
-                    update.update(_edit_budget(edit_limit, attempts, selectable))
             elif edit_limit and row["actions"] and row["actions"][0]["action"] == "python":
                 # Disposable inspections use a turn, never a numbered attempt.
+                obs = row["observations"][0]
+                stdout = obs.get("stdout", {})
+                if obs.get("status") == "ok" and stdout.get("characters") and stdout.get("sha256"):
+                    prior = probe_outputs.setdefault(stdout["sha256"], obs["command"])
+                    if prior != obs["command"]:
+                        update["stdout_identical_to_command"] = prior
+            if edit_limit:
                 update.update(_edit_budget(edit_limit, attempts, selectable))
         if policy["track_patches"]:
             if row.get("patch_changes"):
@@ -413,12 +464,15 @@ def compact_result(message, *, repeated, workspace=False, inline_edit=False):
     reference = page.pop("evidence_artifact")["id"]
     page["recall"] = reference
     page.pop("execution_working_directory", None)
+    if inline_edit and message.get("name") == "scores" and "test" in page:
+        _edit_counts(page)
     if workspace and message.get("name") == "test" and page.get("valid"):
         # Preserve both splits, support and metric deltas. The saved observation
         # still contains every behavior, and scores can page through the rows.
         development = page["development"]
         development["scores"] = {
-            split: _test_counts(result["totals"]) for split, result in development["scores"].items()
+            split: _display_counts(result["totals"], inline_edit=inline_edit)
+            for split, result in development["scores"].items()
         }
         if inline_edit:
             # Keep the model's prints. Successful load warnings and snapshot
