@@ -138,6 +138,12 @@ def parse_native_calls(final, turn=0, *, tools=None):
         rest = rest[match.end() :]
     if len(calls) != 1 and any(a["action"] in EXCLUSIVE for a in actions):
         raise ValueError("/".join(EXCLUSIVE) + " must be the only call in a turn")
+    if (
+        len(calls) != 1
+        and "code" in schemas.get("test", {})
+        and any(a["action"] == "python" for a in actions)
+    ):
+        raise ValueError("An edit workspace python inspection must be the only call in a turn")
     return {"role": "assistant", "content": preamble, "tool_calls": calls}, actions
 
 
@@ -297,15 +303,19 @@ def read_page(path, offset=0, length=12000):
     }
 
 
-def execution_feedback(result, command):
+def execution_feedback(result, command, *, probe=False):
     feedback = {key: result[key] for key in ("status", "returncode", "error") if key in result}
     if command is not None:
         feedback["command"] = command
     if result.get("supervision"):
         feedback["interruption"] = {key: result["supervision"][key] for key in ("reason", "scope", "message")}
-    if command is not None and result.get("workspace"):
+    if command is not None and result.get("workspace") and not probe:
         feedback["execution_working_directory"] = result["workspace"]
     for stream in ("stdout", "stderr"):
+        # Loader progress can vary on identical probes. Keep it out of the
+        # conversation and cycle detector, but available via inspect(command=N).
+        if probe and stream == "stderr" and result["status"] == "ok":
+            continue
         path = result.get(stream, {}).get("path")
         if path and Path(path).is_file():
             # Experiments often print their measurement after a long model description.
@@ -687,11 +697,13 @@ class WorkspaceActions:
         research_provider,
         research_policy,
         scores_directory=None,
+        edit_probe=False,
     ):
         self.output = Path(output)
         self.workspace = Path(workspace)
         self.bundle = Path(bundle)
         self.scores_directory = scores_directory
+        self.edit_probe = edit_probe
         self.private_manifest = Path(private_manifest)
         self.record = record
         self.execution_interpreter = execution_interpreter
@@ -714,6 +726,7 @@ class WorkspaceActions:
         if kind_action in {"python", "run", "terminal"}:
             command = len(record["commands"])
             directory = output / f"command-{command:03d}"
+            probe = kind_action == "python" and self.edit_probe
             script = None
             if kind_action == "run":
                 path = relative_file(workspace, action["path"])
@@ -729,21 +742,30 @@ class WorkspaceActions:
                     f"_quiblet_captured_script_bytes = {source_bytes!r}\n"
                     "exec(compile(_quiblet_captured_script_bytes, __file__, 'exec'), globals())\n"
                 )
+            elif probe:
+                code = edit_program.probe_source(action["code"])
             else:
                 code = action["command"] if kind_action == "terminal" else action["code"]
             try:
                 extra_reads = [self.scores_directory] if self.scores_directory is not None else []
-                result = execute(
-                    code,
-                    workspace,
-                    readonly=[bundle, *extra_reads],
-                    output=directory,
-                    interpreter=execution_interpreter,
-                    case_directory=bundle,
-                    **({"scores_directory": self.scores_directory} if extra_reads else {}),
-                    **({"terminal": True} if kind_action == "terminal" else {}),
-                    **({"control": control} if control is not None else {}),
+                # Only the disposable subdirectory is writable or importable by a probe.
+                destination = (
+                    tempfile.TemporaryDirectory(dir=workspace, prefix=f"probe-{command:03d}-")
+                    if probe
+                    else nullcontext(workspace)
                 )
+                with destination as working_directory:
+                    result = execute(
+                        code,
+                        working_directory,
+                        readonly=[bundle, *extra_reads],
+                        output=directory,
+                        interpreter=execution_interpreter,
+                        case_directory=bundle,
+                        **({"scores_directory": self.scores_directory} if extra_reads else {}),
+                        **({"terminal": True} if kind_action == "terminal" else {}),
+                        **({"control": control} if control is not None else {}),
+                    )
             except BaseException as error:
                 receipt = interrupted_execution(directory, error)
                 if script is not None:
@@ -757,7 +779,7 @@ class WorkspaceActions:
                 handle_control(
                     result["supervision"], turn, "terminal" if kind_action == "terminal" else "python"
                 )
-            feedback = execution_feedback(result, command)
+            feedback = execution_feedback(result, command, probe=probe)
             if script is not None:
                 feedback["script"] = {key: script[key] for key in ("path", "sha256")}
             return feedback

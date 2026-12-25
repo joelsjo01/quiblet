@@ -1,4 +1,4 @@
-"""One fixed offline comparison of two equal-size adapters and frozen Bonsai."""
+"""Matched local comparisons. Change the investigator or its workspace separately."""
 
 import re
 from pathlib import Path
@@ -9,12 +9,13 @@ from quiblet.learning.teacher import make_teacher
 from quiblet.supervision import fingerprint
 from quiblet.team_investigator import ROOT, validate_config
 from quiblet.workspace_tools import team_tools
-from tools.edit_study import inputs, lessons, optimizer
+from tools.edit_study import inputs, lessons, optimizer, workspace_results
 from tools.paired_sft import pilot
 
 ARMS = ("base", *optimizer.ARMS)
 SECONDS = 10_800
 TURNS = 32
+QUERY_FIT = "7c95dc07ee787ae356cc2882e10ea74b0ce3d17eb87e64e90f84fc895f3c295c"
 
 
 def output(name):
@@ -68,24 +69,76 @@ def jobs():
         for i, row in enumerate(lessons.lessons())
     ]
     queue.append(dict(id="fit", kind="sft"))
+    return queue + trials(ARMS, 631)
+
+
+def trials(arms, first_seed):
     # All six orderings across two independent seeds per case. Complete
     # the first matched triplet on each target before starting replication.
-    n = 0
-    for repeat, order in enumerate((ARMS, ARMS[::-1])):
+    queue = []
+    for repeat, order in enumerate((arms, arms[::-1])):
         for i, case in enumerate(inputs.CASE_IDS):
             for arm in order[i:] + order[:i]:
-                n += 1
                 queue.append(
                     dict(
-                        id=f"trial-{n:02}",
+                        id=f"trial-{len(queue) + 1:02}",
                         kind="evaluate",
                         policies=["attempt"],
                         case=case,
                         arm=arm,
-                        seed=631 + 10 * repeat + i,
+                        seed=first_seed + 10 * repeat + i,
                     )
                 )
     return queue
+
+
+def workspace_jobs():
+    return trials(workspace_results.ARMS, 731)
+
+
+def workspaces(cfg):
+    """Keep the original prompt and tool schema in the control arm."""
+    variants = dict(
+        current=cfg, inspect=dict(cfg, edit_probe=True), six=dict(cfg, edit_probe=True, edit_tests=6)
+    )
+    for variant in variants.values():
+        validate_config(variant)
+    return variants
+
+
+def workspace_plan():
+    code = sources()
+    original = inputs.inputs()
+    cfg = config(original["config"])
+    folder = output("20261224") / "jobs/fit/update"
+    fit = inputs._read(folder / "fit.json", QUERY_FIT)
+    policy = fit["policies"]["query"]
+    if (
+        fit["versions"] != original["provenance"]["worker_versions"]
+        or policy["base"] != original["base"]["base"]
+    ):
+        raise ValueError("Expected the original query adapter and worker versions")
+    dims = gen.read(Path(original["model"]) / "config.json")["text_config"]
+    optimizer._verify_adapter(folder, "query", policy, original["base"]["base"], dims)
+    variants = workspaces(cfg)
+    if code != sources() or tuple(variants) != workspace_results.ARMS:
+        raise ValueError("Workspace comparison changed during preflight")
+    return dict(
+        version=1,
+        config=cfg,
+        model=original["model"],
+        base=original["base"],
+        settings=original["settings"],
+        cases=dict(version=1, cases=list(original["cases"].values())),
+        jobs=workspace_jobs(),
+        controls=original["controls"],
+        wall_seconds=SECONDS,
+        max_turns=TURNS,
+        runner_sources=code,
+        workspaces=variants,
+        policy=policy,
+        provenance=dict(original["provenance"], fit_sha256=QUERY_FIT),
+    )
 
 
 def preflight():

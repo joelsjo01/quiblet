@@ -146,8 +146,12 @@ class Study:
         split="train",
         turns=None,
         collect=False,
+        workspace_config=None,
     ):
         self.guard()
+        if workspace_config is not None and (teacher or prefix or capture or collect):
+            raise ValueError("A workspace comparison requires fresh unaided evaluations")
+        config = self.config if workspace_config is None else workspace_config
         case = self.case(case_id, split)
         state = self.results[prefix]["snapshot"] if prefix else {}
         origin = fingerprint(state or {"case": fingerprint(case), "study": self.identity, "start": 0})
@@ -177,6 +181,7 @@ class Study:
                     branches.verify_pause(path)
                 if (
                     record.get("learning") != meta
+                    or record["config_sha256"] != gen.sha(config)
                     or record["phase"] not in ("paused", "stopped", "finished")
                     or record["pending"]
                     or any(e["reason"] != "session_deadline" for e in record["interruptions"])
@@ -200,7 +205,7 @@ class Study:
                 branches.restore(state, path, case, self.config)
             if active:
                 episode = Episode(
-                    self.config,
+                    config,
                     self.model,
                     case["directory"],
                     path,

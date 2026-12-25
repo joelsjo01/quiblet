@@ -4,6 +4,7 @@ import ast
 import json
 from pathlib import Path
 
+from . import edit_program
 from .cases import QUALIFIED_CAUSAL_CHECKPOINTS
 
 _GUIDES = {
@@ -168,6 +169,16 @@ def task_message(bundle, workspace, role="lead", config=None):
         )
     opening = (config or {}).get("team", {}).get("opening")
     if config and config.get("edit_study"):
+        attempts = edit_program.ATTEMPTS[edit_program.limit(config)]
+        archive = 'inspect_test(test=N, path="edit.py")'
+        probe = ""
+        if config.get("edit_probe"):
+            archive = "inspect_test(test=N)"
+            probe = (
+                "For inspection, python(code) provides the same fresh model and case. Print what you need. "
+                "It uses a turn and time, discards changes and produces no test number or score. "
+                "Only test(code) saves a patch. patch_tensors counts the tensors in that patch.\n\n"
+            )
         return {
             "role": "user",
             "content": f"""Recover answers lost during fine-tuning while preserving new gains and previously stable answers. Your program must work on unseen questions.
@@ -176,11 +187,11 @@ def task_message(bundle, workspace, role="lead", config=None):
 
 Aim to test your first repair within four turns. Check public gains or losses first if needed. Call test with code containing a complete Python script body. You control the weight changes. Every test starts from a clean updated PyTorch model named model. torch, Path and case are already defined. Iterate model.named_parameters() for editable tensors. For any parameter name, case.weight(name, "reference") reads the original tensor and case.weight(name, "updated") reads its unedited value. You also have case.fit, case.baseline("fit")["examples"] and case.tokenizer.
 
-Edit parameters in place. The code runs under torch.no_grad() on CPU. Use float32 for calculations as needed. The host saves the changed tensors and runs public fit and verify questions. Omit model loading, scoring, wrapper functions and file saving. Use inspect(test=N, stream="stderr") for errors and inspect_test(test=N, path="edit.py") for the archived script.
+Edit parameters in place. The code runs under torch.no_grad() on CPU. Use float32 for calculations as needed. The host saves the changed tensors and runs public fit and verify questions. Omit model loading, scoring, wrapper functions and file saving. Use inspect(test=N, stream="stderr") for errors and {archive} for the archived script.
 
-Compare losses recovered, gains kept and stable answers broken on both splits. Each pair is [count, eligible]. A valid test ran successfully and can still be a poor repair. Revise by calling test with a complete new script. Any earlier valid test remains selectable.
+{probe}Compare losses recovered, gains kept and stable answers broken on both splits. Each pair is [count, eligible]. A valid test ran successfully and can still be a poor repair. Revise by calling test with a complete new script. Any earlier valid test remains selectable.
 
-You have four test attempts including execution errors. Measurements can take several minutes. Reserve time to submit. Call finish with the number of your best valid test. Only finish submits. Use stop to abstain.""",
+You have {attempts} test attempts including execution errors. Measurements can take several minutes. Reserve time to submit. Call finish with the number of your best valid test. Only finish submits. Use stop to abstain.""",
         }
     if config and config.get("repair_assignment"):
         evidence = "the original model and the saved answers"

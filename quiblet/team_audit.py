@@ -616,7 +616,7 @@ def _execution_outcome(command):
     return {**outcome, "diagnostic": diagnostic}
 
 
-def _command(directory, action, observation, receipt, index, historical_workspace):
+def _command(directory, action, observation, receipt, index, historical_workspace, *, probe=False):
     from .team_investigator import _public_feedback
 
     folder = directory / f"command-{index:03d}"
@@ -624,8 +624,9 @@ def _command(directory, action, observation, receipt, index, historical_workspac
     source = _file(directory, folder / "source.py").read_bytes().decode("utf-8")
     if action["action"] in ("python", "terminal"):
         field = "command" if action["action"] == "terminal" else "code"
+        requested = edit_program.probe_source(action["code"]) if probe else action[field]
         _require(
-            "script" not in receipt and source == action[field],
+            "script" not in receipt and source == requested,
             "Investigation executed source differs from the actual model call",
         )
     else:
@@ -647,7 +648,7 @@ def _command(directory, action, observation, receipt, index, historical_workspac
     # A branch copies immutable evidence. Only the original execution's
     # launcher text and public cwd use the old path. All reads stay local.
     expected = _public_feedback(
-        flow.execution_feedback({**receipt, "workspace": str(historical_workspace)}, index)
+        flow.execution_feedback({**receipt, "workspace": str(historical_workspace)}, index, probe=probe)
     )
     if "script" in receipt:
         expected["script"] = {key: receipt["script"][key] for key in ("path", "sha256")}
@@ -788,7 +789,7 @@ def _briefing_contents(directory, record, row, briefing, replay, config, recover
             track_patches=policy["track_patches"],
             test_memory=continuity.test_memory_policy(policy, record, turn),
             workspace_tests=record["tests"][: len(replay.tests)] if workspace else None,
-            inline_edit=config.get("edit_study", False),
+            edit_limit=edit_program.limit(config),
         )
         _require(
             actual["snapshot_unix_seconds"] == row["context"]["presented_at"],
@@ -856,6 +857,8 @@ class _Replay:
     def __init__(self, directory, record, store, config):
         self.directory, self.record, self.store = directory, record, store
         self.edit_study = config.get("edit_study", False)
+        self.edit_limit = edit_program.limit(config)
+        self.edit_probe = config.get("edit_probe", False)
         self.role, self.activation = "lead", 0
         self.activity, self.memories = [], {}
         self.available = set()
@@ -981,9 +984,15 @@ class _Replay:
         artifact = observation["evidence_artifact"]
         public = {key: value for key, value in observation.items() if key != "evidence_artifact"}
         accepted = public.get("type") != "action_error" and public.get("status") != "not_executed"
+        probe = self.edit_probe and name == "python"
+        if probe and not accepted:
+            _require(
+                any(event["turn"] == turn for event in self.record["interruptions"]),
+                "Edit inspection was dropped before execution",
+            )
         if self.edit_study and name == "test" and not accepted:
             _require(
-                len(self.tests) >= edit_program.MAX_TESTS
+                len(self.tests) >= self.edit_limit
                 or any(event["turn"] == turn for event in self.record["interruptions"]),
                 "Edit test was dropped before reaching the attempt limit",
             )
@@ -992,7 +1001,7 @@ class _Replay:
             # response and immutable observation artifact. Only execution uses
             # this copy, matching the host's public path contract independently.
             if name == "test" and self.edit_study:
-                _require(len(self.tests) < edit_program.MAX_TESTS, "Edit attempts exceed the study limit")
+                _require(len(self.tests) < self.edit_limit, "Edit attempts exceed the study limit")
                 _require(set(action) == {"action", "code"}, "Unexpected edit test")
                 action = dict(action, strategy=edit_program.FILENAME)
             elif name in {"write", "edit", "run", "test", "publish", "inspect_test"}:
@@ -1089,16 +1098,29 @@ class _Replay:
                     public["command"] == index, "Investigation command ledger differs from actual executions"
                 )
                 command = self.record["commands"][index]
-                _require(
-                    command.get("workspace") == str(self.workspace()),
-                    "Command ran outside its assigned workspace",
-                )
+                if probe:
+                    scratch = Path(command["workspace"])
+                    _require(
+                        scratch.parent == self.workspace()
+                        and scratch.name.startswith(f"probe-{index:03d}-")
+                        and not scratch.exists()
+                        and not scratch.is_symlink()
+                        and command["case_directory"] == str(self.directory / "case"),
+                        "Inspection workspace was shared, retained or pointed at a different case",
+                    )
+                else:
+                    _require(
+                        command.get("workspace") == str(self.workspace()),
+                        "Command ran outside its assigned workspace",
+                    )
                 _require(
                     command.get("readonly")
                     == [str(self.directory / name) for name in ("case", "public-scores")],
                     "Command has an unexpected read-only mount",
                 )
-                _command(self.directory, action, observation, command, index, historical_workspace)
+                _command(
+                    self.directory, action, observation, command, index, historical_workspace, probe=probe
+                )
                 self.commands.append(index)
                 if not command.get("supervision") and not any(
                     event["turn"] == turn for event in self.record["interruptions"]
@@ -1137,6 +1159,8 @@ class _Replay:
                         "execution": flow.execution_feedback(test["execution"], None),
                     }
                 )
+                if self.edit_probe and test["valid"]:
+                    expected["patch_tensors"] = len(test["validation"]["names"])
                 _require(
                     {key: value for key, value in public.items() if key != "tested_snapshot"} == expected,
                     "Investigation test observation differs from its original execution and development receipt",
@@ -1469,6 +1493,7 @@ def verify_session(directory, *, control=None):
                     record["deadline_unix_seconds"],
                     max_turns=config.get("learning_max_turns"),
                     workspace=workspace,
+                    edit_limit=edit_program.limit(config),
                 )
             _require(
                 row["context"]["max_prompt_tokens"] == config["team"]["max_prompt_tokens"],

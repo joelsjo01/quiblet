@@ -67,12 +67,34 @@ def team_tools(role="lead", config=None):
         )
 
     def add_inspect_test():
+        if config.get("edit_probe"):
+            add(
+                "inspect_test",
+                "Read your saved edit.py from an existing test number. No scripts exist before the first test.",
+                dict(
+                    test=ordinal,
+                    path={**text, "default": "edit.py", "enum": ["edit.py"]},
+                    offset=offset,
+                    length=page,
+                ),
+                required=["test"],
+            )
+            return
         add(
             "inspect_test",
             "Read the exact immutable file from a tested workspace. Use a relative path, workspace: alias "
             "or absolute shared-workspace path; it resolves inside the selected snapshot.",
             dict(test=ordinal, path=text, offset=offset, length=page),
             required=["test", "path"],
+        )
+
+    def add_inspect(description):
+        add(
+            "inspect",
+            description,
+            dict(command=ordinal, stream=stream, offset=offset, length=page, test=ordinal),
+            required=["stream"],
+            oneOf=[{"required": ["command"]}, {"required": ["test"]}],
         )
 
     score_options = dict(
@@ -103,12 +125,21 @@ def team_tools(role="lead", config=None):
             dict(test=ordinal, **score_options),
             required=[],
         )
-        add(
-            "inspect",
-            "Read stdout or stderr of an edit by test number.",
-            dict(test=ordinal, stream=stream, offset=offset, length=page),
-            required=["test", "stream"],
-        )
+        if config.get("edit_probe"):
+            add(
+                "python",
+                "Inspect a fresh model using Python. Same model, case, torch and Path as test. "
+                "Print results. Changes and files are discarded. No grading or test attempt. Call alone.",
+                dict(code=text),
+            )
+            add_inspect("Read stdout or stderr by python command number or test number.")
+        else:
+            add(
+                "inspect",
+                "Read stdout or stderr of an edit by test number.",
+                dict(test=ordinal, stream=stream, offset=offset, length=page),
+                required=["test", "stream"],
+            )
         add_inspect_test()
         add_retrieval()
         add_stop()
@@ -160,13 +191,9 @@ def team_tools(role="lead", config=None):
         dict(path=text, offset=offset, length=file_page),
         required=["path"],
     )
-    add(
-        "inspect",
+    add_inspect(
         "Read captured stdout or stderr. Give either a command number (python/run/terminal) or a test "
-        "number (strategy execution).",
-        dict(command=ordinal, stream=stream, offset=offset, length=page, test=ordinal),
-        required=["stream"],
-        oneOf=[{"required": ["command"]}, {"required": ["test"]}],
+        "number (strategy execution)."
     )
     add(
         "test",

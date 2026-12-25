@@ -4,7 +4,7 @@ import json
 import re
 from pathlib import Path
 
-from . import edit_program, investigator as gen
+from . import investigator as gen
 
 WRITERS = {"python", "run", "terminal", "write", "edit", "research"}
 
@@ -218,11 +218,11 @@ def _test_memory(observation, *, detailed):
     return memory
 
 
-def _edit_budget(attempts, valid):
-    return {"test_attempts_left": edit_program.MAX_TESTS - attempts, "available_for_finish": list(valid)}
+def _edit_budget(limit, attempts, valid):
+    return {"test_attempts_left": limit - attempts, "available_for_finish": list(valid)}
 
 
-def _workspace(briefing, turns, tests, *, inline_edit):
+def _workspace(briefing, turns, tests, *, edit_limit):
     """Compare entire Python trees, including helpers. Never read a live file during replay."""
     sources = turns[-1]["python_sources"] if turns else {}
     briefing["python_files"] = [name[:160] for name in sorted(sources)[:8]]
@@ -230,8 +230,8 @@ def _workspace(briefing, turns, tests, *, inline_edit):
         briefing["more_python_files"] = len(sources) - 8
     valid = [i for i, t in enumerate(tests) if t["valid"]]
     briefing["valid_tests"] = len(valid)
-    if inline_edit and tests:
-        briefing.update(_edit_budget(len(tests), valid))
+    if edit_limit and tests:
+        briefing.update(_edit_budget(edit_limit, len(tests), valid))
     # Keep two measured versions in view even after a string of failed revisions.
     recent = set(valid[-2:])
     for i in reversed(range(len(tests))):
@@ -251,7 +251,7 @@ def _workspace(briefing, turns, tests, *, inline_edit):
             strategy_sha256_prefix=files[test["strategy"]][:12],
             patch_sha256_prefix=test["patch_sha256"][:12],
         )
-        if inline_edit:
+        if edit_limit:
             candidate["self_contained"] = True
             continue
         tested = {name: digest for name, digest in files.items() if name.endswith(".py")}
@@ -269,7 +269,7 @@ def compact_briefing(
     track_patches,
     test_memory="current",
     workspace_tests=None,
-    inline_edit=False,
+    edit_limit=None,
 ):
     """Keep immutable IDs in the archive and use command/result numbers in the live window."""
     briefing["activity"] = [[r["turn"], r["action"]] for r in briefing["activity"][-4:]]
@@ -286,19 +286,22 @@ def compact_briefing(
     for test in briefing["tested_candidates"]:
         test.pop("evidence")
     if workspace_tests is not None:
-        _workspace(briefing, turns, workspace_tests, inline_edit=inline_edit)
+        _workspace(briefing, turns, workspace_tests, edit_limit=edit_limit)
     if test_memory != "current" and briefing["tested_candidates"]:
         candidates = briefing["tested_candidates"]
         # A failed revision should not evict useful measurements. The bounded
         # edit workspace has room for every attempt, including the first one.
-        if not inline_edit:
+        if not edit_limit:
             measured = [test for test in candidates if test.get("valid")][-2:]
             candidates = [*measured, candidates[-1]]
         recent = {test["test"]: test for test in candidates}
         for turn in reversed(turns):
             obs = _test_result(turn)
             if obs and obs["test"] in recent:
-                recent.pop(obs["test"]).update(_test_memory(obs, detailed=test_memory == "detailed"))
+                candidate = recent.pop(obs["test"])
+                candidate.update(_test_memory(obs, detailed=test_memory == "detailed"))
+                if "patch_tensors" in obs:
+                    candidate["patch_tensors"] = obs["patch_tensors"]
             if not recent:
                 break
     if track_patches:
@@ -307,7 +310,7 @@ def compact_briefing(
         briefing["earlier_results"] = [s["result"] for s in samples[:-3][-12:]]
 
 
-def history_view(history, turns, policy, now, deadline, *, max_turns=None, workspace=False):
+def history_view(history, turns, policy, now, deadline, *, max_turns=None, workspace=False, edit_limit=None):
     """Annotate the rendered copy, never the canonical exchanges or action targets.
 
     Append one immutable time update per exchange. Reusing the *recorded* clocks
@@ -317,6 +320,7 @@ def history_view(history, turns, policy, now, deadline, *, max_turns=None, works
         raise ValueError("Continuity requires one committed exchange per turn")
     rendered, seen, measurements = [], set(), []
     selectable = []
+    attempts = 0
     has_valid_test = reminded = False
     for i, exchange in enumerate(history):
         row = turns[i]
@@ -338,10 +342,14 @@ def history_view(history, turns, policy, now, deadline, *, max_turns=None, works
                     )
             if result := _test_result(row):
                 has_valid_test = has_valid_test or result["valid"]
-                if "code" in row["actions"][0]:
+                if edit_limit:
+                    attempts = result["test"] + 1
                     if result["valid"]:
                         selectable.append(result["test"])
-                    update.update(_edit_budget(result["test"] + 1, selectable))
+                    update.update(_edit_budget(edit_limit, attempts, selectable))
+            elif edit_limit and row["actions"] and row["actions"][0]["action"] == "python":
+                # Disposable inspections use a turn, never a numbered attempt.
+                update.update(_edit_budget(edit_limit, attempts, selectable))
         if policy["track_patches"]:
             if row.get("patch_changes"):
                 changes = {d["path"]: d["after"] for d in row["patch_changes"]}
@@ -444,7 +452,7 @@ def compact_result(message, *, repeated, workspace=False, inline_edit=False):
                 page[key].pop("sha256", None)
                 if not page[key].get("more") and page[key].get("text") == "":
                     page.pop(key)
-        if workspace and page.get("status") == "execution_error":
+        if workspace and not inline_edit and page.get("status") == "execution_error":
             stream = page.get("stderr_tail") or page.get("stderr") or {}
             error = stream.get("text", stream.get("excerpt_end", "")).rstrip().splitlines()
             last = error[-1] if error else ""

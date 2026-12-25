@@ -165,6 +165,7 @@ def validate_config(config):
     edits = config.get("edit_study", False)
     if type(edits) is not bool:
         raise ValueError("Edit studies require a boolean flag")
+    edit_program.limit(config)
     if edits and (
         config.get("learning_offline") is not True
         or config.get("repair_assignment") is not True
@@ -437,6 +438,7 @@ class Team:
                 research_provider=self.config["research_provider"],
                 research_policy=self.config["research_policy"],
                 scores_directory=self.output / "public-scores",
+                edit_probe=self.config.get("edit_probe", False),
             )
             self.save()
         except BaseException:
@@ -589,7 +591,7 @@ class Team:
                 track_patches=policy["track_patches"],
                 test_memory=continuity.test_memory_policy(policy, self.record, len(turns)),
                 workspace_tests=self.record["tests"] if self.workspace_view else None,
-                inline_edit=self.config.get("edit_study", False),
+                edit_limit=edit_program.limit(self.config),
             )
         else:
             compact_briefing_refs(briefing)
@@ -623,6 +625,7 @@ class Team:
                 self.record["deadline_unix_seconds"],
                 max_turns=self.config.get("learning_max_turns"),
                 workspace=self.workspace_view,
+                edit_limit=edit_program.limit(self.config),
             )
         options = {"encode": self.encoder, "max_prompt_tokens": team["max_prompt_tokens"]}
         notices = self.notice_indices(role)
@@ -675,8 +678,11 @@ class Team:
         if name == "test" and self.config.get("edit_study"):
             if set(action) != {"action", "code"}:
                 raise ValueError("Edit tests accept only code")
-            if len(self.record["tests"]) >= edit_program.MAX_TESTS:
-                raise ValueError("All four edit attempts used. Submit a valid test with finish or stop.")
+            limit = edit_program.limit(self.config)
+            if len(self.record["tests"]) >= limit:
+                raise ValueError(
+                    f"All {edit_program.ATTEMPTS[limit]} edit attempts used. Submit a valid test with finish or stop."
+                )
             action = dict(action, strategy=edit_program.FILENAME)
         elif name == "test" and "code" in action:
             raise ValueError("Inline edits require the edit study")
@@ -808,6 +814,8 @@ class Team:
         if name == "finish" and "reason" in action:
             self.record["selection_reason"] = action["reason"]
         if name == "test" and feedback.get("valid"):
+            if self.config.get("edit_probe"):
+                feedback["patch_tensors"] = len(self.record["tests"][feedback["test"]]["validation"]["names"])
             selected = flow.select_test(self.record["tests"], feedback["test"])
             sources, omitted, total_bytes = {}, [], 0
             for relative in selected["files"]:

@@ -1493,6 +1493,46 @@ The [closest arithmetic submission](../artifacts/edit-study-20261224/jobs/trial-
 
 **Reproduction.** [Revision `0531e1f`](https://github.com/joelsjo01/quiblet/tree/0531e1f44665a809af5ac7e82c7d9bf7c0acc104) preserves the registered code for this result and the earlier experiment runners. The [current runner](running.md#compare-supervised-adapters) uses a separate output for new runs. It verifies the original training split, model, controls and worker package versions. It rechecks saved sessions on resume and before reporting. Context rebuilds now retain all four test results. The measurements above predate these changes.
 
+### Workspace comparison with the investigator held fixed
+
+**Question.** Does separating inspection from a graded experiment help Bonsai find and select a better repair? In the 18 starts above, 30 of 60 valid tests left every weight unchanged. The query adapter used eight of its 24 attempts to inspect weights, spent one on a failed inspection and one on an edit that matched no tensors. It submitted immediately after the fourth attempt in all six starts. The [frozen investigator in trial 12](../artifacts/edit-study-20261224/jobs/trial-12/attempt/session/session.json) tried to change an embedding after four inspections and hit the limit. These cases show how slots were spent. They cannot tell us whether a fifth attempt would have passed.
+
+[SWE-agent](https://arxiv.org/html/2405.15793v3) studied how actions and feedback affect an agent using the same model. [Anthropic's tool design experiments](https://www.anthropic.com/research/writing-tools-for-agents) motivate concise responses and evaluations on real tasks. [RE-Bench](https://arxiv.org/abs/2411.15114) found that additional time had different returns across agents and people. These motivate local comparisons, without establishing a best tool or time limit for Bonsai.
+
+| Workspace | Disposable Python | Scored test attempts |
+| --- | --- | ---: |
+| `current` | No | 4 |
+| `inspect` | Yes | 4 |
+| `six` | Yes | 6 |
+
+In the two new workspaces, [`python(code)`](../quiblet/edit_program.py) opens the same fresh target as `test(code)`. It consumes time and a turn. It can compute on public inputs, print observations or try an edit in memory. The host discards files and changes, retains logs and never assigns a submission number. A formal test still counts even on errors or unchanged weights. This keeps empty patches selectable and avoids guessing a script's intent. Six tests allow two more full measurements while bounding repeated access to public grades and the cost of retaining patches.
+
+The inspection workspace also lets Bonsai retrieve an archived script by number alone and reports the tensor count in the saved patch. In trial 17 an edit printed that it restored parameters, but its patch was empty. The host supplies no ranking of tensors, recommended methods or choice of submission. The original turn-four suggestion stays identical. `finish` and `stop` remain voluntary. The first comparison measures these interface changes together. Only `inspect` versus `six` isolates the test limit.
+
+**Engineering checks.** The current opening reproduced the saved token sequence on each target. Each new opening adds 177 tokens. In a context stress test, a briefing with six archived public measurements from the same case and 25 command headers took 3,945–4,020 tokens out of 15,360. All six test numbers and both sets of public scores survived.
+
+Replaying all ten query scripts that failed or left the target unchanged as disposable inspections reproduced the [original stdout and execution status](../artifacts/inspection-parity-6yx0pcs3/report.json), including the missing import. The eight successful inspections took 34.6 seconds in total, versus 85.5 seconds as full tests in the earlier run. These timings exclude generation and come from separate runs. This verifies tool behavior. The live comparison measures whether Bonsai uses it productively.
+
+**Decision before sampling.** [Run 18 fresh investigations](../tools/edit_study/design.py) with the same saved query adapter, public inputs, sampling, 32 turns and 10,800 active seconds per start. On each of extraction, arithmetic and routing, match two fresh seeds across all three workspaces. Use all six orders across the six triplets. The previous runs are diagnostic only. No training, teacher, intervention by the operator or access to development or final cases.
+
+Use the [independently checked outcome](../tools/edit_study/workspace_results.py) on all six starts per workspace. Keep inconclusive outcomes, stops and failed submissions in the denominator. A worker fault invalidates the comparison until resolved. Prefer more verified repairs without more confirmed preservation failures. Check each paired win and loss, whether both seeds succeed on a case, and the conventional blend. If the trade-off is mixed, report it. A tie in repairs with fewer preservation failures is a safety improvement only. Keep four unless six improves independent outcomes. When outcomes tie, prefer the existing workspace unless inspection reduces wasted tests or errors on multiple cases at comparable cost. Extra patch hashes, more submissions and faster execution alone do not establish better repair or transfer.
+
+**Result, December 25.** All [18 starts](../artifacts/edit-study-workspace-a/report.json) completed without infrastructure errors. Recomputing the report from the saved results reproduced every comparison. The adapter, assessments and nine replayed patch hashes matched the records.
+
+| Workspace (six starts each) | Changed / total tests | Submitted | Hit turn limit | Confirmed preservation failures | Verified repairs |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Current | 10/16 | 4 | 2 | 3 | 0 |
+| Inspection, four tests | 9/9 | 2 | 4 | 1 | 0 |
+| Inspection, six tests | 13/13 | 3 | 3 | 2 | 1 |
+
+The six-test workspace won one matched start and tied five against each alternative. In [trial 03](../artifacts/edit-study-workspace-a/jobs/trial-03/attempt/grade/assessment.json) Bonsai returned to its first test, a 50/50 blend. It recovered 192/192 losses, kept 164/188 gains and damaged 0/188 stable answers. The conventional blend matched that result and also passed arithmetic. No investigator passed arithmetic or routing. The second extraction seed yielded no submissions. The original workspace's first extraction result was inconclusive.
+
+Inspection eliminated empty tests but consumed 304 of 365 turns, including 35 execution errors. Of ten starts with inspection that reached a test, eight first tested on turn 28 or later. Two original starts spent 27 and 29 turns searching history without testing. No investigator voluntarily stopped. Fewer confirmed preservation failures with fewer submissions give limited evidence about judgment.
+
+Only [trial 07](../artifacts/edit-study-workspace-a/jobs/trial-07/attempt/session/session.json) used attempts five and six. All six were uniform blends. On public verification the second kept 39/83 gains while recovering 95/96 losses. The selected sixth kept 21/83 while recovering 96/96. Independent checking found 38/164 gains retained. The script comments repeatedly cited 87 symbols on FIT, the number gained before repair. The first two repairs actually kept 4 and 44. This suggests teaching how to read preservation counts and change strategy when a trade-off persists.
+
+**Decision.** Keep the six-test workspace as the leading candidate from this comparison. The sole win came within four attempts and did not repeat. The evidence cannot attribute it to the extra slots or establish generalization. Keep the original as a comparison and prioritize supervised examples of moving from inspection to testing, evaluating trade-offs and declining harmful edits.
+
 ### Matched automatic feedback experiment
 
 We paused and retired the [automatic feedback comparison](https://github.com/joelsjo01/quiblet/tree/0531e1f44665a809af5ac7e82c7d9bf7c0acc104/tools/feedback_screen). It varied whether the host tested a newly written program while keeping the one-step corrective weights fixed. That comparison could not answer which investigator learned more. The [scripted extraction rehearsal](../artifacts/feedback-review-20261221/scripted-extraction/report.json) verified that the host could measure a midpoint blend and replay the selected submission. It supplies no evidence of an unaided repair. The current workspace executes an edit only when the investigator calls `test`.

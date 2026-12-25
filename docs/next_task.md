@@ -1,6 +1,6 @@
 # Next experiment
 
-Continue supervised learning in the [guided repair workspace](04-training-research.md#learning-to-test-and-submit-a-weight-edit). Keep frozen Bonsai as a control and the attention-query + feed-forward adapter as the leading candidate. It submitted changed weights in all six starts, but only extraction passed twice. No investigator qualified for a development comparison.
+Expand supervised learning around the saved attention-query + feed-forward checkpoint. In the [workspace comparison](04-training-research.md#workspace-comparison-with-the-investigator-held-fixed), inspection with six tests produced the only verified repair in 18 starts. Use it as the leading candidate and retain the original workspace for comparison. Teach the transition from inspection to a measured edit and distinguish gains available from gains kept. Preserve the checkpoint and frozen Bonsai as controls. No investigator has qualified for a development comparison.
 
 **Teach a change of approach.** Both routing submissions erased every new gain despite a clear public warning. Use verified examples of trying a different edit, selecting a safer earlier version and declining a harmful submission. A justified stop needs its own assessment. Keep repair credit tied to independent success. Compare with simple blends and keep separate cases for the next comparison.
 

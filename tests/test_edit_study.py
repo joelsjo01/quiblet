@@ -4,8 +4,9 @@ from itertools import permutations
 
 import pytest
 
-from quiblet import investigator as gen
+from quiblet import edit_program, investigator as gen, overnight
 from quiblet.learning import plan
+from quiblet.workspace_tools import team_tools
 from tools.edit_study import data, design, runner
 
 
@@ -57,6 +58,25 @@ def test_fresh_matched_starts_and_lesson_separation():
     for case in design.inputs.CASE_IDS:
         assert len({j["seed"] for j in trials if j["case"] == case}) == 2
     assert len({j["seed"] for j in trials}) == 6
+
+
+def test_workspace_comparison_holds_investigator_fixed_and_rotates_order():
+    original = dict(gen.read(overnight.COLD_CONFIG), learning_offline=True, repair_assignment=True)
+    cfg = design.config(original)
+    variants = design.workspaces(cfg)
+    assert variants["current"] == cfg
+    assert variants["inspect"] == dict(cfg, edit_probe=True)
+    assert variants["six"] == dict(variants["inspect"], edit_tests=6)
+    assert [edit_program.limit(c) for c in variants.values()] == [4, 4, 6]
+    assert team_tools(config=variants["inspect"]) == team_tools(config=variants["six"])
+    trials = design.workspace_jobs()
+    assert len(trials) == 18 and all(j["kind"] == "evaluate" for j in trials)
+    assert {j["seed"] for j in trials}.isdisjoint(j["seed"] for j in design.jobs() if "seed" in j)
+    groups = [trials[i : i + 3] for i in range(0, 18, 3)]
+    assert {tuple(j["arm"] for j in group) for group in groups} == set(permutations(variants))
+    assert all(len({(j["case"], j["seed"]) for j in group}) == 1 for group in groups)
+    for name in design.inputs.CASE_IDS:
+        assert len({j["seed"] for j in trials if j["case"] == name}) == 2
 
 
 def _row(turn, length=4):

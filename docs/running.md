@@ -91,6 +91,18 @@ Create `artifacts/edit-study-repeat-1/PAUSE` to request a pause at a safe bounda
 
 The [original paired pilot](04-training-research.md#paired-supervised-pilot) requires [its pinned release](https://github.com/joelsjo01/quiblet/tree/2de97ec9d45f5d8ea1a1d7adcee5640715b38f99). Keep the historical registrations and weights intact. The edit study starts from frozen Bonsai and uses the pilot’s case split.
 
+### Compare workspaces without training
+
+The [workspace study](04-training-research.md#workspace-comparison-with-the-investigator-held-fixed) requires the saved December query adapter and its fit receipt on the collection machine. The runner checks them before starting 18 investigations. Use a new output name for a repeat. The pause and resume instructions above also apply here. Keep `--workspace` on both check and run.
+
+```sh
+.venv/bin/python -B -m tools.edit_study check --workspace
+caffeinate -i .venv/bin/python -Bu -m tools.edit_study run --workspace --name workspace-a
+.venv/bin/python -B -m tools.edit_study status --name workspace-a
+```
+
+Read `artifacts/edit-study-workspace-a/report.json` after completion. It compares paired independent outcomes, preservation failures, public attempts, inspection use and elapsed costs. The original checkpoint stays in its own study directory.
+
 ## Prepare a target
 
 Use compatible local checkpoints and a [behavior suite](cases.md). Choose task families and thresholds before inspecting results. Substitute your three paths in the first command. The preparation step measures the original and updated checkpoints on public `fit` and `verify` questions. Use `--blind-start` to omit the opening scores.

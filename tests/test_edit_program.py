@@ -35,6 +35,14 @@ def test_edit_study_requires_offline_workspace():
     for edits in (True, False):
         with pytest.raises(ValueError, match="retired"):
             team_investigator.validate_config(dict(config, edit_study=edits, feedback_screen=True))
+    for override in (
+        dict(edit_tests=5),
+        dict(edit_tests=4.0),
+        dict(edit_probe=1),
+        dict(edit_study=False, edit_probe=True),
+    ):
+        with pytest.raises(ValueError):
+            team_investigator.validate_config(dict(config, **override))
 
 
 def test_audit_rejects_a_missing_attempt_or_an_accepted_fifth_edit(tmp_path):
@@ -71,6 +79,31 @@ def test_restore_prefix_after_rejected_blank_and_measured_edit(tmp_path, monkeyp
     branches.restore(branches.seal(session), restored, edit_case, tmp_path / "offline.json")
     receipt = gen.read(restored / "test-000/development.process.json")
     assert receipt["log"] == str(restored / "test-000/development.log")
+
+
+def test_six_attempts_remember_first_edit_and_allow_stop(tmp_path, monkeypatch, edit_case):
+    config = overnight.COLD_CONFIG
+    gen.write(config, dict(gen.read(config), edit_tests=6, edit_probe=True))
+    calls = [
+        call("test", code="print('inspection, no edit')"),
+        *(call("test", code=f"raise ValueError({i})") for i in range(1, 5)),
+        call("test", code="print('last')"),
+        call("test", code="raise AssertionError('unreachable')"),
+        call("inspect_test", test=0),
+        call("stop", reason="No usable change"),
+    ]
+    session, record = scripted_episode(tmp_path, monkeypatch, edit_case, calls)
+    assert len(record["tests"]) == 6 and record["selection"] is None
+    assert record["termination"] == "model_stop"
+    assert "All six" in record["turns"][6]["observations"][0]["error"]
+    assert "inspection, no edit" in record["turns"][7]["observations"][0]["text"]
+    protocol = gen.read(session / "protocol-006.json")
+    assert "six test attempts" in protocol["messages"][1]["content"]
+    briefing = json.loads(protocol["messages"][2]["content"].split("\n", 1)[1])
+    assert briefing["test_attempts_left"] == 0 and briefing["available_for_finish"] == [0, 5]
+    assert [r["test"] for r in briefing["tested_candidates"]] == list(range(6))
+    assert briefing["tested_candidates"][0]["patch_tensors"] == 0
+    assert team_audit.verify_session(session) == record
 
 
 def test_unaided_edit_failure_reset_selection_and_replay(tmp_path, monkeypatch, edit_case):

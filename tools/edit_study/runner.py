@@ -11,7 +11,7 @@ from quiblet.learning import assessment, journal, study
 from quiblet.learning.evaluation import compare_attempts
 from quiblet.supervision import fingerprint
 from quiblet.team_audit import verify_session
-from tools.edit_study import data, design, optimizer
+from tools.edit_study import data, design, optimizer, workspace_results
 from tools.edit_study.inputs import verify_submission
 
 
@@ -90,12 +90,33 @@ def _trace(record):
 class EditStudy(study.Study):
     def __init__(self, plan, root):
         super().__init__(plan, root, None)
-        if self.base != plan["base"] or plan["jobs"] != design.jobs() or plan["arms"] != optimizer.ARMS:
+        self.workspaces = plan.get("workspaces")
+        if self.base != plan["base"]:
+            raise ValueError("Unexpected frozen investigator")
+        if self.workspaces is not None:
+            if (
+                self.workspaces != design.workspaces(plan["config"])
+                or plan["jobs"] != design.workspace_jobs()
+                or plan["policy"]["base"] != self.base["base"]
+                or not plan["policy"].get("query_rank")
+            ):
+                raise ValueError("Unexpected workspace comparison")
+        elif plan["jobs"] != design.jobs() or plan["arms"] != optimizer.ARMS:
             raise ValueError("Unexpected base, jobs or adapter sizes")
-        self.policies = {"base": self.base}
         self.worker_versions = plan["provenance"]["worker_versions"]
+        self._reset_checks()
+
+    def _reset_checks(self):
+        self.policies = {"base": self.base}
+        if self.workspaces:
+            self.policies.update(dict.fromkeys(self.workspaces, self.plan["policy"]))
         self.openings = {}
         self.traces = {}
+
+    def _config_path(self, arm):
+        if not self.workspaces or arm == "current":
+            return self.config
+        return self.root / f"config-{arm}.json"
 
     def _dataset(self):
         def lessons():
@@ -130,6 +151,12 @@ class EditStudy(study.Study):
 
     def guard(self):
         super().guard()
+        if self.workspaces:
+            for arm, cfg in self.workspaces.items():
+                path = self._config_path(arm)
+                if not path.exists() and any((self.root / "jobs").iterdir()):
+                    raise ValueError("Missing registered workspace")
+                _bind(path, cfg)
         if (
             design.sources() != self.plan["runner_sources"]
             or gen.read(self.root / "registration.json") != self.registration
@@ -168,6 +195,7 @@ class EditStudy(study.Study):
             job["seed"],
             policy=self.policies[job.get("arm", "base")],
             teacher=teacher,
+            workspace_config=self._config_path(job["arm"]) if self.workspaces else None,
         )
 
     def _verified_attempt(self, job, result):
@@ -201,7 +229,7 @@ class EditStudy(study.Study):
             or result["directory"] != str(folder / "session")
             or json.loads(verified_bytes(folder / "grade/assessment.json", result["grade_sha256"])) != g
             or session["private_sha256"] != case["private_sha256"]
-            or session["config_sha256"] != gen.sha(self.config)
+            or session["config_sha256"] != gen.sha(self._config_path(job.get("arm")))
             or session["model_manifest_sha256"] != self.base["base"]
             or session["sources"] != self.registration["sources"]
         ):
@@ -252,11 +280,14 @@ class EditStudy(study.Study):
         g = result["grade"]
         opening = fingerprint(gen.read(Path(result["directory"]) / "turn-000/prompt-tokens.json"))
         policy = self.policies[job["arm"]]
+        # A workspace changes the tool schema or budget in the prompt. Compare
+        # openings across seeds within that workspace, not across different tools.
+        pair = job["case"], job["arm"] if self.workspaces else job["seed"]
         if (
             g["qualification_sha256"] != self.plan["controls"][job["case"]]["qualification_sha256"]
             or g["assisted"]
             or opening != g["first_prompt_sha256"]
-            or opening != self.openings.setdefault((job["case"], job["seed"]), opening)
+            or opening != self.openings.setdefault(pair, opening)
             or any(
                 (call.get("supervision") or {}).get("reason") != "session_deadline"
                 and (
@@ -282,29 +313,35 @@ class EditStudy(study.Study):
         journal.register(self.root, self.registration)
         # Reopen the underlying fit, lesson and trial evidence after the last
         # investigation. Journal receipts alone cover only the small records.
-        self.policies = {"base": self.base}
-        self.openings.clear()
-        self.traces.clear()
+        self._reset_checks()
         self.guard()
+        report = self._report()
+        report.update(
+            registration_sha256=gen.sha(self.root / "registration.json"),
+            study_sha256=gen.sha(self.root / "study.json"),
+        )
+        _bind(self.root / "report.json", report)
+        return report
+
+    def _report(self):
+        if self.workspaces:
+            report = workspace_results.summarize(self.plan["jobs"], self.results, self.plan["controls"])
+            return dict(report, policy=self.plan["policy"], fit_sha256=self.plan["provenance"]["fit_sha256"])
         fit = self.results["fit"]
-        report = dict(
+        return dict(
             _summary(_trials(self.plan), self.results, self.plan["controls"]),
             trials=self.traces,
             controls=self.plan["controls"],
             mixture=fit["mixture"],
             training=fit["fit"]["runs"],
             fit_sha256=fit["fit_sha256"],
-            registration_sha256=gen.sha(self.root / "registration.json"),
-            study_sha256=gen.sha(self.root / "study.json"),
             elapsed_seconds={k: v["elapsed_seconds"] for k, v in self.results.items() if k != "base"},
         )
-        _bind(self.root / "report.json", report)
-        return report
 
 
-def run(name):
+def run(name, *, workspace=False):
     with study.isolated_teacher_key():
-        plan = design.preflight()
+        plan = design.workspace_plan() if workspace else design.preflight()
         root = design.output(name)
         root.mkdir(mode=0o700, exist_ok=True)
         if not (root / "registration.json").exists():
