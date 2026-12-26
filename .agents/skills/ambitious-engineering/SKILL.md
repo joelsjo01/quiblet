@@ -46,6 +46,31 @@ not a requirement for extra reports, approval gates or architecture.
   is blocked, and state the precise limitation. Ambition does not authorize
   unrequested features, spending or external actions.
 
+## Optimize for progress on the whole system
+
+- Before a costly iteration, trace a representative failure from the user's
+  goal through the actual workflow to the independent outcome. Identify which
+  change could remove the most wasted work. Consider simplifying the environment
+  and changing the underlying approach alongside tuning the current design.
+- Treat defaults and the first working design as hypotheses. If a resource
+  limit drives the architecture, measure headroom under realistic load and
+  test a stronger feasible option early. Include peak memory, temporary files,
+  retained artifacts and the cost of verification when planning a full run.
+- Ask what decision each experiment could change. If every plausible result
+  leads to the same next step, take that step within scope. Combine compatible
+  comparisons in one automated run with a shared baseline. Pursue independent
+  work in parallel when it saves time without interfering with measurements.
+- When the same failure recurs or a better intermediate metric leaves the
+  outcome unchanged, revisit the assumptions behind the design before repeating
+  the experiment. Challenge an early winner against a credible alternative
+  before scaling it. Preserve the best working version for comparison.
+- In Quiblet, if Bonsai keeps inspecting without testing, check what evidence
+  survives context rebuilding, what the tools cost and whether the examples
+  teach a change of approach. Compare simpler workflows and different placements
+  of trainable parameters where warranted. Judge progress by independently
+  verified repairs that preserve gains. Track justified abstention separately
+  and use loss, tool counts and submissions to diagnose behavior.
+
 ## Exercise expert judgment
 
 - Read the relevant code, contracts, tests and project decisions before changing
