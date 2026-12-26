@@ -39,24 +39,10 @@ def public_case(tmp_path, monkeypatch):
 
 
 @pytest.fixture
-def collect(tmp_path, monkeypatch):
-    from quiblet_fixtures.lessons import build_collect
-
-    return build_collect(tmp_path, monkeypatch)
-
-
-@pytest.fixture
-def case(tmp_path, monkeypatch):
-    from quiblet_fixtures.evaluation import build_case
-
-    return build_case(tmp_path, monkeypatch)
-
-
-@pytest.fixture
-def update(tmp_path, monkeypatch):
+def update(tmp_path):
     from quiblet_fixtures.checkpoints_sft import build_update
 
-    return build_update(tmp_path, monkeypatch)
+    return build_update(tmp_path)
 
 
 @pytest.fixture

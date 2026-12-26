@@ -5,22 +5,13 @@ recorded tokens before the first sampled token. Any mismatch causes cold prefill
 Cache binaries may be replaced; generation receipts retain their hashes/costs.
 """
 
-import hashlib
 import json
 import os
 import time
 from pathlib import Path
 
-
-def sha(path):
-    with Path(path).open("rb") as stream:
-        return hashlib.file_digest(stream, "sha256").hexdigest()
-
-
-def fingerprint(value):
-    return hashlib.sha256(
-        json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False).encode()
-    ).hexdigest()
+from .cases import digest as sha
+from .supervision import fingerprint
 
 
 def _tokens(tokens):

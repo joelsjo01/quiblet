@@ -1,60 +1,16 @@
-"""Adversarial admission checks for the training-only collection."""
+"""Public choice, abstention, credit and program equivalence for offline teaching."""
 
-from collections import Counter
 from copy import deepcopy
 from types import SimpleNamespace
 
 import pytest
 
-from quiblet.learning.teacher import make_teacher
-from quiblet.supervision import fingerprint
-from quiblet.workspace_tools import team_tools
-from tools import teaching_queue
-from tools.edit_study import collection, inputs
-from tools.edit_study.programs import PROGRAMS
+from tools.edit_study import data
+from tools.teaching import admission, curriculum
+from tools.teaching.programs import PROGRAMS
 
 
-def test_scripted_training_only_and_unambiguous_decisions(tmp_path):
-    queue = [j for j in teaching_queue.jobs() if j["kind"] == "teach"]
-    names = {j["case"] for j in queue}
-    assert len(names) >= 15 and names.isdisjoint(inputs.CASE_IDS)
-    tools = team_tools(config=dict(edit_study=True, edit_probe=True, edit_tests=6, learning_offline=True))
-    seen, methods = set(), Counter()
-    for j in queue:
-        assert j["kind"] == "teach" and j["teacher"]["provider"] == "scripted"
-        make_teacher(j["teacher"], tmp_path / "unused", tools=tools)
-        actions = collection.data.lesson_actions(j["teacher"])
-        assert j["labels"] == [i for i in range(len(actions)) if i not in j["exclude"]]
-        tests = []
-        for i, a in enumerate(actions):
-            if a["action"] in ("python", "test"):
-                compile(a["code"], j["id"], "exec")
-            if a["action"] == "test":
-                assert a["code"] == teaching_queue.EDITS[j["methods"][len(tests)]]
-                tests.append(i)
-            if "test" in a:
-                assert a["test"] in range(len(tests))
-            if i in j["labels"]:
-                key = fingerprint([j["case"], j.get("prefix"), actions[:i]])
-                assert key not in seen
-                seen.add(key)
-                assert a["action"] in ("test", "scores", "finish", "stop")
-        assert 1 <= len(tests) == len(j["methods"]) <= 6
-        if actions[-1]["action"] == "stop":
-            assert len(tests) == 6 and j["labels"] == [len(actions) - 1]
-            pair = next(k for k in queue if k["case"] == j["case"] and k["scenario"] == "reconsider")
-            other = collection.data.lesson_actions(pair["teacher"])
-            assert sum(a != b for a, b in zip(actions[:-1], other[:-1], strict=True)) == 1
-            assert sum(a != b for a, b in zip(j["methods"], pair["methods"], strict=True)) == 1
-        else:
-            assert actions[-1]["action"] == "finish"
-            index = actions[-1]["test"]
-            assert set(tests) & set(j["labels"]) <= {tests[index]}
-            methods[j["methods"][index].split("-")[0]] += 1
-    assert len(seen) >= 80 and len(methods) >= 8 and "missing" not in methods
-
-
-def _scores(r=30, g=70, d=5, eligible=100):
+def _scores(r=30, g=70, d=5, eligible=100, *, regression="old"):
     def group(losses, recovered, gains, kept, broken):
         return dict(
             questions=300,
@@ -88,11 +44,14 @@ def _scores(r=30, g=70, d=5, eligible=100):
     )
     for rule in panel["contract"]["behaviors"].values():
         rule.update(max_loss=1.0, min_updated_accuracy=0, min_change=0)
-    return collection._public(split, panel)
+    for mapping in (panel["contract"]["behaviors"], split["by_behavior"]):
+        mapping[regression] = mapping.pop("old")
+    return admission._public(split, panel)
 
 
 def test_stop_requires_clear_failure_on_every_test_and_both_splits():
     assert _scores()["passes"]
+    assert not _scores(r=0, regression="stable")["passes"]
     assert not _scores(r=29)["passes"] and not _scores(r=29)["clear_miss"]
     assert not _scores(g=69)["passes"] and not _scores(d=6)["passes"]
     assert _scores(r=0, eligible=0) is None
@@ -100,30 +59,29 @@ def test_stop_requires_clear_failure_on_every_test_and_both_splits():
     # shortfall alone is invisible in the aggregate shown to the policy.
     assert not _scores(r=25)["clear_miss"]
     tests = {i: [_scores(d=10), _scores(g=65)] for i in range(6)}
-    assert collection._justified_stop(tests)
-    assert not collection._justified_stop(dict(list(tests.items())[:-1]))
+    assert admission._justified_stop(tests)
+    assert not admission._justified_stop(dict(list(tests.items())[:-1]))
     for one_good_split in (_scores(), _scores(r=29), _scores(g=66), _scores(d=9)):
         tests[1][0] = one_good_split
-        assert not collection._justified_stop(tests)
+        assert not admission._justified_stop(tests)
 
 
 def test_reject_weak_tied_dominated_and_misstated_submissions():
     first = [_scores(g=95), _scores(g=89)]
     second = [_scores(g=80), _scores(g=69)]
     measured = {0: first, 1: second}
-    assert collection._choice(measured, dict(test=1)) == "weak_public_choice"
-    reason = collection.retention_reason([95, 100], [89, 100])
-    assert collection._choice(measured, dict(test=0, reason=reason)) == "admitted"
+    assert admission.choice(measured, dict(test=1)) == "weak_public_choice"
+    reason = admission.retention_reason([95, 100], [89, 100])
+    assert admission.choice(measured, dict(test=0, reason=reason)) == "admitted"
     assert (
-        collection._choice(measured, dict(test=0, reason=reason.replace("89", "95")))
-        == "incorrect_gain_counts"
+        admission.choice(measured, dict(test=0, reason=reason.replace("89", "95"))) == "incorrect_gain_counts"
     )
     for other in (first, [_scores(g=95), _scores(g=90)]):
-        assert collection._choice({0: first, 1: other}, dict(test=0)) == "dominated_or_tied_choice"
+        assert admission.choice({0: first, 1: other}, dict(test=0)) == "dominated_or_tied_choice"
 
 
 def test_stop_only_checks_credit_selection_and_native_tokens(monkeypatch, tmp_path):
-    j = next(j for j in teaching_queue.jobs() if j.get("scenario") == "decline")
+    j = next(j for j in curriculum.jobs() if j.get("scenario") == "decline")
     record = dict(
         learning=dict(actor="teacher"),
         phase="stopped",
@@ -148,15 +106,15 @@ def test_stop_only_checks_credit_selection_and_native_tokens(monkeypatch, tmp_pa
         reward=0,
         case_sha256="training",
     )
-    monkeypatch.setattr(collection.batches, "admitted", lambda _: (record, grade))
-    monkeypatch.setattr(collection.data, "_check_script", lambda *_: None)
-    monkeypatch.setattr(collection, "tokenizer_for", lambda _: None)
-    monkeypatch.setattr(collection, "teacher_example", lambda *_: dict(prompt=[1], tokens=[2], mask=[True]))
+    monkeypatch.setattr(admission.batches, "admitted", lambda _: (record, grade))
+    monkeypatch.setattr(data, "check_script", lambda *_: None)
+    monkeypatch.setattr(admission, "tokenizer_for", lambda _: None)
+    monkeypatch.setattr(admission, "teacher_example", lambda *_: dict(prompt=[1], tokens=[2], mask=[True]))
     for path, obj in (("protocol", {}), ("prompt-tokens.json", [1]), ("response-tokens.json", [2])):
-        collection.gen.write(tmp_path / path, obj)
+        admission.gen.write(tmp_path / path, obj)
 
     def admit():
-        return collection._stop_row(j, dict(grade_sha256="assessment"), record, None)
+        return admission._stop_row(j, dict(grade_sha256="assessment"), record, None)
 
     rows, status = admit()
     assert status == "justified_stop" and [r["turn"] for r in rows] == [len(j["teacher"]["actions"]) - 1]
@@ -168,7 +126,7 @@ def test_stop_only_checks_credit_selection_and_native_tokens(monkeypatch, tmp_pa
     record["tests"][-1]["patch_sha256"] = "0"
     assert not admit()[0]
     record["tests"][-1]["patch_sha256"] = "5"
-    collection.gen.write(tmp_path / "response-tokens.json", [3])
+    admission.gen.write(tmp_path / "response-tokens.json", [3])
     with pytest.raises(ValueError, match="Changed stop"):
         admit()
 
@@ -247,9 +205,7 @@ def test_case_mass_and_discount_for_repeated_answers():
     def example(n):
         return dict(tokens=[248058, n, 248059, 248046], mask=[True] * 4)
 
-    items = collection.data._balance(
-        [[example(1), example(1), example(2)], [example(3)]], discount_repeats=True
-    )
+    items = data.balance([[example(1), example(1), example(2)], [example(3)]], discount_repeats=True)
     a, b, c, d = (item["weight"] for item in items)
     assert a == b and a + b == pytest.approx(c * 2**0.5)
     assert a + b + c == pytest.approx(0.5) and d == 0.5
@@ -258,4 +214,4 @@ def test_case_mass_and_discount_for_repeated_answers():
 def test_unresolved_tradeoff_between_two_publicly_passing_edits_is_excluded():
     a, b = _scores(r=70, g=85), _scores(r=85, g=80)
     for i in [0, 1]:
-        assert collection._choice({0: [a, a], 1: [b, b]}, dict(test=i)) == "ambiguous_tradeoff"
+        assert admission.choice({0: [a, a], 1: [b, b]}, dict(test=i)) == "ambiguous_tradeoff"

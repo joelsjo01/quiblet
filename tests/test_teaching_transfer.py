@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from tools.teaching_transfer import PROGRAMS
+from tools.teaching.transfer import PROGRAMS
 
 
 def _case(model, reference):

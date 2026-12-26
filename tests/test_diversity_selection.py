@@ -1,11 +1,9 @@
-import json
 from pathlib import Path
 
 import pytest
 
-from quiblet.cases import publish_json, read_json
-from quiblet_fixtures.portfolio import data, pool
-from tools import diverse_selection as selection, diversity_portfolio as portfolio
+from quiblet.cases import publish_json
+from tools import diverse_selection as selection
 
 
 def trial(name, success=True, rank=0.7, total=100, recovery=20, keep=30, broken=1):
@@ -59,54 +57,8 @@ def test_note_projects_only_observed_counts():
     assert all(x not in note["note"] for x in ("secret", "unsafe", ".385", "graded"))
 
 
-def test_ties_have_no_fake_stable_members_and_singleton_does_not_vote():
-    _, x = data()
-    x["train-00"]["has_choice"] = False
-    x["train-01"]["has_choice"] = False
-    result = portfolio.select(x)
-    best = result["scenarios"]["balanced"]
-    assert best["tied"] > 1 and len(best["mandatory"]) < 12
-    assert best["metrics"]["position_imbalance"] == 10
-    assert "train-00" in best["mandatory"]
-    assert result == portfolio.select(dict(reversed(list(x.items()))))
-
-
-def test_a_historical_case_can_lose_to_a_fresh_one():
-    _, x = data()
-    x["train-00"].update(content="format")
-    x["train-12"].update(content="substantive", winner="margin", both_pass=True, kind="constructed")
-    result = portfolio.select(x)
-    assert "train-00" not in result["scenarios"]["balanced"]["ids"]
-    assert "train-12" not in result["scenarios"]["natural"]["ids"]
-    assert len(result["common"]) < 12
-    for r in x.values():
-        r["kind"] = "constructed"
-    with pytest.raises(ValueError, match="concentration"):
-        portfolio.select(x)
-
-
-def test_equal_weight_by_case_no_rl(tmp_path):
-    source, output = tmp_path / "pool", tmp_path / "selected"
-    registry, x = pool(source)
-    result = portfolio.export(source, output, registry, x)
-    assert result["eligible_for_rl"] is False
-    assert len(read_json(output / "registry.json")["cases"]) == 12
-    for arm in ("clean", "correction"):
-        rows = list(map(json.loads, (output / f"{arm}.jsonl").read_text().splitlines()))
-        for key in {r["case"] for r in rows}:
-            assert sum(r["weight"] for r in rows if r["case"] == key) == pytest.approx(1 / 12)
-    source = tmp_path / "changed"
-    registry, x = pool(source, True)
-    with pytest.raises(ValueError, match="actions differ"):
-        portfolio.export(source, tmp_path / "bad", registry, x)
-    x["train-00"]["case_sha256"] = "changed"
-    with pytest.raises(ValueError, match="identities"):
-        portfolio.export(source, tmp_path / "shift", registry, x)
-
-
 def test_native_teacher_actions_from_public_comparison(tmp_path, monkeypatch):
     from quiblet.learning.teacher import make_teacher
-    from tools.expansion_lessons import _selection
 
     controls = tmp_path / "controls"
     controls.mkdir()
@@ -128,23 +80,8 @@ def test_native_teacher_actions_from_public_comparison(tmp_path, monkeypatch):
         recipe = dict(first=i % 2 == 0, alternatives=[method])
         actions = selection.select(entry, controls, tmp_path / str(i), recipe)
         make_teacher(dict(provider="scripted", actions=actions), tmp_path)
-        assert _selection(actions) == i % 2
+        assert actions[-2] == {"action": "finish", "test": i % 2}
         assert actions[-3]["action"] == "remember"
         assert actions[0]["code"] == selection.INSPECT
         compile(actions[0]["code"], "<inspect>", "exec")
         assert "test-id" not in str(actions)
-
-
-def test_method_vote_excludes_relatives_and_ties():
-    first = dict(
-        has_choice=True,
-        shown=["blend", "margin"],
-        winner="margin",
-        selected=1,
-        totals=[12, 10],
-        damaged=[5, 0],
-        lineage="a",
-    )
-    assert portfolio.shortcuts([first, first]).get("method_vote_attempts", 0) == 0
-    report = portfolio.shortcuts([first, dict(first, lineage="b")])
-    assert report["method_vote_correct"] == report["safer_winner"] == 2

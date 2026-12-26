@@ -1,6 +1,5 @@
 """Execute the full queue with an offline tokenizer and deterministic student calls."""
 
-import platform
 import sys
 from copy import deepcopy
 from itertools import repeat
@@ -13,6 +12,7 @@ from learning_fixture import UNCHANGED
 from quiblet import harness, harness_plan, investigator as gen
 from quiblet.learning.rollout import Episode
 from quiblet_fixtures.harness import _student
+from quiblet_fixtures.markers import requires_seatbelt
 from quiblet_fixtures.student import call
 from tools import bonsai_results
 
@@ -61,7 +61,7 @@ def test_day_cli_runs_past_pilot_ceilings_with_only_public_frozen_feedback(pilot
     assert start["max_turns"] is None and start["wall_limit_seconds"] == 86400
 
 
-@pytest.mark.skipif(platform.system() != "Darwin", reason="Public strategy sandbox requires macOS")
+@requires_seatbelt
 def test_day_uses_the_measured_snapshot_for_scores_selection_and_public_replay(pilot, monkeypatch):
     plan, root, calls = pilot
     decisions = iter(

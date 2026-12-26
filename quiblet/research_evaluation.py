@@ -15,7 +15,7 @@ import time
 from pathlib import Path
 
 from . import research_investigator as flow
-from .cases import digest, read_json, write_json
+from .cases import digest, publish_json, read_json, verified_json, write_json
 from .causal_case import CASE_NAMES, SINGLE_CASE, check_patch, load_private
 from .causal_evaluation import require_qualification
 from .research_case import validate_patch
@@ -391,19 +391,65 @@ def _run_checker(output, name, stage, *, control=None):
     return result
 
 
+def _completed_stage(output, frozen, *, checks=None):
+    """Authenticate completed checks before replay claims its single attempt."""
+    stage = "check" if checks is None else "replay"
+    report = read_json(output / f"{stage}-attempts.json")
+    attempts = report.get("attempts")
+    if (
+        report.get("phase") != "complete"
+        or not isinstance(attempts, dict)
+        or attempts.keys() != frozen["cases"].keys()
+    ):
+        raise ValueError(f"Expected a completed {stage} stage covering every frozen outcome")
+    scores = {}
+    for name, attempt in attempts.items():
+        selection = frozen["selections"][name]
+        valid = ("complete", "failed")
+        if selection["status"] != "selected":
+            valid = ("not_checked",)
+        elif checks and checks["attempts"][name]["status"] != "complete":
+            valid = ("not_replayed",)
+        if not isinstance(attempt, dict) or attempt.get("status") not in valid:
+            raise ValueError(f"Expected a completed {stage} attempt for {name}")
+        if attempt["status"] != "complete":
+            continue
+        path = output / name / f"{stage}.json"
+        if attempt.get("report") != str(path):
+            raise ValueError(f"Unexpected {stage} report for {name}")
+        value = verified_json(path, attempt.get("report_sha256"))
+        if (
+            value.get("phase") != "complete"
+            or value.get("stage") != stage
+            or value.get("private_sha256") != frozen["cases"][name]["private_sha256"]
+            or value.get("patch") != selection["validation"]
+            or digest(path.with_suffix(".npz")) != value.get("raw_sha256")
+        ):
+            raise ValueError("Checked report, raw arrays or submission identity changed")
+        if checks is None:
+            scores[name] = value["score"]
+        elif (
+            value.get("replay_exact") is not True
+            or value.get("original_check_sha256") != checks["attempts"][name]["report_sha256"]
+        ):
+            raise ValueError("Replay does not match original CHECK")
+    return report, scores
+
+
 def run_checks(output, *, replay=False, control=None):
     started, usage_before = time.monotonic(), _usage()
     output = Path(output).resolve()
     stage = "replay" if replay else "check"
     frozen = verify_freeze(output, control=control)
+    names = ordered_cases(frozen["cases"])
+    if replay:
+        prior, _ = _completed_stage(output, frozen)
     manifest = output / f"{stage}-attempts.json"
-    if manifest.exists():
-        raise FileExistsError("Preserve previous check/replay attempts, including failures")
-    prior = read_json(output / "check-attempts.json") if replay else None
     rows = {}
-    write_json(manifest, {"phase": "running", "attempts": rows})
+    # Claim the stage exactly once, after preflight and outside the failure handler.
+    publish_json(manifest, {"phase": "running", "attempts": rows})
     try:
-        for name in ordered_cases(frozen["cases"]):
+        for name in names:
             _check_control(control)
             if frozen["selections"][name]["status"] != "selected":
                 rows[name] = {"status": "not_checked", "reason": frozen["selections"][name]["status"]}
@@ -442,10 +488,9 @@ def summarize(output, *, control=None):
     output = Path(output).resolve()
     frozen = verify_freeze(output, control=control)
     session = read_json(Path(frozen["session"]) / "session.json")
-    checks, replays = read_json(output / "check-attempts.json"), read_json(output / "replay-attempts.json")
     names = ordered_cases(frozen["cases"])
-    if any(r.get("phase") != "complete" or set(r["attempts"]) != set(names) for r in (checks, replays)):
-        raise ValueError("Check/replay stages did not cover every frozen outcome")
+    checks, scores = _completed_stage(output, frozen)
+    replays, _ = _completed_stage(output, frozen, checks=checks)
     commands = session.get("commands", []) + [
         t["execution"] for t in session.get("tests", []) if t.get("execution")
     ]
@@ -539,28 +584,8 @@ def summarize(output, *, control=None):
             "check_status": checked["status"],
             "replay_status": replayed["status"],
         }
-        for stage, attempt in (("check", checked), ("replay", replayed)):
-            if attempt["status"] != "complete":
-                continue
-            report = Path(attempt["report"])
-            value = read_json(report)
-            if (
-                digest(report) != attempt["report_sha256"]
-                or value.get("phase") != "complete"
-                or value.get("stage") != stage
-                or value.get("private_sha256") != frozen["cases"][name]["private_sha256"]
-                or value.get("patch") != frozen["selections"][name]["validation"]
-                or digest(report.with_suffix(".npz")) != value.get("raw_sha256")
-            ):
-                raise ValueError("Checked report, raw arrays or submission identity changed")
-            if stage == "check":
-                row["score"] = value["score"]
-            elif (
-                value.get("replay_exact") is not True
-                or checked["status"] != "complete"
-                or value.get("original_check_sha256") != checked["report_sha256"]
-            ):
-                raise ValueError("Replay does not match original CHECK")
+        if name in scores:
+            row["score"] = scores[name]
         outcomes[name] = row
     result = {
         "phase": "complete" if frozen["session_completed"] else "uncompleted",

@@ -2,15 +2,16 @@
 
 import hashlib
 import json
-import math
 import os
 import re
 import shutil
 import stat
 import subprocess
+import sys
 import tempfile
 import time
 from contextlib import nullcontext
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 from . import edit_program, investigator as gen
@@ -113,12 +114,19 @@ def parse_native_calls(final, turn=0, *, tools=None):
             if value.endswith("\n"):
                 value = value[:-1]
             if schemas[name][key]["type"] == "integer":
+                # Never round a fractional test number to a different submission.
+                # Bound the value before expanding exponent notation into an int.
                 try:
-                    number = float(value.strip())
-                except ValueError as error:
+                    number = Decimal(value.strip())
+                except InvalidOperation as error:
                     raise ValueError("Native integer must be numeric") from error
-                if not math.isfinite(number) or not number.is_integer():
-                    raise ValueError("Native integer must be finite and integral")
+                if (
+                    "_" in value
+                    or not number.is_finite()
+                    or not 0 <= number <= sys.maxsize
+                    or number != number.to_integral_value()
+                ):
+                    raise ValueError("Native integer must be a nonnegative, representable index")
                 value = int(number)
             elif schemas[name][key]["type"] == "array":
                 try:
@@ -235,9 +243,16 @@ def public_file(workspace, bundle, name):
 
 
 def tree_identity(directory, *, skip_benchmark_cache=False, immutable=False):
+    """An incomplete scan must never match an empty workspace or snapshot."""
     directory = Path(directory)
+    if directory.is_symlink() or not directory.is_dir():
+        raise ValueError("Expected an ordinary workspace directory")
+
+    def unreadable(error):
+        raise ValueError("Cannot verify the complete workspace") from error
+
     result = {}
-    for root, directories, files in os.walk(directory):
+    for root, directories, files in os.walk(directory, onerror=unreadable):
         directories.sort()
         if skip_benchmark_cache and Path(root) == directory and ".quiblet-benchmark" in directories:
             if (directory / ".quiblet-benchmark").is_symlink():
@@ -245,14 +260,15 @@ def tree_identity(directory, *, skip_benchmark_cache=False, immutable=False):
             directories.remove(".quiblet-benchmark")
         for name in sorted(directories + files):
             path = Path(root, name)
-            if path.is_symlink():
+            info = path.lstat()
+            if stat.S_ISLNK(info.st_mode):
                 raise ValueError("Workspace contains a symlink: " + str(path.relative_to(directory)))
-            if path.is_file():
+            if stat.S_ISREG(info.st_mode) and info.st_nlink == 1:
                 result[str(path.relative_to(directory))] = (
                     gen.immutable_digest(path) if immutable else gen.sha(path)
                 )
-            elif not path.is_dir():
-                raise ValueError("Workspace contains a nonregular file")
+            elif not stat.S_ISDIR(info.st_mode):
+                raise ValueError("Workspace contains a hard link or nonregular file")
     return result
 
 

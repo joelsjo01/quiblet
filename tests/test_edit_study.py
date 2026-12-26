@@ -87,10 +87,10 @@ def _row(turn, length=4):
 
 def test_weight_per_case_and_complete_native_targets():
     groups = [[_row(0), _row(1, 16)], [_row(0)]]
-    assert [r["weight"] for r in data._balance(groups)] == pytest.approx([1 / 6, 1 / 3, 1 / 2])
+    assert [r["weight"] for r in data.balance(groups)] == pytest.approx([1 / 6, 1 / 3, 1 / 2])
     groups[0][0]["mask"][0] = False
     with pytest.raises(ValueError, match="complete direct-mode"):
-        data._balance(groups)
+        data.balance(groups)
 
 
 def test_mask_only_deliberate_mistake_and_verify_real_error(tmp_path, monkeypatch):
@@ -106,22 +106,22 @@ def test_mask_only_deliberate_mistake_and_verify_real_error(tmp_path, monkeypatc
     turns = [dict(actions=[a], observations=[{"valid": i != 0}]) for i, a in enumerate(actions)]
     record = dict(tests=tests, turns=turns)
     attempt = dict(grade=dict(success=True, test=2))
-    monkeypatch.setattr(data, "_check_script", lambda *args: None)
+    monkeypatch.setattr(data, "check_script", lambda *args: None)
     rows = [_row(i) for i in range(1, len(turns))]
     monkeypatch.setattr(data.batches, "supervised", lambda *_: (rows, []))
-    assert data._admit(job, attempt, record, None) == (rows, "admitted")
+    assert data.admit(job, attempt, record, None) == (rows, "admitted")
     tests[1]["patch_sha256"] = "b"
-    assert data._admit(job, attempt, record, None) == ([], "unusable_comparison")
+    assert data.admit(job, attempt, record, None) == ([], "unusable_comparison")
     path.write_text("unrelated failure")
     log["sha256"] = gen.sha(path)
     with pytest.raises(ValueError, match="Unexpected error"):
-        data._admit(job, attempt, record, None)
+        data.admit(job, attempt, record, None)
 
 
 def test_single_submission_cannot_substitute_for_earlier_choice(monkeypatch):
     jobs = design.jobs()[:6]
     lessons = [(j, dict(grade_sha256="hash", grade=j["teacher"]["actions"][-1]), {}) for j in jobs]
-    monkeypatch.setattr(data, "_admit", lambda *_: ([_row(0)], "admitted"))
+    monkeypatch.setattr(data, "admit", lambda *_: ([_row(0)], "admitted"))
     assert data.assemble(lessons, None)[1]["decisions"] == 6
     with pytest.raises(ValueError, match="Insufficient contrasting"):
         data.assemble([lessons[i] for i in (1, 2, 4, 5)], None)

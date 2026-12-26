@@ -5,11 +5,7 @@ from pathlib import Path
 import pytest
 
 from quiblet import investigator as gen, research_investigator as flow
-
-
-def call(name, **arguments):
-    fields = "".join(f"<parameter={key}>\n{value}\n</parameter>\n" for key, value in arguments.items())
-    return f"<tool_call>\n<function={name}>\n{fields}</function>\n</tool_call>"
+from quiblet_fixtures.student import call
 
 
 def test_native_multiline_code_is_preserved_and_calls_are_ordered():
@@ -37,12 +33,20 @@ def test_native_multiline_code_is_preserved_and_calls_are_ordered():
         call("python", code="print(1)") + "<tool_call><function=python>",
         call("finish", test=0) + call("stop", reason="done"),
         call("finish", test="1.5"),
+        call("finish", test="1.0000000000000000001"),
+        call("finish", test="-1e-500"),
+        call("finish", test="1e999999999"),
         call("inspect", command=0, stream="private", offset=0, length=10),
     ],
 )
 def test_no_part_of_a_malformed_turn_can_run(response):
     with pytest.raises(ValueError):
         flow.parse_native_calls(response)
+
+
+def test_integral_tool_arguments_are_exact():
+    _, actions = flow.parse_native_calls(call("read", path="a", offset=2**53 + 1, length="1.0"))
+    assert actions == [dict(action="read", path="a", offset=2**53 + 1, length=1)]
 
 
 def test_inspect_requires_one_log_source_and_notes_can_stand_alone():
@@ -134,6 +138,22 @@ def test_file_tools_refuse_outside_paths_and_aliases(tmp_path):
             with pytest.raises(ValueError):
                 flow.write_workspace_file(workspace, action)
     assert private.read_text() == "hidden"
+
+
+def test_snapshot_identity_rejects_missing_or_aliased_inputs(tmp_path):
+    root = tmp_path / "workspace"
+    with pytest.raises(ValueError):
+        flow.tree_identity(root)
+    root.mkdir()
+    alias = tmp_path / "alias"
+    alias.symlink_to(root, target_is_directory=True)
+    with pytest.raises(ValueError):
+        flow.tree_identity(alias)
+    source = tmp_path / "original.py"
+    source.touch()
+    (root / "helper.py").hardlink_to(source)
+    with pytest.raises(ValueError, match="hard link"):
+        flow.tree_identity(root)
 
 
 def test_finish_selects_exact_tested_code_and_patch(tmp_path):

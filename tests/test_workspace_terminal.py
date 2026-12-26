@@ -1,7 +1,5 @@
 """Only synthetic files and a harmless submitted fixture are used in this suite."""
 
-import platform
-import shutil
 from pathlib import Path
 
 import pytest
@@ -11,6 +9,7 @@ from quiblet import (
     research_workspace as worker,
     workspace_terminal as terminal,
 )
+from quiblet_fixtures.markers import requires_seatbelt
 
 
 def test_command_grammar_and_unknown_programs():
@@ -48,11 +47,6 @@ def test_shell_chains_explain_working_alternatives(command):
         terminal.pipeline(command, {"ls": "/bin/ls", "cat": "/bin/cat", "head": "/usr/bin/head"})
     assert 'ls "$CASE_DIR"' in str(error.value)
     assert 'python(code="print(CASE_DIR)")' in str(error.value)
-
-
-requires_seatbelt = pytest.mark.skipif(
-    platform.system() != "Darwin" or not shutil.which("sandbox-exec"), reason="macOS Seatbelt required"
-)
 
 
 @requires_seatbelt

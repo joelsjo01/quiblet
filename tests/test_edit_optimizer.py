@@ -85,6 +85,32 @@ def test_saved_cache_binds_labels_to_exact_predictors(update):
         check([4, 5])
 
 
+def test_cache_tensor_identity_and_shape_are_required(tmp_path):
+    import numpy as np
+    import pytest
+
+    from quiblet_fixtures.checkpoints_sft import _save
+
+    path = tmp_path / "features.safetensors"
+    shapes = {"h": (2, 16)}
+    hidden = np.ones(shapes["h"], np.float32)
+    for tensors, base in (
+        ({"h": hidden}, "wrong-base"),
+        ({"other": hidden}, None),
+        ({"h": hidden[:-1]}, None),
+        ({"h": hidden.astype(np.float16)}, None),
+        ({"h": np.full_like(hidden, np.nan)}, None),
+    ):
+        _save(path, tensors, base)
+        with pytest.raises(ValueError):
+            opt._load(path, shapes)
+    _save(path, {"h": hidden})
+    linked = tmp_path / "alias.safetensors"
+    linked.hardlink_to(path)
+    with pytest.raises(ValueError, match="independent update file"):
+        opt._load(path, shapes)
+
+
 def _synthetic():
     p = Path("data/cache/investigators/bonsai-2.5-27b-mlx").resolve()
     cfg = gen.read("configs/investigator_bonsai_from_scratch.json")

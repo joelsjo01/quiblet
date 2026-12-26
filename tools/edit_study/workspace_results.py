@@ -1,12 +1,11 @@
 """Compare matched workspaces after the runner has audited every attempt."""
 
-import json
 from collections import Counter, defaultdict
 from itertools import combinations
 from pathlib import Path
 
 from quiblet import continuity
-from quiblet.cases import verified_bytes
+from quiblet.cases import verified_json
 from quiblet.learning.assessment import endpoint_checks
 
 ARMS = ("current", "inspect", "six")
@@ -31,7 +30,7 @@ def _public_tests(record):
 def _trial(result):
     grade = result["grade"]
     path = Path(result["directory"]) / "session.json"
-    record = json.loads(verified_bytes(path, grade["session_sha256"]))
+    record = verified_json(path, grade["session_sha256"])
     public = list(_public_tests(record))
     changed = [r for r in public if r.get("patch")]
     patches = {r["patch"] for r in changed}

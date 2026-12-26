@@ -14,6 +14,14 @@ def retention_reason(fit, verify):
     return f"Kept {fit[0]} of {fit[1]} new gains on fit and {verify[0]} of {verify[1]} on verify."
 
 
+def _margin(key, counts):
+    """Signed distance to the pass threshold, scaled by 20 to keep five-point steps exact."""
+    n, d = counts
+    if key == "stable_broken":
+        return d - 20 * n, d
+    return 20 * n - {"recovered": 6, "gains_kept": 14}[key] * d, d
+
+
 def _public(split, panel):
     """Use public per-behavior denominators, never pooled fixes on unrelated tasks."""
     rules = panel["contract"]["behaviors"]
@@ -22,7 +30,7 @@ def _public(split, panel):
     # Screen observable proportions, including item losses on each task.
     # Independent replay still applies the full family-level uncertainty tests.
     viable = True
-    metrics = {}
+    metrics = []
     for name, rule in sorted(rules.items()):
         role = rule["role"]
         row = split["by_behavior"][name]
@@ -41,38 +49,27 @@ def _public(split, panel):
         }[role]
         if rule[threshold] != minimum:
             raise ValueError("Unexpected public screening threshold")
-        metrics[name] = (key, _test_counts(split["by_behavior"][name])[key])
+        metrics.append((key, _test_counts(row)[key]))
     totals = _test_counts(split["totals"])
-    metrics["stable"] = ("stable_broken", totals["stable_broken"])
+    metrics.append(("stable_broken", totals["stable_broken"]))
     # This is what a compacted history actually shows. A demonstrator
     # cannot resolve a tie from a more detailed, unobserved table.
-    visible = [totals[key] for key in ("recovered", "gains_kept", "stable_broken")]
-    visible_margins = [
-        20 * n - 6 * d if i == 0 else 20 * n - 14 * d if i == 1 else d - 20 * n
-        for i, (n, d) in enumerate(visible)
-    ]
-    if any(not (0 <= n <= d and d > 0) for _, (n, d) in metrics.values()):
+    visible = [(key, totals[key]) for key in ("recovered", "gains_kept", "stable_broken")]
+    if any(not (0 <= n <= d and d > 0) for _, (n, d) in metrics):
         return None
-    # Positive margins favor the candidate. A stop needs an obvious miss
-    # (at least five percentage points) even before considering uncertainty.
-    margins = []
-    for key, (n, d) in metrics.values():
-        if key == "stable_broken":
-            margins.append((d - 20 * n, d))
-        else:
-            margins.append((20 * n - (6 if key == "recovered" else 14) * d, d))
+    # A stop needs an obvious miss in both the detailed and the visible scores.
+    margins = [_margin(key, counts) for key, counts in metrics]
+    visible_margins = [_margin(key, counts) for key, counts in visible]
     return dict(
-        metrics=metrics,
-        visible=[n if i < 2 else -n for i, (n, _) in enumerate(visible)],
+        visible=[-n if key == "stable_broken" else n for key, (n, _) in visible],
         gains=totals["gains_kept"],
-        passes=viable and all(m >= 0 for m, _ in margins) and min(visible_margins) >= 0,
-        clear_miss=any(m <= -d for m, d in margins)
-        and any(d and m <= -d for m, (_, d) in zip(visible_margins, visible, strict=True)),
+        passes=viable and all(m >= 0 for m, _ in margins + visible_margins),
+        clear_miss=any(m <= -d for m, d in margins) and any(d and m <= -d for m, d in visible_margins),
         utility=[m for m, _ in margins],
     )
 
 
-def _screen(record, panel):
+def screen(record, panel):
     measured = {}
     for row in record["turns"]:
         if not row["actions"] or row["actions"][0]["action"] != "test":
@@ -93,7 +90,7 @@ def _justified_stop(measured):
     )
 
 
-def _choice(measured, action):
+def choice(measured, action):
     """Require a plausible public choice even when the independent replay passed."""
     chosen = action["test"]
     if chosen not in measured or not all(s["passes"] for s in measured[chosen]):
@@ -135,7 +132,7 @@ def _stop_row(job, result, record, model):
         or grade["reward"] != 0
     ):
         raise ValueError("Only a voluntary uncredited teacher stop can supply a stop label")
-    data._check_script(record, job["teacher"])
+    data.check_script(record, job["teacher"])
     tests = record["tests"]
     if (
         len(tests) != 6
@@ -173,17 +170,17 @@ def _stop_row(job, result, record, model):
 def select(job, result, record, model, panel):
     actions = data.lesson_actions(job["teacher"])
     if actions[-1]["action"] == "stop":
-        if not _justified_stop(_screen(record, panel)):
+        if not _justified_stop(screen(record, panel)):
             return [], "insufficient_stop_evidence"
         return _stop_row(job, result, record, model)
 
-    rows, status = data._admit(job, result, record, model)
+    rows, status = data.admit(job, result, record, model)
     if not rows:
         return [], status
-    measured = _screen(record, panel)
+    measured = screen(record, panel)
     if len(measured) != len(record["tests"]) - int(bool(job["initial_error"])):
         return [], "incomplete_public_evidence"
-    status = _choice(measured, actions[-1])
+    status = choice(measured, actions[-1])
     if status != "admitted":
         return [], status
     # A probe returning no examples has no instructional value.

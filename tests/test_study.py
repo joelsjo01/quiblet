@@ -1,6 +1,5 @@
 """Integration at the actor and optimizer boundaries. No network or GPU is needed."""
 
-import platform
 from pathlib import Path
 
 import pytest
@@ -8,6 +7,7 @@ import pytest
 from learning_fixture import REPAIR, training_plan
 from quiblet import investigator as gen
 from quiblet.learning import batches, branches, plan, study
+from quiblet_fixtures.markers import requires_seatbelt
 from quiblet_fixtures.student import call, generate
 from quiblet_fixtures.teacher import PACK, ROOT, hosted
 
@@ -141,10 +141,8 @@ def fake_actor(protocol, model, kind, seed, output, interpreter, **kwargs):
     return result
 
 
-@pytest.mark.skipif(
-    platform.system() != "Darwin" or not (PACK / "tokenizer.json").exists(),
-    reason="Requires macOS Seatbelt and the installed Bonsai tokenizer",
-)
+@requires_seatbelt
+@pytest.mark.skipif(not (PACK / "tokenizer.json").exists(), reason="Optional local Bonsai tokenizer missing")
 def test_restore_correct_grade_train_pair_and_resume(tmp_path, monkeypatch):
     cases = training_plan(tmp_path)
     gen.write(tmp_path / "cases.json", cases)

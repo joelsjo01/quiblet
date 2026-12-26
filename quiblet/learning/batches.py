@@ -5,6 +5,7 @@ from collections import Counter
 from pathlib import Path
 
 from .. import investigator as gen
+from ..cases import verified_json
 from ..supervision import fingerprint
 from ..team_audit import verify_session
 from .assessment import _attribution, score_outcomes
@@ -31,27 +32,23 @@ def _verify_assessment(directory, record, grade):
     measurement = directory / "measurement.json"
     evidence = directory / "evidence.json"
     patch = directory / "patch.safetensors"
-    if (
-        selected is None
-        or gen.sha(measurement) != grade["measurement_sha256"]
-        or gen.sha(evidence) != grade["evidence_sha256"]
-        or gen.sha(patch) != grade["patch_sha256"]
-    ):
+    if selected is None or patch.is_symlink() or gen.sha(patch) != grade["patch_sha256"]:
         raise ValueError("Independent training evidence changed")
-    spec = gen.read(measurement)
+    spec = verified_json(measurement, grade["measurement_sha256"])
     case = spec["case"]
     if (
         fingerprint(case) != grade["case_sha256"]
         or case["split"] != "train"
         or case["panel_sha256"] != grade["panel_sha256"]
-        or gen.sha(case["panel"]) != grade["panel_sha256"]
         or spec["patch"] != str(patch)
         or spec["patch_sha256"] != grade["patch_sha256"]
     ):
         raise ValueError("Training measurement belongs to a different case or intervention")
-    panel = gen.read(case["panel"])
+    panel = verified_json(case["panel"], grade["panel_sha256"])
     score = score_outcomes(
-        gen.read(evidence)["rows"], panel["contract"], max_stable_damage=panel["max_stable_damage"]
+        verified_json(evidence, grade["evidence_sha256"])["rows"],
+        panel["contract"],
+        max_stable_damage=panel["max_stable_damage"],
     )
     if fingerprint(score) != fingerprint({k: grade[k] for k in score}):
         raise ValueError("Training outcome disagrees with independent evidence")
@@ -60,10 +57,9 @@ def _verify_assessment(directory, record, grade):
 def admitted(attempt):
     session = Path(attempt["directory"])
     grade_path = session.parent / "grade/assessment.json"
-    grade = gen.read(grade_path)
+    grade = verified_json(grade_path, attempt["grade_sha256"])
     if (
-        attempt["grade_sha256"] != gen.sha(grade_path)
-        or grade != attempt["grade"]
+        grade != attempt["grade"]
         or grade.get("session_sha256") != gen.sha(session / "session.json")
         or grade["split"] != "train"
     ):
@@ -191,7 +187,7 @@ def _decisions(record, policy, config, weight):
     items = []
     for row, generation in zip(record["turns"][start:], record["generations"][start:], strict=True):
         folder = Path(row["generation"]).parent
-        tokens = gen.read(folder / "response-tokens.json")
+        tokens = verified_json(folder / "response-tokens.json", generation["response_tokens_sha256"])
         request = gen.read(folder / "request.json")
         if (
             generation.get("learning") != {"policy": policy, "capture": True}
@@ -202,7 +198,6 @@ def _decisions(record, policy, config, weight):
             or generation.get("finish_reason") not in ("stop", "length", "repetition")
             or not tokens
             or len(tokens) != generation["recorded_generation_tokens"]
-            or generation["response_tokens_sha256"] != gen.sha(folder / "response-tokens.json")
             or generation["prompt_tokens_sha256"] != gen.sha(folder / "prompt-tokens.json")
             or generation.get("features_sha256") != gen.sha(folder / "features.safetensors")
         ):

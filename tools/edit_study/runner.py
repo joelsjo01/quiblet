@@ -1,12 +1,11 @@
 """Fresh demonstrations, a shared frozen pass and matched unaided repair attempts."""
 
-import json
 import shutil
 from collections import defaultdict
 from pathlib import Path
 
 from quiblet import investigator as gen, research_investigator as flow
-from quiblet.cases import verified_bytes
+from quiblet.cases import verified_json
 from quiblet.learning import assessment, journal, study
 from quiblet.learning.evaluation import compare_attempts
 from quiblet.supervision import fingerprint
@@ -15,7 +14,7 @@ from tools.edit_study import data, design, optimizer, workspace_results
 from tools.edit_study.inputs import verify_submission
 
 
-def _bind(path, value):
+def bind(path, value):
     if not path.exists():
         gen.write(path, value, replace=False)
     if path.is_symlink() or fingerprint(gen.read(path)) != fingerprint(value):
@@ -141,8 +140,8 @@ class EditStudy(study.Study):
         path = folder / "job.json"
         if not path.exists() and any(folder.iterdir()):
             raise ValueError("Unregistered fit artifacts")
-        _bind(path, job)
-        _bind(self.root / "mixture.json", manifest)
+        bind(path, job)
+        bind(self.root / "mixture.json", manifest)
         self.guard()
         output = folder / "fit.json"
         study.run_worker(self.control, output, "tools.edit_study.optimizer", path, gen.sha(path))
@@ -157,7 +156,7 @@ class EditStudy(study.Study):
                 path = self._config_path(arm)
                 if not path.exists() and any((self.root / "jobs").iterdir()):
                     raise ValueError("Missing registered workspace")
-                _bind(path, cfg)
+                bind(path, cfg)
         if (
             design.sources() != self.plan["runner_sources"]
             or gen.read(self.root / "registration.json") != self.registration
@@ -204,7 +203,7 @@ class EditStudy(study.Study):
         case = self.cases[job["case"], "train"]
         folder = self.root / "jobs" / job["id"] / "attempt"
         g = result["grade"]
-        session = json.loads(verified_bytes(folder / "session/session.json", g["session_sha256"]))
+        session = verified_json(folder / "session/session.json", g["session_sha256"])
         teacher = job.get("teacher")
         policy = self.policies[job.get("arm", "base")]
         key = fingerprint(case)
@@ -228,7 +227,7 @@ class EditStudy(study.Study):
             session["learning"] != expected
             or any(attempt[k] != result[k] for k in ("grade", "grade_sha256", "directory"))
             or result["directory"] != str(folder / "session")
-            or json.loads(verified_bytes(folder / "grade/assessment.json", result["grade_sha256"])) != g
+            or verified_json(folder / "grade/assessment.json", result["grade_sha256"]) != g
             or session["private_sha256"] != case["private_sha256"]
             or session["config_sha256"] != gen.sha(self._config_path(job.get("arm")))
             or session["model_manifest_sha256"] != self.base["base"]
@@ -321,7 +320,7 @@ class EditStudy(study.Study):
             registration_sha256=gen.sha(self.root / "registration.json"),
             study_sha256=gen.sha(self.root / "study.json"),
         )
-        _bind(self.root / "report.json", report)
+        bind(self.root / "report.json", report)
         return report
 
     def _report(self):

@@ -3,12 +3,13 @@
 from collections import Counter, defaultdict
 from pathlib import Path
 
+from quiblet.cases import verified_json
 from quiblet.learning import batches, study
 from quiblet.learning.rollout import tokenizer_for
 from quiblet.supervision import fingerprint
-from tools import teaching_balance
-from tools.edit_study import collection, data, inputs, optimizer
-from tools.teaching_queue import EXTRA
+from tools.edit_study import data, optimizer
+from tools.teaching import admission, balance
+from tools.teaching.curriculum import EXTRA
 
 
 def _correction(job, result, record, model, panel):
@@ -19,7 +20,7 @@ def _correction(job, result, record, model, panel):
     rows, _ = batches.supervised([result], model)
     actions = data.lesson_actions(job["teacher"])
     suffix = record["turns"][start:]
-    data._check_script(
+    data.check_script(
         dict(
             turns=[dict(t, turn=i) for i, t in enumerate(suffix)], generations=record["generations"][start:]
         ),
@@ -34,10 +35,10 @@ def _correction(job, result, record, model, panel):
         or record["tests"][result["grade"]["test"]]["validation"]["empty"]
     ):
         raise ValueError("Invalid student correction")
-    measured = collection._screen(record, panel)
+    measured = admission.screen(record, panel)
     if len(measured) != sum(bool(t["valid"]) for t in record["tests"]):
         return [], "incomplete_public_evidence"
-    status = collection._choice(measured, actions[-1])
+    status = admission.choice(measured, actions[-1])
     return (rows if status == "admitted" else []), status
 
 
@@ -88,7 +89,14 @@ def _paired(a, b, *, reversal):
 
 
 def _match(review, rows):
-    admitted = {(r["case"], r.get("pair"), r["scenario"]): k for k, r in review.items() if rows.get(k)}
+    admitted = {}
+    for key, row in review.items():
+        if not rows.get(key) or row["scenario"] not in {"order-0", "order-1", "reconsider", "decline"}:
+            continue
+        identity = row["case"], row.get("pair"), row["scenario"]
+        if identity in admitted:
+            raise ValueError(f"Duplicate side of a teaching comparison: {identity}")
+        admitted[identity] = key
     for case, pair in {(c, p) for c, p, _ in admitted}:
         for left, right in (("order-0", "order-1"), ("reconsider", "decline")):
             first, second = admitted.get((case, pair, left)), admitted.get((case, pair, right))
@@ -128,15 +136,14 @@ TECHNIQUES = {
 }
 
 
-def _summary(items, review, entries, actions):
+def _summary(items, review, entries):
     by_action, by_kind, by_method = Counter(), Counter(), Counter()
     method_mass = Counter()
     seen, patches, programs, positions = set(), set(), set(), Counter()
     num_late = direct = shortcut = comparisons = 0
     long_tests = late_tests = 0
     for row in items:
-        key = (row["assessment"], row["turn"])
-        name, prior = actions[key]
+        name, prior = row["action"], row["prior"]
         by_action[name] += 1
         if name == "test":
             programs.add(fingerprint(row["tokens"]))
@@ -186,7 +193,6 @@ def _summary(items, review, entries, actions):
     return dict(
         decisions=len(items),
         tokens=sum(len(r["tokens"]) for r in items),
-        items_sha256=fingerprint(items),
         cases=sorted(seen),
         scenarios=dict(scenarios),
         families=sorted({entries[k]["family"] for k in seen}),
@@ -255,7 +261,7 @@ def _curate(proposed, review):
 
 def assemble(current):
     entries = {c["id"]: c for c in current.plan["cases"]["cases"]}
-    proposed, review, actions = {}, {}, {}
+    proposed, review = {}, {}
     tokenizer = tokenizer_for(current.model)
     for spec in current.plan["jobs"]:
         if spec["kind"] != "teach":
@@ -273,8 +279,8 @@ def assemble(current):
             continue
         record = current._verified_attempt(job, result)
         entry = entries[case]
-        panel = inputs._read(Path(entry["panel"]), entry["panel_sha256"])
-        select = _correction if "prefix" in job else collection.select
+        panel = verified_json(Path(entry["panel"]), entry["panel_sha256"])
+        select = _correction if "prefix" in job else admission.select
         rows, status = select(job, result, record, current.model, panel)
         info.update(status=status, assessment=result["grade_sha256"], methods=job["methods"])
         if not rows:
@@ -295,10 +301,9 @@ def assemble(current):
                 raise ValueError("Unregistered label or case")
             name = record["turns"][n]["actions"][0]["action"]
             last = record["turns"][n - 1]["actions"] if n else []
-            actions[row["assessment"], n] = name, (last[0]["action"] if last else None)
             row.update(
                 action=name,
-                prior=actions[row["assessment"], n][1],
+                prior=last[0]["action"] if last else None,
                 scenario=job["scenario"],
                 method=job["methods"][info["selected"]] if name == "test" else None,
                 choice_fraction=_choice_fraction(tokenizer, row, info["selected"]) if name == "finish" else 0,
@@ -314,8 +319,8 @@ def assemble(current):
         seen.add(h)
         groups[review[key]["case"]].append(row)
         review[key].setdefault("turns", []).append(row["turn"])
-    weighted = teaching_balance.balance(groups, entries)
-    diagnostics = teaching_balance.diagnostics(weighted, review, entries)
+    weighted = balance.balance(groups, entries)
+    diagnostics = balance.diagnostics(weighted, review, entries)
     items = [
         {
             k: v
@@ -331,8 +336,8 @@ def assemble(current):
         mass[r["assessment"]] += r["weight"]
     for info in review.values():
         info["mass"] = mass[info.get("assessment")]
-    report = _summary(items, review, entries, actions)
-    report.update(diagnostics)
+    report = _summary(weighted, review, entries)
+    report.update(diagnostics, items_sha256=fingerprint(items))
     if len(report["within_family_flips"]) < 2 or len(report["relative_winners"]) < 3:
         report["gaps"].append("insufficient changes in the best relative choice")
     if len(report["distinct_program_families"]) < 6:

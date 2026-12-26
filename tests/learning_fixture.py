@@ -65,7 +65,9 @@ def training_plan(tmp_path):
         max_new_tokens=1,
     )
     directory = root / "update"
-    assert causal_case.qualify_case(directory / "private.json")["result"]["status"] == "pass"
+    result = causal_case.qualify_case(directory / "private.json")["result"]
+    if result["status"] != "pass":
+        raise RuntimeError(f"Tiny training case failed qualification: {result}")
     rows = [
         {**row, **{key: row[key].replace("fit", "independent") for key in ("id", "family", "prompt")}}
         for row in suite["parts"]["fit"]
@@ -89,7 +91,9 @@ def training_plan(tmp_path):
     }
 
 
-def scripted_episode(tmp_path, monkeypatch, case, actions, *, episode_cls=None, repair_assignment=True):
+def scripted_episode(
+    tmp_path, monkeypatch, case, actions, *, episode_cls=None, repair_assignment=True, settings=None
+):
     """Run the learning controller on the tiny tokenizer with scripted student calls."""
     import time
     from pathlib import Path
@@ -116,7 +120,7 @@ def scripted_episode(tmp_path, monkeypatch, case, actions, *, episode_cls=None, 
     write_json(
         config,
         {
-            **read_json(overnight.COLD_CONFIG),
+            **(read_json(overnight.COLD_CONFIG) if settings is None else settings),
             "repair_assignment": repair_assignment,
             "learning_offline": True,
         },
@@ -143,6 +147,18 @@ def scripted_episode(tmp_path, monkeypatch, case, actions, *, episode_cls=None, 
         "deadline": time.time() + 600,
     }
     return session, episode.start(meta)
+
+
+def scripted_edit(tmp_path, monkeypatch, actions, *, rebuild=False, **settings):
+    """Run isolated guided edits without changing the investigator's global defaults."""
+    from quiblet import overnight
+
+    case = training_plan(tmp_path)["cases"][0]
+    config = dict(read_json(overnight.COLD_CONFIG), edit_study=True, **settings)
+    if rebuild:
+        config["team"]["continuity"]["rebuild_after_test"] = True
+    session, record = scripted_episode(tmp_path, monkeypatch, case, actions, settings=config)
+    return session, record, case
 
 
 def example(directory, *, pair=False):

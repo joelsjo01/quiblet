@@ -46,7 +46,7 @@ Quiblet trains the **investigator** through [LoRA adapters](quiblet/learning/ada
 
 ### Supervised fine-tuning
 
-A model that rarely submits a program gets little feedback about repair quality. Scripted demonstrations show the full sequence from the first experiment to a tested submission.
+A model that rarely submits a program gets little feedback about repair quality. The [teaching pipeline](tools/teaching) records how to test an edit, change approach after a failure, return to a stronger earlier attempt or stop when every tested edit fails.
 
 The [first study](docs/04-training-research.md#paired-supervised-pilot) taught the same actions from a fresh workspace and after four of Bonsai’s own turns. Only verified teacher calls and their end tokens receive training loss. Earlier mistakes provide context.
 
@@ -64,7 +64,7 @@ A separate supervised comparison reuses successful actions from the same attempt
 
 ## Models and data
 
-The [supervised dataset](docs/04-training-research.md#repair-coverage-and-decision-quality) contains **292 decisions** and **51,230 labeled tokens** from 15 targets. It covers 41 verified repairs, choosing between alternatives and declining a submission after six inadequate attempts. [Verify the private dataset locally](docs/running.md#verify-the-supervised-dataset).
+The [v1 supervised dataset](docs/04-training-research.md#repair-coverage-and-decision-quality) contains **292 decisions** and **51,230 labeled tokens** from 15 training targets. Its 152 demonstrations include 41 distinct, independently verified repairs. The labeled edits span 11 broad methods. The [results below](#results) come from the earlier six-lesson study. [Verify or rebuild v1 locally](docs/running.md#verify-the-supervised-dataset).
 
 The table below describes the earlier pilot. Of 21 candidate cases, 14 produced verified repairs. The pilot used **12 checkpoint pairs** across four model families. Each has a demonstration and a correction. The two training sets each contain **74 teacher decisions** and **11,903 labeled tokens**.
 

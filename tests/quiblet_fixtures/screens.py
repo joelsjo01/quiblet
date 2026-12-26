@@ -7,7 +7,8 @@ from collections import Counter
 from quiblet import checkpoint_screen as screen, screen_case
 from quiblet.cases import digest, read_json, write_json
 from quiblet.learning.cases import prepare_panel
-from quiblet_fixtures.checkpoints import released_checkpoint, suite_data
+from quiblet_fixtures.checkpoints import released_checkpoint
+from quiblet_fixtures.outcomes import rules
 
 
 def synthetic_screen(folder, models, *, independent=False):
@@ -82,14 +83,18 @@ def synthetic_screen(folder, models, *, independent=False):
     return rows
 
 
-def build_catalog(tmp_path):
+def screen_models(tmp_path):
     reference = released_checkpoint(tmp_path / "old", updated=False)
     updated = released_checkpoint(tmp_path / "new", updated=True)
     write_json(
         reference / "quiblet-download.json",
         {"files": {p.name: {"sha256": digest(p)} for p in reference.iterdir()}},
     )
-    models = {"original": str(reference), "updated": str(updated)}
+    return {"original": str(reference), "updated": str(updated)}
+
+
+def build_catalog(tmp_path):
+    models = screen_models(tmp_path)
     public, independent = tmp_path / "public", tmp_path / "training"
     rows = synthetic_screen(public, models)
     independent_rows = synthetic_screen(independent, models, independent=True)
@@ -99,12 +104,7 @@ def build_catalog(tmp_path):
         for role in ("original", "updated"):
             path = screen.answerfile(directory, role, contents[-1])
             path.rename(path.with_suffix(".unavailable"))
-    contract = suite_data()["contract"]
-    contract["behaviors"]["stable"] = {
-        **contract["behaviors"]["regression"],
-        "role": "guard",
-        "min_recovery": 0.0,
-    }
+    contract = rules(guard="stable")
 
     def register(name):
         fields = prepare_panel(

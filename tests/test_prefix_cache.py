@@ -79,17 +79,17 @@ def test_exact_roundtrip_preserves_recurrent_and_attention_state_before_generati
     assert first.stats["bytes_after"] == disk.directory_bytes(tmp_path / "cache")
 
 
-@pytest.mark.parametrize("problem", ["model", "token", "binary", "offset"])
+@pytest.mark.parametrize(
+    "problem", ["model", "token", "equal_prompt", "binary", "receipt", "offset", "metadata", "layout"]
+)
 def test_corrupt_mismatched_or_nonprefix_checkpoints_fall_back_cold(tmp_path, problem):
     first = prepare_saved(tmp_path / "cache")
     tokens, identity = [1, 2, 3, 8], {"model": "pinned", "source": "pinned"}
     expected = first.stats["saved_receipt_sha256"]
-    if problem in ("model", "source"):
-        identity[problem] = "changed"
+    if problem == "model":
+        identity["model"] = "changed"
     elif problem == "token":
         tokens = [1, 2, 9, 8]
-    elif problem == "short_prompt":
-        tokens = [1, 2]
     elif problem == "equal_prompt":
         tokens = [1, 2, 3]
     elif problem == "binary":

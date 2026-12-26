@@ -1,6 +1,5 @@
 """A tiny generative checkpoint pair through the actual submission and checker paths."""
 
-import platform
 import subprocess
 import sys
 from pathlib import Path
@@ -17,13 +16,12 @@ from quiblet import (
     team_investigator,
 )
 from quiblet.benchmark import INSPECT_PYTHON
-from quiblet.cases import read_json, write_json
+from quiblet.cases import digest, read_json, write_json
 from quiblet.research_investigator import public_development, select_test, test_strategy as run_strategy
 from quiblet_fixtures.checkpoints import released_checkpoint, suite_data
+from quiblet_fixtures.markers import requires_inspect, requires_seatbelt
 
-pytestmark = pytest.mark.skipif(
-    not INSPECT_PYTHON.is_file(), reason="Causal scoring needs the Inspect environment"
-)
+pytestmark = requires_inspect
 
 
 def test_one_extra_math_answer_does_not_qualify_an_update():
@@ -275,7 +273,7 @@ def test_blend_baseline_freezes_selection_before_reading_check(prepared, tmp_pat
     assert result["outcomes"]["0.0"]["totals"]["recovered"] == 0
 
 
-@pytest.mark.skipif(platform.system() != "Darwin", reason="Production worker uses macOS Seatbelt")
+@requires_seatbelt
 def test_public_selection_reuses_cache_and_private_check_rejects_rollback(prepared, tmp_path):
     directory = prepared / "update"
     private = directory / "private.json"
@@ -339,3 +337,53 @@ def test_public_selection_reuses_cache_and_private_check_rejects_rollback(prepar
     rejected = causal_case.check_patch(private, rollback, tmp_path / "rollback-result.json")
     assert rejected["score"]["totals"]["gain_losses"] == 24
     assert rejected["score"]["status"] == "fail"
+
+
+def test_premature_replay_does_not_consume_the_only_attempt(tmp_path, monkeypatch):
+    frozen = {"cases": {"case": {}}, "selections": {"case": {"status": "not_submitted"}}}
+    monkeypatch.setattr(research_evaluation, "verify_freeze", lambda *a, **k: frozen)
+    checked, replayed = tmp_path / "check-attempts.json", tmp_path / "replay-attempts.json"
+    for phase, attempts in (
+        ("running", {}),
+        ("complete", {}),
+        ("complete", {"case": {}}),
+        ("complete", {"case": {"status": "running"}}),
+    ):
+        write_json(checked, {"phase": phase, "attempts": attempts})
+        with pytest.raises(ValueError, match="completed check"):
+            research_evaluation.run_checks(tmp_path, replay=True)
+        assert not replayed.exists()
+    write_json(checked, {"phase": "complete", "attempts": {"case": {"status": "not_checked"}}})
+    result = research_evaluation.run_checks(tmp_path, replay=True)
+    with pytest.raises(FileExistsError):
+        research_evaluation.run_checks(tmp_path, replay=True)
+    assert read_json(replayed) == result
+
+
+def test_replay_checks_raw_evidence_before_claiming_attempt(tmp_path, monkeypatch):
+    folder = tmp_path / "case"
+    folder.mkdir()
+    raw, report = folder / "check.npz", folder / "check.json"
+    frozen = {
+        "cases": {"case": {"private_sha256": "original"}},
+        "selections": {"case": {"status": "selected", "validation": {"empty": True}}},
+    }
+    monkeypatch.setattr(research_evaluation, "verify_freeze", lambda *a, **k: frozen)
+    raw.write_bytes(b"untouched")
+    write_json(
+        report,
+        dict(
+            phase="complete",
+            stage="check",
+            private_sha256="original",
+            patch={"empty": True},
+            score={},
+            raw_sha256=digest(raw),
+        ),
+    )
+    receipt = dict(status="complete", report=str(report.resolve()), report_sha256=digest(report))
+    write_json(tmp_path / "check-attempts.json", dict(phase="complete", attempts={"case": receipt}))
+    raw.write_bytes(b"changed")
+    with pytest.raises(ValueError, match="raw arrays"):
+        research_evaluation.run_checks(tmp_path, replay=True)
+    assert not (tmp_path / "replay-attempts.json").exists()

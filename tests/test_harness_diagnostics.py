@@ -1,6 +1,5 @@
 """Use a byte tokenizer and a tiny synthetic public catalog. No model or teacher API."""
 
-import platform
 import time
 
 import pytest
@@ -10,6 +9,7 @@ from quiblet import harness_diagnostics as diagnostics, investigator as gen, tea
 from quiblet.harness import HarnessEpisode
 from quiblet.learning import branches
 from quiblet.supervision import fingerprint
+from quiblet_fixtures.markers import requires_seatbelt
 from quiblet_fixtures.student import call, generate
 from quiblet_fixtures.tokenizer import _settings, _tokenizer
 
@@ -29,18 +29,7 @@ def test_setup_validates_before_dispatch(actions):
         diagnostics.validate_actions(actions, _settings())
 
 
-@pytest.mark.parametrize(
-    "with_test",
-    [
-        False,
-        pytest.param(
-            True,
-            marks=pytest.mark.skipif(
-                platform.system() != "Darwin", reason="Public strategy sandbox requires macOS"
-            ),
-        ),
-    ],
-)
+@pytest.mark.parametrize("with_test", [False, pytest.param(True, marks=requires_seatbelt)])
 def test_scripted_setup_and_frozen_forks_are_assisted_and_isolated(catalog, tmp_path, monkeypatch, with_test):
     case = {k: v for k, v in catalog[0].items() if k not in ("panel", "panel_sha256")}
     case["split"] = "development"

@@ -16,12 +16,23 @@ def digest(path):
 
 def verified_bytes(path, expected):
     """Authenticate and consume the same bytes, even if a file is replaced during review."""
+    path = Path(path)
     if path.is_symlink() or not path.is_file():
         raise ValueError(f"Changed input {path.name}")
     data = path.read_bytes()
     if hashlib.sha256(data).hexdigest() != expected:
         raise ValueError(f"Changed input {path.name}")
     return data
+
+
+def verified_json(path, expected):
+    return json.loads(verified_bytes(path, expected))
+
+
+def read_json_with_digest(path):
+    """Record the exact bytes parsed, even across a concurrent replacement."""
+    data = Path(path).read_bytes()
+    return json.loads(data), hashlib.sha256(data).hexdigest()
 
 
 def atomic_json(path, value, *, sort_keys=False, ensure_ascii=True, newline=True, replace=True):

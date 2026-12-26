@@ -3,8 +3,6 @@
 import hashlib
 import json
 import os
-import platform
-import shutil
 import signal
 import threading
 import time
@@ -14,10 +12,7 @@ import pytest
 
 from quiblet import research_workspace as workspace
 from quiblet.supervision import CycleDetector, ExecutionControl, canonical_action
-
-requires_seatbelt = pytest.mark.skipif(
-    platform.system() != "Darwin" or not shutil.which("sandbox-exec"), reason="macOS Seatbelt integration"
-)
+from quiblet_fixtures.markers import requires_seatbelt
 
 
 def test_stop_is_persistent_and_operation_interrupt_is_consumed_once(tmp_path):
@@ -175,9 +170,8 @@ def test_stop_while_tool_waits_and_shared_session_deadline_prevent_forever_runs(
     assert result["supervision"]["scope"] == "session"
 
 
+@requires_seatbelt
 def test_host_can_cancel_even_a_hung_interpreter_probe(tmp_path):
-    if platform.system() != "Darwin":
-        pytest.skip("Uses the local macOS runtime probe")
     launcher = tmp_path / "hung-python"
     launcher.write_text("#!/bin/sh\nexec /bin/sleep 1000\n")
     launcher.chmod(0o700)

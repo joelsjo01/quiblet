@@ -5,7 +5,6 @@ Raw tokens, truncations and failures survive independently of code extraction.
 """
 
 import argparse
-import hashlib
 import importlib.metadata
 import json
 import math
@@ -17,7 +16,8 @@ import time
 from functools import lru_cache
 from pathlib import Path
 
-from .cases import atomic_json as write, digest as sha, read_json as read
+from .cases import atomic_json as write, digest as sha, read_json as read, read_json_with_digest
+from .supervision import fingerprint, kill_process_group
 
 
 def actual_sampling_seed(seed, sampling_seed=None):
@@ -232,9 +232,6 @@ def prepare_messages(config_path, messages, output, *, tools=None):
     messages_sha256 hashes canonical UTF-8 JSON (sorted object keys, no extra
     whitespace). Message order, content strings and any extra metadata survive.
     """
-    output = Path(output)
-    if output.exists():
-        raise FileExistsError(output)
     if (
         not isinstance(messages, list)
         or not messages
@@ -246,23 +243,19 @@ def prepare_messages(config_path, messages, output, *, tools=None):
         )
     ):
         raise ValueError("Expected a nonempty conversation with textual messages")
-    encoded = json.dumps(
-        messages, sort_keys=True, ensure_ascii=False, separators=(",", ":"), allow_nan=False
-    ).encode("utf-8")
-    protocol = {
-        "config": read(config_path),
-        "messages": messages,
-        "config_sha256": sha(config_path),
-        "generator_sha256": sha(__file__),
-        "messages_sha256": hashlib.sha256(encoded).hexdigest(),
-    }
     if not isinstance(tools, list) or not tools:
         raise ValueError("Native workspace protocol requires frozen tool schemas")
-    protocol["tools"] = tools
-    protocol["tools_sha256"] = hashlib.sha256(
-        json.dumps(tools, sort_keys=True, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode()
-    ).hexdigest()
-    write(output, protocol)
+    config, config_sha = read_json_with_digest(config_path)
+    protocol = {
+        "config": config,
+        "messages": messages,
+        "config_sha256": config_sha,
+        "generator_sha256": sha(__file__),
+        "messages_sha256": fingerprint(messages),
+        "tools": tools,
+        "tools_sha256": fingerprint(tools),
+    }
+    write(output, protocol, replace=False)
 
 
 def template_options(protocol, kind):
@@ -283,12 +276,7 @@ def template_options(protocol, kind):
     schemas = protocol.get("tools")
     if not isinstance(schemas, list) or not schemas:
         raise ValueError("Missing native tool schemas")
-    checksum = hashlib.sha256(
-        json.dumps(
-            schemas, sort_keys=True, ensure_ascii=False, separators=(",", ":"), allow_nan=False
-        ).encode()
-    ).hexdigest()
-    if checksum != protocol.get("tools_sha256"):
+    if fingerprint(schemas) != protocol.get("tools_sha256"):
         raise ValueError("Native tool schemas changed")
     options["tools"] = schemas
     return options
@@ -374,7 +362,7 @@ def _validate_learning(learning, manifest_sha):
 
 def worker(request_path):
     """Called only in the isolated MLX interpreter, with offline environment."""
-    request = read(request_path)
+    request, request_sha = read_json_with_digest(request_path)
     out = Path(request_path).parent
     # Refuse archived requests before writing anything. The parent verifies
     # the large immutable files on both sides of this worker's lifetime.
@@ -382,11 +370,12 @@ def worker(request_path):
     _require_revision(protocol["config"]["models"][request["kind"]])
     _require_revision(request["model_manifest"])
     manifest_path = Path(request["model_directory"]) / "quiblet-manifest.json"
+    manifest, manifest_sha = read_json_with_digest(manifest_path)
     if (
         sha(__file__) != request["generator_sha256"]
         or protocol["generator_sha256"] != request["generator_sha256"]
-        or sha(manifest_path) != request["model_manifest_sha256"]
-        or read(manifest_path) != request["model_manifest"]
+        or manifest_sha != request["model_manifest_sha256"]
+        or manifest != request["model_manifest"]
     ):
         raise ValueError("Stale generator or model manifest in worker request")
     learning = request.get("learning")
@@ -402,7 +391,7 @@ def worker(request_path):
         "seed": request["seed"],
         "sampling_seed": request.get("sampling_seed", request["seed"]),
         "generator_sha256": sha(__file__),
-        "request_sha256": sha(request_path),
+        "request_sha256": request_sha,
     }
     token_ids, tokenizer, generation_start, checkpoint = [], None, None, None
     write(out / "generation.json", result)
@@ -518,12 +507,12 @@ def worker(request_path):
                 "version": 1,
                 "kind": request["kind"],
                 "model_manifest_sha256": request["model_manifest_sha256"],
-                "model_artifacts_sha256": disk.fingerprint(request["model_manifest"]),
+                "model_artifacts_sha256": fingerprint(request["model_manifest"]),
                 "model_directory": request["model_directory"],
                 "config_sha256": request["protocol"]["config_sha256"],
                 "tools_sha256": request["protocol"]["tools_sha256"],
-                "quiblet_sources_sha256": disk.fingerprint(sources),
-                "mlx_lm_sources_sha256": disk.fingerprint(
+                "quiblet_sources_sha256": fingerprint(sources),
+                "mlx_lm_sources_sha256": fingerprint(
                     {str(p.relative_to(library)): sha(p) for p in sorted(library.rglob("*.py"))}
                 ),
                 "environment": {
@@ -560,7 +549,7 @@ def worker(request_path):
                 stats=result["prefix_cache"],
             )
             result["prefix_cache"] = checkpoint.stats
-            result["prefix_cache"]["identity_sha256"] = disk.fingerprint(identity)
+            result["prefix_cache"]["identity_sha256"] = fingerprint(identity)
             result["prefix_cache"]["directory"] = cache_request["directory"]
             result["prefix_cache"]["setup_seconds_inclusive"] = time.monotonic() - cache_setup_start
             generation_prompt = checkpoint.remaining_tokens
@@ -761,8 +750,7 @@ def generate(
 ):
     started = time.monotonic()
     sampling_seed = actual_sampling_seed(seed, sampling_seed)
-    protocol = read(protocol_path)
-    protocol_sha = sha(protocol_path)
+    protocol, protocol_sha = read_json_with_digest(protocol_path)
     config = protocol["config"]
     validate_reasoning_format(config, kind)
     use_cache = config.get("prefix_cache", False)
@@ -880,7 +868,6 @@ def generate(
         str(output / "request.json"),
     ]
     peak_rss, failure, supervision = 0, None, None
-    from .supervision import kill_process_group
 
     with (output / "worker.log").open("w") as log:
         control_done, control_events, control_thread = threading.Event(), [], None

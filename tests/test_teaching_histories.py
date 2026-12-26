@@ -11,7 +11,7 @@ from quiblet.learning.teacher import make_teacher
 from quiblet.public_scores import score_view
 from quiblet.supervision import CycleDetector
 from quiblet.workspace_tools import team_tools
-from tools.teaching_histories import history
+from tools.teaching.histories import history
 
 
 def test_fresh_maskable_histories_fit_native_workspace(tmp_path):

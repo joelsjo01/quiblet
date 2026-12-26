@@ -11,9 +11,10 @@ from pathlib import Path
 
 from . import checkpoint_screen as screen
 from .cases import digest, publish_json, read_json
+from .supervision import fingerprint as content_hash
 
 
-def registered_screen(directory, *, complete, expected_endpoints=None):
+def registered_screen(directory, *, complete, expected_endpoints=None, seen=None):
     directory = Path(directory).resolve()
     manifest = read_json(directory / "manifest.json")
     if "learning_split" in manifest["profile"]:
@@ -46,6 +47,13 @@ def registered_screen(directory, *, complete, expected_endpoints=None):
         or any(r["family"] in public for r in rows if r["id"] in heldout)
     ):
         raise ValueError("Reserved families overlap the development set or are missing")
+    if seen is not None:
+        # Legacy reserves must add new questions, even if a prompt was renamed.
+        keys = {(field, row[field]) for row in rows for field in ("id", "family")}
+        keys.update(("prompt", content_hash(row["tokens"])) for row in rows)
+        if not seen.isdisjoint(keys):
+            raise ValueError("Supplementary screen overlaps an earlier screen")
+        seen.update(keys)
     fingerprint = {
         "directory": str(directory),
         "manifest_sha256": digest(directory / "manifest.json"),
@@ -96,8 +104,9 @@ def register(case, reserves):
 
     private, info = load_private(case / "private.json")
     binding = private["screen"]
+    seen = set() if reserves else None
     main, heldout = registered_screen(
-        binding["directory"], complete=True, expected_endpoints=binding["endpoint_files_sha256"]
+        binding["directory"], complete=True, expected_endpoints=binding["endpoint_files_sha256"], seen=seen
     )
     if (
         Path(private["bundle"]).resolve() != case / "bundle"
@@ -116,7 +125,7 @@ def register(case, reserves):
         )
     original_models = manifest["models"]
     for reserve in reserves:
-        extra, _ = registered_screen(reserve, complete=False)
+        extra, _ = registered_screen(reserve, complete=False, seen=seen)
         if read_json(Path(extra["directory"]) / "manifest.json")["models"] != original_models or any(
             entry["directory"] == extra["directory"] for entry in entries
         ):

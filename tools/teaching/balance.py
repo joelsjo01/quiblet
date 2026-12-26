@@ -51,7 +51,7 @@ def balance(groups, entries):
     budgets = _allocate(scores, [v / capacity for v in limits], 1.0)
     items = []
     for k, budget in zip(cases, budgets, strict=True):
-        rows = data._balance([groups[k]], discount_repeats=True)
+        rows = data.balance([groups[k]], discount_repeats=True)
         weights = _allocate([r["weight"] for r in rows], [call / capacity] * len(rows), budget)
         items.extend(dict(r, weight=w) for r, w in zip(rows, weights, strict=True))
     return items

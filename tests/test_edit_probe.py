@@ -1,16 +1,16 @@
 """Verify that inspecting an edit target cannot publish an intervention or spend an attempt."""
 
 import json
-import platform
 from pathlib import Path
 
 import pytest
 
-from learning_fixture import scripted_episode, training_plan
-from quiblet import edit_program, investigator as gen, overnight, team_audit
+from learning_fixture import scripted_edit
+from quiblet import edit_program, investigator as gen, team_audit
 from quiblet.learning import branches
 from quiblet.research_investigator import parse_native_calls
 from quiblet.workspace_tools import team_tools
+from quiblet_fixtures.markers import requires_seatbelt
 from quiblet_fixtures.student import call
 
 
@@ -37,20 +37,13 @@ def test_inspection_is_explicit_isolated_and_unambiguous():
     assert "case.save_patch" not in script
 
 
-@pytest.fixture
-def probe_case(tmp_path, monkeypatch):
-    if platform.system() != "Darwin":
-        pytest.skip("Uses real sandboxed probes and edit execution")
-    settings = tmp_path / "config.json"
-    gen.write(settings, dict(gen.read(overnight.COLD_CONFIG), edit_study=True, edit_probe=True))
-    monkeypatch.setattr(overnight, "COLD_CONFIG", settings)
-    return training_plan(tmp_path)["cases"][0]
-
-
-def test_identical_inspections_with_changing_loader_noise_stop_and_replay(tmp_path, monkeypatch, probe_case):
+@requires_seatbelt
+def test_identical_inspections_with_changing_loader_noise_stop_and_replay(tmp_path, monkeypatch):
     # Vary only the hidden stream, regardless of the installed loader's verbosity.
     code = "import sys\nprint('same measurement')\nprint(Path.cwd(), file=sys.stderr)"
-    session, record = scripted_episode(tmp_path, monkeypatch, probe_case, [call("python", code=code)] * 5)
+    session, record, _ = scripted_edit(
+        tmp_path, monkeypatch, [call("python", code=code)] * 5, edit_probe=True
+    )
     assert record["termination"] == "repeated_stagnation"
     assert len(record["commands"]) == 4 and len(record["recoveries"]) == 1
     assert len({c["stderr"]["sha256"] for c in record["commands"]}) == 4
@@ -62,9 +55,10 @@ def test_identical_inspections_with_changing_loader_noise_stop_and_replay(tmp_pa
         team_audit.verify_session(session)
 
 
-def test_search_cannot_feed_itself(tmp_path, monkeypatch, probe_case):
-    session, record = scripted_episode(
-        tmp_path, monkeypatch, probe_case, [call("scores", view="losses")] + [call("search")] * 5
+@requires_seatbelt
+def test_search_cannot_feed_itself(tmp_path, monkeypatch):
+    session, record, _ = scripted_edit(
+        tmp_path, monkeypatch, [call("scores", view="losses")] + [call("search")] * 5, edit_probe=True
     )
     assert record["termination"] == "repeated_stagnation"
     first, *searches = (t["observations"][0] for t in record["turns"])
@@ -74,8 +68,8 @@ def test_search_cannot_feed_itself(tmp_path, monkeypatch, probe_case):
     assert team_audit.verify_session(session) == record
 
 
-def test_disposable_inspection_reset_logs_and_branch(tmp_path, monkeypatch, probe_case):
-    case = probe_case
+@requires_seatbelt
+def test_disposable_inspection_reset_logs_and_branch(tmp_path, monkeypatch):
     check = """assert not torch.is_grad_enabled()
 head = dict(model.named_parameters())["lm_head.weight"]
 assert torch.equal(head, case.weight("lm_head.weight", "updated"))
@@ -91,10 +85,9 @@ print("diagnostic", file=sys.stderr)
 """
     )
     repair = check + 'head[:, 1] = case.weight("lm_head.weight", "reference")[:, 1]'
-    session, record = scripted_episode(
+    session, record, case = scripted_edit(
         tmp_path,
         monkeypatch,
-        case,
         [
             call("python", code=probe),
             call("inspect", command=0, stream="stdout", offset=2000, length=6),
@@ -105,6 +98,7 @@ print("diagnostic", file=sys.stderr)
             call("python", code=check),
             call("inspect", test=0, stream="stdout"),
         ],
+        edit_probe=True,
     )
     observations = [row["observations"][0] for row in record["turns"]]
     assert [c["status"] for c in record["commands"]] == ["ok", "execution_error", "ok"]

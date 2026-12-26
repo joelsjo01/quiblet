@@ -5,7 +5,7 @@ from collections import Counter
 
 import pytest
 
-from tools.teaching_balance import balance, diagnostics
+from tools.teaching.balance import balance, diagnostics
 
 
 def _row(i, length=4):

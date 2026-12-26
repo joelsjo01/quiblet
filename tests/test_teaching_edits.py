@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import pytest
 
 from quiblet.team_investigator import ROOT
-from tools.teaching_edits import PROGRAMS
+from tools.teaching.edits import PROGRAMS
 
 
 def _apply(program, case, model):

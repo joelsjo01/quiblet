@@ -1,7 +1,6 @@
 """Only generation is scripted. The real executor, Inspect grader and checker run on tiny target weights."""
 
 import json
-import platform
 import sys
 from functools import partial
 from pathlib import Path
@@ -17,16 +16,14 @@ from quiblet import (
     team_audit,
     team_investigator,
 )
-from quiblet.benchmark import INSPECT_PYTHON
 from quiblet.cases import write_json
 from quiblet_fixtures.checkpoints import released_checkpoint, suite_data
+from quiblet_fixtures.markers import requires_inspect, requires_seatbelt
 from quiblet_fixtures.student import call, generate
 
+pytestmark = [requires_seatbelt, requires_inspect]
 
-@pytest.mark.skipif(
-    platform.system() != "Darwin" or not INSPECT_PYTHON.is_file(),
-    reason="The production workspace requires macOS and Inspect",
-)
+
 def test_solo_submission_from_first_prompt_to_private_replay(prepared, tmp_path, monkeypatch):
     for directory in causal_case.case_paths(prepared).values():
         causal_case.qualify_case(Path(directory) / "private.json")
@@ -178,10 +175,6 @@ save_file({'lm_head.weight': weight}, 'repair.safetensors')""",
         team_audit.verify_session(session)
 
 
-@pytest.mark.skipif(
-    platform.system() != "Darwin" or not INSPECT_PYTHON.is_file(),
-    reason="The production workspace requires macOS and Inspect",
-)
 def test_standalone_healthy_investigation_qualifies_and_checks_its_own_selection(tmp_path, monkeypatch):
     from contextlib import nullcontext
 

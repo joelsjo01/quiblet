@@ -63,6 +63,16 @@ def test_native_turn_keeps_reasoning_out_of_python():
     assert inv.generation_allowance(config, {"max_position_embeddings": 65536}, 743) == (11257, 12000)
 
 
+def test_frozen_protocol_cannot_replace_a_concurrent_publication(tmp_path, monkeypatch):
+    config, output = tmp_path / "config.json", tmp_path / "protocol.json"
+    inv.write(config, {})
+    # A second controller publishes while this one is still staging its bytes.
+    monkeypatch.setattr(inv.os, "fsync", lambda fd: output.write_bytes(b"other protocol"))
+    with pytest.raises(FileExistsError):
+        inv.prepare_messages(config, [{"role": "user", "content": "hello"}], output, tools=[{}])
+    assert output.read_bytes() == b"other protocol"
+
+
 def test_pinned_download_reuses_only_verified_bytes(tmp_path, monkeypatch):
     import huggingface_hub
 

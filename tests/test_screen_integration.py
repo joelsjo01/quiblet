@@ -1,5 +1,7 @@
 """Synthetic census, case publication, independent qualification and a sealed final check."""
 
+import hashlib
+import json
 import subprocess
 import sys
 
@@ -19,8 +21,9 @@ from quiblet.cases import digest, read_json, write_json
 from quiblet.learning.assessment import _catalog
 from quiblet.learning.cases import prepare_panel, require_screen_qualification
 from quiblet.supervision import fingerprint
-from quiblet_fixtures.checkpoints import released_checkpoint, suite_data
-from quiblet_fixtures.screens import synthetic_screen
+from quiblet_fixtures.checkpoints import suite_data
+from quiblet_fixtures.outcomes import rules
+from quiblet_fixtures.screens import screen_models, synthetic_screen
 
 
 def _census(folder, models, independent=False):
@@ -64,19 +67,14 @@ def _census(folder, models, independent=False):
 
 
 @pytest.fixture
-def public(tmp_path):
-    old = released_checkpoint(tmp_path / "old", updated=False)
-    new = released_checkpoint(tmp_path / "new", updated=True)
-    write_json(
-        old / "quiblet-download.json", {"files": {p.name: {"sha256": digest(p)} for p in old.iterdir()}}
-    )
-    models = {"original": str(old), "updated": str(new)}
+def public_screen(tmp_path):
+    models = screen_models(tmp_path)
     directory = tmp_path / "public"
     return directory, _census(directory, models), models
 
 
-def test_census_publication_and_independent_qualification(public, tmp_path, monkeypatch):
-    directory, rows, models = public
+def test_census_publication_and_independent_qualification(public_screen, tmp_path, monkeypatch):
+    directory, rows, models = public_screen
     case = screen_case.prepare(directory, tmp_path / "cases")
     binding = read_json(case / "private.json")["screen"]
     public_ids = {row["id"] for row in rows if row["split"] == "development"}
@@ -97,17 +95,11 @@ def test_census_publication_and_independent_qualification(public, tmp_path, monk
         screen_case.prepare(independent, tmp_path / "leaked")
     with pytest.raises(ValueError, match="independent"):
         screen_run.registered_screen(independent, complete=True)
-    contract = suite_data()["contract"]
-    contract["behaviors"]["stable"] = {
-        **contract["behaviors"]["regression"],
-        "role": "guard",
-        "min_recovery": 0.0,
-    }
     entry = prepare_panel(
         case,
         tmp_path / "panel.json",
         screen=independent,
-        contract=contract,
+        contract=rules(guard="stable"),
         split="train",
         max_stable_damage=0.0,
     )
@@ -139,8 +131,8 @@ def test_census_publication_and_independent_qualification(public, tmp_path, monk
         require_screen_qualification(entry)
 
 
-def test_stale_census_cannot_publish_or_register(public, tmp_path):
-    directory, rows, _ = public
+def test_stale_census_cannot_publish_or_register(public_screen, tmp_path):
+    directory, rows, _ = public_screen
     answer = screen.answerfile(directory, "updated", rows[0])
     write_json(answer, {**read_json(answer), "answer": "different"})
     with pytest.raises(ValueError):
@@ -149,8 +141,8 @@ def test_stale_census_cannot_publish_or_register(public, tmp_path):
         screen_run.registered_screen(directory, complete=True)
 
 
-def test_learning_screen_requires_same_completion_policy(public, tmp_path):
-    directory, _, models = public
+def test_learning_screen_requires_same_completion_policy(public_screen, tmp_path):
+    directory, _, models = public_screen
     case = screen_case.prepare(directory, tmp_path / "cases")
     independent = tmp_path / "training"
     _census(independent, models, independent=True)
@@ -169,8 +161,8 @@ def test_learning_screen_requires_same_completion_policy(public, tmp_path):
         )
 
 
-def test_case_resume_verifies_destination_and_census_binding(public, tmp_path):
-    directory, _, _ = public
+def test_case_resume_verifies_destination_and_census_binding(public_screen, tmp_path):
+    directory, _, _ = public_screen
     root = tmp_path / "cases"
     case = screen_case.prepare(directory, root)
     identity = digest(case / "private.json")
@@ -214,8 +206,8 @@ def _answer(row, role):
         {"score": 1.1, "metric": "accuracy"},
     ],
 )
-def test_reserved_grades_need_one_coherent_schema(public, tmp_path, monkeypatch, grade):
-    directory, rows, _ = public
+def test_reserved_grades_need_one_coherent_schema(public_screen, tmp_path, monkeypatch, grade):
+    directory, rows, _ = public_screen
     row = rows[-1]
     arms = {}
     for role in ("original", "updated", "repaired"):
@@ -246,8 +238,8 @@ def test_failed_strategy_replay_keeps_reserves_sealed(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("empty", [False, True])
-def test_only_frozen_submission_measures_reserved_cohort(public, tmp_path, monkeypatch, empty):
-    directory, rows, _ = public
+def test_only_frozen_submission_measures_reserved_cohort(public_screen, tmp_path, monkeypatch, empty):
+    directory, rows, _ = public_screen
     held = rows[-1]
     out = tmp_path / "submission"
     out.mkdir()
@@ -287,3 +279,25 @@ def test_only_frozen_submission_measures_reserved_cohort(public, tmp_path, monke
     assert set(read_json(out / "screen-0-answers.json")) == heldout == {held["id"]}
     assert read_json(out / "screen-0.json")["tasks"][held["task"]]["recovered"] == int(not empty)
     assert not any(screen.answerfile(directory, role, held).exists() for role in calls)
+
+
+def test_reserve_cannot_repeat_a_public_prompt_under_a_new_name(tmp_path):
+    models = screen_models(tmp_path)
+    main, reserve = tmp_path / "main", tmp_path / "reserve"
+    rows = synthetic_screen(main, models)
+    case = screen_case.prepare(main, tmp_path / "cases")
+    reserve.mkdir()
+    manifest = read_json(main / "manifest.json")
+    path = reserve / "rendered-inputs.json"
+    question = dict(rows[0], split="heldout", id="new", family="new")
+
+    def register(tokens):
+        write_json(path, [dict(question, tokens=tokens)])
+        sha = hashlib.sha256(json.dumps(read_json(path)).encode()).hexdigest()
+        write_json(reserve / "profile.json", manifest["profile"])
+        write_json(reserve / "manifest.json", dict(manifest, sources={}, rendered_inputs_sha256=sha))
+        return screen_run.register(case, [reserve])
+
+    with pytest.raises(ValueError, match="overlaps"):
+        register(rows[0]["tokens"])
+    assert len(register([5, 6])["screens"]) == 2

@@ -9,6 +9,7 @@ from transformers import AutoTokenizer
 
 from quiblet import benchmark, causal_answers, causal_evaluation, causal_lab
 from quiblet_fixtures.checkpoints import released_checkpoint, suite_data
+from quiblet_fixtures.markers import requires_inspect
 
 TOOL = {
     "type": "function",
@@ -97,7 +98,7 @@ def test_reject_impossible_labels_or_nonlocal_schema_references():
             )
 
 
-@pytest.mark.skipif(not benchmark.INSPECT_PYTHON.is_file(), reason="Uses the independent Inspect environment")
+@requires_inspect
 def test_public_and_inspect_grades_match():
     schema = {
         "type": "object",

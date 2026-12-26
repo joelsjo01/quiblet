@@ -1,13 +1,19 @@
 """Import immutable evidence from the supervised pilot without reopening its queue."""
 
 import json
+import subprocess
+import sys
 from pathlib import Path
 
 from quiblet import investigator as gen, research_investigator as flow
-from quiblet.cases import digest, read_json, verified_bytes
-from quiblet.learning import assessment, cases, comparison
+from quiblet.cases import digest, read_json, verified_json
+from quiblet.learning import assessment, cases, comparison, study
 from quiblet.supervision import fingerprint
-from tools.paired_sft import evaluation, pilot
+from quiblet.team_investigator import ROOT
+from tools.edit_study.replay import verify_replay
+
+COLLECTION = ROOT / "artifacts/diversity-20261220/collection"
+PILOT = COLLECTION.parent / "supervised"
 
 REGISTRATION = "f9d082e27872d7e25f0fe1a6cfba9c5ba8eae26b4bb69577d2ece1b981252163"
 CONTROLS = {
@@ -18,14 +24,10 @@ CONTROLS = {
 CASE_IDS = tuple(CONTROLS)
 
 
-def _read(path, checksum):
-    return json.loads(verified_bytes(path, checksum))
-
-
 def _verify_score(case, panel, folder, patch_sha256, result):
     """Recompute a training score on its independent rows, for controls or investigators."""
-    measurement = _read(folder / "measurement.json", result["measurement_sha256"])
-    evidence = _read(folder / "evidence.json", result["evidence_sha256"])
+    measurement = verified_json(folder / "measurement.json", result["measurement_sha256"])
+    evidence = verified_json(folder / "evidence.json", result["evidence_sha256"])
     score = assessment.score_outcomes(
         evidence["rows"], panel["contract"], max_stable_damage=panel["max_stable_damage"]
     )
@@ -42,8 +44,8 @@ def _verify_score(case, panel, folder, patch_sha256, result):
 def _controls(case):
     root = Path(case["panel"]).parent / "controls"
     checksum = CONTROLS[case["id"]]
-    report = _read(root / "controls.json", checksum)
-    selection = _read(root / "selection.json", report["selection_sha256"])
+    report = verified_json(root / "controls.json", checksum)
+    selection = verified_json(root / "selection.json", report["selection_sha256"])
     registration = read_json(root / "registration.json")
     qualification = cases.require_screen_qualification(case)
     if (
@@ -60,7 +62,7 @@ def _controls(case):
     public = selection["public"]
     fractions = [0.0, 1.0, *registration["fractions"]]
     for i, (row, fraction) in enumerate(zip(public, fractions, strict=True)):
-        evidence = _read(root / f"candidate-{i}/public.json", row["public_sha256"])
+        evidence = verified_json(root / f"candidate-{i}/public.json", row["public_sha256"])
         if (
             row["index"] != i
             or row["reference_fraction"] != fraction
@@ -72,7 +74,7 @@ def _controls(case):
     choices = dict(unchanged=0, rollback=1, blend=best["index"])
     if selection["choices"] != choices:
         raise ValueError("Control selection disagrees with the public ranking")
-    panel = _read(Path(case["panel"]), case["panel_sha256"])
+    panel = verified_json(Path(case["panel"]), case["panel_sha256"])
     arms = {}
     for method, i in choices.items():
         result = report["results"][method]
@@ -97,15 +99,41 @@ def _controls(case):
     )
 
 
+def _runtime():
+    """Both local interpreters must match the versions reviewed with the collection."""
+    versions = {}
+    for python, lock in ((sys.executable, "requirements.lock"), (study.MLX, "requirements-mlx.lock")):
+        required = dict(line.split("==") for line in (ROOT / lock).read_text().splitlines() if line)
+        result = subprocess.check_output(
+            [
+                python,
+                "-B",
+                "-c",
+                "import importlib.metadata as m,json,sys; print(json.dumps({k:m.version(k) for k in sys.argv[1:]}))",
+                *required,
+            ],
+            cwd=ROOT,
+            text=True,
+        )
+        actual = json.loads(result)
+        if actual != required:
+            changes = [k for k, v in required.items() if actual.get(k) != v]
+            raise ValueError(f"{python} differs from {lock} at {changes}")
+        versions[lock] = fingerprint(actual)
+        if python == study.MLX:
+            versions["worker"] = {name: actual[name] for name in ("mlx", "mlx-metal", "mlx-lm")}
+    return versions
+
+
 def inputs():
     """Verify the complete pilot split. Issue training cases and the three matched controls."""
-    registration = _read(pilot.OUTPUT / "registration.json", REGISTRATION)
+    registration = verified_json(PILOT / "registration.json", REGISTRATION)
     plan = registration["plan"]
     config = plan["config"]
     if (
         config["learning_offline"] is not True
         or config["repair_assignment"] is not True
-        or pilot._runtime() != plan["paired"]["versions"]
+        or _runtime() != plan["paired"]["versions"]
     ):
         raise ValueError("Expected the supervised pilot's offline runtime")
     model = Path(plan["model"])
@@ -143,12 +171,12 @@ def verify_submission(case, output, session, grade):
     if selected is not None:
         if flow.select_test(session["tests"], grade["test"]) != selected:
             raise ValueError("Submission differs from the selected snapshot")
-        evaluation._verify_replay(case, output, session, grade)
+        verify_replay(case, output, session, grade)
     if not grade["replayed"]:
         if grade["status"] != "failed" or grade["success"] or grade["reward"] != 0:
             raise ValueError("A successful repair requires independent replay")
         return
     if not selected or selected["patch_sha256"] != grade["patch_sha256"]:
         raise ValueError("Independent measurement requires the selected patch")
-    panel = _read(Path(case["panel"]), case["panel_sha256"])
+    panel = verified_json(Path(case["panel"]), case["panel_sha256"])
     _verify_score(case, panel, output, grade["patch_sha256"], grade)

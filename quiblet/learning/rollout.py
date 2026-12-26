@@ -5,6 +5,7 @@ import time
 from pathlib import Path
 
 from .. import investigator as gen, research_investigator as flow
+from ..cases import read_json_with_digest
 from ..supervision import ExecutionControl, fingerprint
 from ..team_investigator import Team
 from .cases import load_panel, require_screen_qualification
@@ -15,15 +16,15 @@ from .teacher import teacher_example
 def _teacher_turn(team, protocol_path, turn, folder, seed):
     """Emit the same evidence as a local decode. Teacher calls have no policy likelihood."""
     started = time.monotonic()
-    protocol = gen.read(protocol_path)
+    protocol, protocol_sha = read_json_with_digest(protocol_path)
     folder.mkdir()
-    manifest = team.model / "quiblet-manifest.json"
+    manifest, manifest_sha = read_json_with_digest(team.model / "quiblet-manifest.json")
     request = {
         "protocol": protocol,
-        "protocol_sha256": gen.sha(protocol_path),
+        "protocol_sha256": protocol_sha,
         "model_directory": str(team.model),
-        "model_manifest": gen.read(manifest),
-        "model_manifest_sha256": gen.sha(manifest),
+        "model_manifest": manifest,
+        "model_manifest_sha256": manifest_sha,
         "kind": "qwen",
         "generator_sha256": gen.sha(gen.__file__),
         "seed": team.seed,

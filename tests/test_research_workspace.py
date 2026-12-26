@@ -2,18 +2,13 @@
 
 import hashlib
 import json
-import platform
-import shutil
 from pathlib import Path
 
 import pytest
 
 from quiblet import research_workspace as rw
 from quiblet.cases import read_json
-
-requires_seatbelt = pytest.mark.skipif(
-    platform.system() != "Darwin" or not shutil.which("sandbox-exec"), reason="macOS Seatbelt integration"
-)
+from quiblet_fixtures.markers import requires_seatbelt
 
 
 def execute(tmp_path, source, *, name="run", readonly=(), **kwargs):

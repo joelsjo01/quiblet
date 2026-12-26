@@ -13,7 +13,7 @@ from safetensors.torch import load_file
 
 from quiblet.cases import digest, write_json
 from quiblet.learning.assessment import endpoint_checks, score_outcomes
-from tools import collect_diverse as queue, diversity_catalog, expansion_cases as catalogs, expansion_tasks
+from tools import diverse_selection, diversity_catalog, expansion_cases as catalogs, expansion_tasks
 from tools.grade_expansion import grade
 
 
@@ -118,7 +118,7 @@ def test_new_repair_programs_are_replayable(tmp_path, monkeypatch, method):
             return (weights if role == "updated" else ref)[name]
 
     monkeypatch.setitem(sys.modules, "lab", SimpleNamespace(ResearchCase=Case))
-    module = importlib.util.spec_from_file_location(method, queue.selection.PROGRAMS / f"{method}.py")
+    module = importlib.util.spec_from_file_location(method, diverse_selection.PROGRAMS / f"{method}.py")
     script = importlib.util.module_from_spec(module)
     module.loader.exec_module(script)
     path = script.investigate(None, tmp_path)
@@ -133,38 +133,6 @@ def test_new_repair_programs_are_replayable(tmp_path, monkeypatch, method):
             else torch.tensor([[0, 2, 4], [0, 2, 4]]).half()
         )
         assert torch.equal(patch[key], expected)
-
-
-def test_comparison_replay_rejects_replaced_losing_patch(tmp_path, monkeypatch):
-    control = tmp_path / "controls/selection.json"
-    write_json(control, {})
-    actions = [{"action": "test", "strategy": "a.py"}]
-    jobs = {k: {"teacher": {"actions": list(actions)}} for k in ("demo", "recovery")}
-    jobs["opening"] = {"seed": 67}
-    monkeypatch.setattr(queue.lessons.lesson_export, "_history", lambda _: ({}, jobs, {}))
-    expected = {
-        "tests": [dict(strategy="a.py", patch_sha256="left"), dict(strategy="b.py", patch_sha256="right")],
-        "selected": 0,
-        "patch_sha256": "left",
-        "selection_sha256": digest(control),
-        "actions_sha256": queue.fingerprint(actions),
-    }
-    path = tmp_path / "public-comparison/choice.json"
-    write_json(path, expected)
-    write_json(tmp_path / "lesson-intent.json", dict(choice_sha256=digest(path), seed=67))
-    write_json(tmp_path / "registration.json", dict(recipe=dict(first=True, seed=67)))
-    for arm in ("demo", "recovery"):
-        record = {"tests": expected["tests"], "selection": dict(test=0, patch_sha256="left")}
-        session = tmp_path / "teaching/study/jobs" / arm / "attempt/session/session.json"
-        write_json(session, record)
-    queue._verify_trials(tmp_path)
-    record["tests"][1]["patch_sha256"] = "tamper"
-    write_json(session, record)
-    with pytest.raises(ValueError, match="reproduce"):
-        queue._verify_trials(tmp_path)
-    jobs["demo"]["teacher"]["actions"].clear()
-    with pytest.raises(ValueError, match="teacher"):
-        queue._verify_trials(tmp_path)
 
 
 def test_controlled_positive_and_negative_grading():
@@ -197,7 +165,7 @@ def test_residual_repair_moves_the_first_mistake_only_on_losses(kind, tmp_path, 
     before = projection.weight.detach().clone()
     case = SimpleNamespace(load=lambda: model)
     monkeypatch.setitem(sys.modules, "lab", SimpleNamespace(ResearchCase=lambda x: x))
-    module = importlib.util.spec_from_file_location("residual", queue.selection.PROGRAMS / "residual.py")
+    module = importlib.util.spec_from_file_location("residual", diverse_selection.PROGRAMS / "residual.py")
     script = importlib.util.module_from_spec(module)
     module.loader.exec_module(script)
     inputs = torch.tensor([[2, 1, 5]])

@@ -1,14 +1,14 @@
 """Verify that the edit interface changes packaging only, including public errors and replay."""
 
 import json
-import platform
 from pathlib import Path
 
 import pytest
 
-from learning_fixture import scripted_episode, training_plan
+from learning_fixture import scripted_edit
 from quiblet import edit_program, investigator as gen, overnight, team_audit, team_investigator
 from quiblet.learning import assessment, branches
+from quiblet_fixtures.markers import requires_seatbelt
 from quiblet_fixtures.student import call
 
 
@@ -57,33 +57,21 @@ def test_audit_rejects_a_missing_attempt_or_an_accepted_fifth_edit(tmp_path):
         replay.call(action, dict(test=4, evidence_artifact={}), 4)
 
 
-@pytest.fixture
-def edit_case(tmp_path, monkeypatch):
-    if platform.system() != "Darwin":
-        pytest.skip("Uses real sandboxed strategies and replay")
-    config = tmp_path / "config.json"
-    settings = dict(gen.read(overnight.COLD_CONFIG), edit_study=True)
-    settings["team"]["continuity"]["rebuild_after_test"] = True
-    gen.write(config, settings)
-    monkeypatch.setattr(overnight, "COLD_CONFIG", config)
-    return training_plan(tmp_path)["cases"][0]
-
-
-def test_restore_prefix_after_rejected_blank_and_measured_edit(tmp_path, monkeypatch, edit_case):
+@requires_seatbelt
+def test_restore_prefix_after_rejected_blank_and_measured_edit(tmp_path, monkeypatch):
     calls = [call("test", code=" \t\n"), call("test", code="pass")]
-    session, record = scripted_episode(tmp_path, monkeypatch, edit_case, calls)
+    session, record, case = scripted_edit(tmp_path, monkeypatch, calls, rebuild=True)
     assert not record["turns"][0]["actions"]
     assert record["turns"][0]["observations"][0]["type"] == "action_error"
     assert len(record["tests"]) == 1 and record["tests"][0]["valid"]
     restored = tmp_path / "branch"
-    branches.restore(branches.seal(session), restored, edit_case, tmp_path / "offline.json")
+    branches.restore(branches.seal(session), restored, case, tmp_path / "offline.json")
     receipt = gen.read(restored / "test-000/development.process.json")
     assert receipt["log"] == str(restored / "test-000/development.log")
 
 
-def test_six_attempts_remember_first_edit_and_allow_stop(tmp_path, monkeypatch, edit_case):
-    config = overnight.COLD_CONFIG
-    gen.write(config, dict(gen.read(config), edit_tests=6, edit_probe=True))
+@requires_seatbelt
+def test_six_attempts_remember_first_edit_and_allow_stop(tmp_path, monkeypatch):
     calls = [
         call("test", code="print('inspection, no edit')"),
         *(call("test", code=f"raise ValueError({i})") for i in range(1, 5)),
@@ -92,7 +80,9 @@ def test_six_attempts_remember_first_edit_and_allow_stop(tmp_path, monkeypatch, 
         call("inspect_test", test=0),
         call("stop", reason="No usable change"),
     ]
-    session, record = scripted_episode(tmp_path, monkeypatch, edit_case, calls)
+    session, record, _ = scripted_edit(
+        tmp_path, monkeypatch, calls, rebuild=True, edit_tests=6, edit_probe=True
+    )
     assert len(record["tests"]) == 6 and record["selection"] is None
     assert record["termination"] == "model_stop"
     assert "All six" in record["turns"][6]["observations"][0]["error"]
@@ -106,8 +96,8 @@ def test_six_attempts_remember_first_edit_and_allow_stop(tmp_path, monkeypatch, 
     assert team_audit.verify_session(session) == record
 
 
-def test_unaided_edit_failure_reset_selection_and_replay(tmp_path, monkeypatch, edit_case):
-    case = edit_case
+@requires_seatbelt
+def test_unaided_edit_failure_reset_selection_and_replay(tmp_path, monkeypatch):
     check = """assert not torch.is_grad_enabled()
 head = dict(model.named_parameters())["lm_head.weight"]
 assert torch.equal(head, case.weight("lm_head.weight", "updated"))
@@ -115,10 +105,9 @@ assert torch.equal(head, case.weight("lm_head.weight", "updated"))
     repair = (
         check + 'head[:, 1] = case.weight("lm_head.weight", "reference")[:, 1]\nprint("x"*4000, "edited")'
     )
-    session, record = scripted_episode(
+    session, record, case = scripted_edit(
         tmp_path,
         monkeypatch,
-        case,
         [
             call("test", code=check + "head.zero_()\nraise RuntimeError('broken edit')"),
             call("test", code=repair),
@@ -127,6 +116,7 @@ assert torch.equal(head, case.weight("lm_head.weight", "updated"))
             call("test", code=repair),
             call("finish", test=1),
         ],
+        rebuild=True,
     )
     assert [test["valid"] for test in record["tests"]] == [False, True, True, False]
     failed = gen.read(session / "protocol-001.json")["messages"][-2]

@@ -1,7 +1,6 @@
 """Use scripted decisions and real tiny targets to test the harness grading boundaries."""
 
 import json
-import platform
 from pathlib import Path
 
 import pytest
@@ -13,10 +12,9 @@ from quiblet.cases import digest, read_json, write_json
 from quiblet.harness_assessment import assess_attempt, require_case, validate_cohort
 from quiblet.learning.cases import prepare_panel
 from quiblet_fixtures.checkpoints import released_checkpoint, suite_data
+from quiblet_fixtures.markers import requires_seatbelt
 from quiblet_fixtures.screens import synthetic_screen
 from quiblet_fixtures.student import call
-
-workers = pytest.mark.skipif(platform.system() != "Darwin", reason="Production execution sandbox needs macOS")
 
 
 def _public(entry):
@@ -111,7 +109,7 @@ def test_mixed_cohort_rejects_repeated_weights_and_exposed_independent_questions
         validate_cohort([registered, candidate])
 
 
-@workers
+@requires_seatbelt
 def test_public_catalog_replays_without_independent_credit(tmp_path, monkeypatch, catalog):
     case = _public(catalog[0])
     session, record = _episode(tmp_path, monkeypatch, case, UNCHANGED)
@@ -128,7 +126,7 @@ def test_public_catalog_replays_without_independent_credit(tmp_path, monkeypatch
     assert "screen qualification" in invalid["reason"]
 
 
-@workers
+@requires_seatbelt
 def test_independent_repair_uses_development_rows_and_no_training_reward(tmp_path, monkeypatch):
     entry = training_plan(tmp_path)["cases"][0]
     panel = prepare_panel(
@@ -198,7 +196,7 @@ def healthy_case(tmp_path_factory):
     return case
 
 
-@workers
+@requires_seatbelt
 @pytest.mark.parametrize("source", [UNCHANGED, REPAIR, None], ids=["empty", "nonempty", "stop"])
 def test_healthy_control_requires_explicit_abstention(tmp_path, monkeypatch, source, healthy_case):
     case = healthy_case

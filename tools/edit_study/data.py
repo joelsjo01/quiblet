@@ -19,7 +19,7 @@ def lesson_actions(teacher):
     return actions
 
 
-def _check_script(record, teacher):
+def check_script(record, teacher):
     actions = lesson_actions(teacher)
     for i, (row, call, action) in enumerate(
         zip(record["turns"], record["generations"], actions, strict=True)
@@ -39,14 +39,14 @@ def _check_script(record, teacher):
             raise ValueError("Changed teacher or decision context")
 
 
-def _admit(job, result, record, model):
+def admit(job, result, record, model):
     grade = result["grade"]
     if not grade["success"]:
         return [], "independent_check_failed"
     # supervised() already audits the full session and independently re-scores
     # the grade. Do it once before reading any paths from the lesson.
     rows, _ = batches.supervised([result], model)
-    _check_script(record, job["teacher"])
+    check_script(record, job["teacher"])
     if grade["test"] != lesson_actions(job["teacher"])[-1]["test"]:
         raise ValueError("Submitted the wrong teaching snapshot")
     tests = record["tests"]
@@ -75,7 +75,7 @@ def _admit(job, result, record, model):
     return [r for r in rows if r["turn"] not in job["exclude"]], "admitted"
 
 
-def _balance(groups, *, discount_repeats=False):
+def balance(groups, *, discount_repeats=False):
     # Between equal-action averaging (large mass on closing tags of short
     # calls) and equal-token averaging (long scripts dominate a whole case).
     items = []
@@ -103,7 +103,7 @@ def _balance(groups, *, discount_repeats=False):
 def assemble(lessons, model):
     groups, review, choices = [], {}, set()
     for j, attempt, record in lessons:
-        rows, status = _admit(j, attempt, record, model)
+        rows, status = admit(j, attempt, record, model)
         review[j["case"]] = dict(
             status=status, assessment=attempt["grade_sha256"], turns=[r["turn"] for r in rows]
         )
@@ -114,7 +114,7 @@ def assemble(lessons, model):
                 choices.add("latest" if attempt["grade"]["test"] == count - 1 else "earlier")
     if len(groups) < 4 or choices != {"earlier", "latest"}:
         raise ValueError(f"Insufficient contrasting verified lessons: {review}")
-    items = _balance(groups)
+    items = balance(groups)
     return items, dict(
         cases=review,
         decisions=len(items),

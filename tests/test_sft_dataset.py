@@ -26,16 +26,13 @@ def test_release_binds_inputs_and_provenance(tmp_path, monkeypatch):
 
 
 def test_rebuild_refuses_drift_and_preserves_existing_file(tmp_path, monkeypatch):
-    from tools import lesson_pool
-
     path = tmp_path / "v1.json"
+    expected = dict(items=[1], audit={"early": True})
     monkeypatch.setattr(sft_dataset, "DATASET", path)
-    monkeypatch.setattr(lesson_pool, "build", lambda *, early: ([1], {"early": early}))
-    monkeypatch.setattr(sft_dataset, "_package", lambda items, audit: dict(items=items, audit=audit))
+    monkeypatch.setattr(sft_dataset, "_reconstruct", lambda: expected)
     with pytest.raises(ValueError, match="reviewed"):
         sft_dataset.rebuild()
     assert not path.exists()
-    expected = dict(items=[1], audit={"early": True})
     monkeypatch.setattr(sft_dataset, "RELEASE", fingerprint(expected))
     assert sft_dataset.rebuild() == expected
     path.write_text("{}")

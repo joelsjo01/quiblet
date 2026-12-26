@@ -4,7 +4,7 @@ import hashlib
 
 import pytest
 
-from tools import teaching_storage as store
+from tools.teaching import storage as store
 
 
 def test_untrusted_or_changed_patch_cannot_replace_another(tmp_path):

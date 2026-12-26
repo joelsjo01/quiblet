@@ -28,7 +28,7 @@ def model(path, *, layers=2):
 
 
 @pytest.fixture
-def catalog(tmp_path, monkeypatch):
+def census(tmp_path, monkeypatch):
     source, store = tmp_path / "source", tmp_path / "store"
     source.mkdir()
     (source / "grading.py").write_text(
@@ -111,48 +111,48 @@ def catalog(tmp_path, monkeypatch):
     )
 
 
-def test_census_reuses_only_complete_cohorts_and_restores_report(catalog, tmp_path, monkeypatch):
+def test_census_reuses_only_complete_cohorts_and_restores_report(census, tmp_path, monkeypatch):
     def interrupted(*args):
-        catalog.worker(*args)
-        if len(catalog.calls) == 2:
+        census.worker(*args)
+        if len(census.calls) == 2:
             raise screen.BudgetExpired
 
     monkeypatch.setattr(screen_engine, "worker", interrupted)
     with pytest.raises(screen.BudgetExpired):
-        catalog.run()
-    assert not list(catalog.store.glob("*/screen")) and not catalog.published
-    assert len(list((catalog.store / "cache").glob("*.json"))) == 1
-    monkeypatch.setattr(screen_engine, "worker", catalog.worker)
-    session = catalog.run()
-    assert len(catalog.calls) == 5 and catalog.calls[1] == catalog.calls[2]
-    assert catalog.published == [session]
+        census.run()
+    assert not list(census.store.glob("*/screen")) and not census.published
+    assert len(list((census.store / "cache").glob("*.json"))) == 1
+    monkeypatch.setattr(screen_engine, "worker", census.worker)
+    session = census.run()
+    assert len(census.calls) == 5 and census.calls[1] == census.calls[2]
+    assert census.published == [session]
     assert io.read(session / "manifest.json")["protocol"]["width"] == 24
     assert io.read(session / "status.json")["costs"]["fit"]["original"]["cached"]
     io.save(session / "report.json", {})
-    assert catalog.run() == session and len(catalog.calls) == 5
+    assert census.run() == session and len(census.calls) == 5
     assert io.read(session / "report.json")["tasks"]["test"]["losses"] == 10
-    other = catalog.run(overrides={"updated": Path(model(tmp_path / "other"))})
-    assert other != session and [r for r, _ in catalog.calls[5:]] == ["updated"] * 2
-    large = catalog.run(overrides={"updated": Path(model(tmp_path / "large", layers=10000))})
-    assert io.read(large / "manifest.json")["protocol"]["width"] == 6 and len(catalog.calls) == 11
+    other = census.run(overrides={"updated": Path(model(tmp_path / "other"))})
+    assert other != session and [r for r, _ in census.calls[5:]] == ["updated"] * 2
+    large = census.run(overrides={"updated": Path(model(tmp_path / "large", layers=10000))})
+    assert io.read(large / "manifest.json")["protocol"]["width"] == 6 and len(census.calls) == 11
 
 
 @pytest.mark.parametrize("filename", ["profile.json", "rendered-inputs.json", "original", "updated"])
-def test_warm_census_requires_unchanged_source_and_endpoint_files(catalog, filename):
-    session = catalog.run()
+def test_warm_census_requires_unchanged_source_and_endpoint_files(census, filename):
+    session = census.run()
     path = (
-        io.answerfile(session, filename, catalog.rows[0]) if filename in screen.ROLES else session / filename
+        io.answerfile(session, filename, census.rows[0]) if filename in screen.ROLES else session / filename
     )
     io.save(path, {"answer": "changed"})
     with pytest.raises((KeyError, ValueError)):
-        catalog.run()
-    assert catalog.published == [session]
+        census.run()
+    assert census.published == [session]
 
 
-def test_filtered_patch_reuses_full_split_without_exposing_other_rows(catalog, tmp_path):
-    session = catalog.run()
+def test_filtered_patch_reuses_full_split_without_exposing_other_rows(census, tmp_path):
+    session = census.run()
     manifest = io.read(session / "manifest.json")
-    groups = screen_protocol.cohorts(manifest, catalog.rows)
+    groups = screen_protocol.cohorts(manifest, census.rows)
     patch = tmp_path / "patch.safetensors"
     save_file({"w": np.ones((1,), dtype=np.float16)}, patch)
     cache = tmp_path / "cache"
@@ -168,7 +168,7 @@ def test_filtered_patch_reuses_full_split_without_exposing_other_rows(catalog, t
     assert measure(fit[:1]) == len(fit)
     assert measure(fit) == 0
     assert measure(verify + fit) == len(verify)
-    assert catalog.calls[4:] == [("repaired", fit), ("repaired", verify)]
+    assert census.calls[4:] == [("repaired", fit), ("repaired", verify)]
     path = next(cache.glob("*/*/fit.json"))
     record = io.read(path)
     record["answers"][fit[0]]["grade"]["correct"] = False
@@ -177,26 +177,26 @@ def test_filtered_patch_reuses_full_split_without_exposing_other_rows(catalog, t
         measure(fit)
 
 
-def test_separate_panel_has_no_publication_and_no_shared_endpoint_cache(catalog):
-    profile = catalog.profile
+def test_separate_panel_has_no_publication_and_no_shared_endpoint_cache(census):
+    profile = census.profile
     del profile["discovery"]
-    io.save(catalog.source / "profile.json", profile)
+    io.save(census.source / "profile.json", profile)
     with pytest.raises(ValueError, match="discovery"):
-        catalog.run()
+        census.run()
     profile["learning_split"] = "train"
-    io.save(catalog.source / "profile.json", profile)
-    session = catalog.run()
-    assert not catalog.published and not (session / "report.json").exists()
-    assert not (catalog.store / "cache").exists()
+    io.save(census.source / "profile.json", profile)
+    session = census.run()
+    assert not census.published and not (session / "report.json").exists()
+    assert not (census.store / "cache").exists()
     assert len(list((session.parent / "cache").glob("*.json"))) == 4
 
 
 @pytest.mark.parametrize("required", [False, True])
-def test_stop_rule_applies_to_census_candidate_and_reserved_grades(catalog, tmp_path, monkeypatch, required):
-    profile = catalog.profile
+def test_stop_rule_applies_to_census_candidate_and_reserved_grades(census, tmp_path, monkeypatch, required):
+    profile = census.profile
     profile["packs"]["all"].update(require_stop=required, max_tokens=2)
-    io.save(catalog.source / "profile.json", profile)
-    (catalog.source / "grading.py").write_text(
+    io.save(census.source / "profile.json", profile)
+    (census.source / "grading.py").write_text(
         "import sys, json\n"
         "for line in sys.stdin:\n"
         "    req = json.loads(line)\n"
@@ -221,12 +221,12 @@ def test_stop_rule_applies_to_census_candidate_and_reserved_grades(catalog, tmp_
             )
 
     monkeypatch.setattr(screen_engine, "worker", worker)
-    session = catalog.run()
-    assert catalog.run() == session
+    session = census.run()
+    assert census.run() == session
     patch = tmp_path / "patch.safetensors"
     save_file({"w": np.ones((1,), dtype=np.float16)}, patch)
     cache = tmp_path / "cache"
-    ids = [r["id"] for r in catalog.rows if r["split"] == "development"]
+    ids = [r["id"] for r in census.rows if r["split"] == "development"]
     for role in screen.ROLES:
         for key, record in io.observed(session, role).items():
             assert record["grade"]["correct"] is (not required or int(key) % 2 == 1)
@@ -252,11 +252,11 @@ def test_stop_rule_applies_to_census_candidate_and_reserved_grades(catalog, tmp_
             screen_selection.measure_selection(session, patch, ids, cache)
 
 
-def test_stop_rule_rejects_previously_credited_capped_endpoint(catalog):
-    catalog.profile["packs"]["all"]["require_stop"] = True
-    io.save(catalog.source / "profile.json", catalog.profile)
-    session = catalog.run()
-    path = io.answerfile(session, "original", catalog.rows[0])
+def test_stop_rule_rejects_previously_credited_capped_endpoint(census):
+    census.profile["packs"]["all"]["require_stop"] = True
+    io.save(census.source / "profile.json", census.profile)
+    session = census.run()
+    path = io.answerfile(session, "original", census.rows[0])
     record = io.read(path)
     assert record["grade"]["correct"]
     io.save(path, {**record, "finish": "length", "tokens": [1] * 64})
@@ -267,62 +267,62 @@ def test_stop_rule_rejects_previously_credited_capped_endpoint(catalog):
     status = io.read(session / "status.json")
     io.save(session / "status.json", {**status, "manifest_sha256": io.digest(session / "manifest.json")})
     with pytest.raises(ValueError, match="truncated"):
-        catalog.run()
+        census.run()
     with pytest.raises(ValueError, match="truncated"):
         screen_selection._frozen_inputs(session)
 
 
-def test_stop_rule_rejects_nonboolean_flags_and_continuous_grades(catalog):
-    catalog.profile["packs"]["all"]["require_stop"] = 1
-    io.save(catalog.source / "profile.json", catalog.profile)
+def test_stop_rule_rejects_nonboolean_flags_and_continuous_grades(census):
+    census.profile["packs"]["all"]["require_stop"] = 1
+    io.save(census.source / "profile.json", census.profile)
     with pytest.raises(ValueError, match="boolean"):
-        catalog.run()
-    assert not catalog.calls
+        census.run()
+    assert not census.calls
     with pytest.raises(ValueError, match="binary"):
         screen.check_completion(
             {"pack": "x", "grade": {"score": 1.0}, "finish": "stop"}, {"x": {"require_stop": True}}
         )
 
 
-def test_reject_bad_public_catalog_before_generation(catalog):
-    catalog.rows[:] = catalog.rows[:-2]
+def test_reject_bad_public_catalog_before_generation(census):
+    census.rows[:] = census.rows[:-2]
     with pytest.raises(ValueError, match="reserved"):
-        catalog.run()
-    assert not catalog.calls
+        census.run()
+    assert not census.calls
 
 
-def test_endpoint_cache_cannot_replay_edited_record(catalog):
-    catalog.run()
-    for path in (catalog.store / "cache").glob("*.json"):
+def test_endpoint_cache_cannot_replay_edited_record(census):
+    census.run()
+    for path in (census.store / "cache").glob("*.json"):
         entry = io.read(path)
         entry["answers"][0]["answer"] = "corrupted"
         io.save(path, entry)
     with pytest.raises(ValueError, match="Cached cohort"):
-        catalog.run(overrides={"updated": Path(catalog.profile["models"]["original"])})
+        census.run(overrides={"updated": Path(census.profile["models"]["original"])})
 
 
-def test_foreign_endpoint_never_admitted_on_resume_or_patch(catalog):
-    session = catalog.run()
+def test_foreign_endpoint_never_admitted_on_resume_or_patch(census):
+    session = census.run()
     (session / "updated" / "unregistered.json").write_text("do not parse this file")
     with pytest.raises(ValueError, match="endpoint files"):
-        catalog.run()
+        census.run()
     with pytest.raises(ValueError, match="endpoint files"):
         screen_selection._frozen_inputs(session)
 
 
-def test_child_checks_schedule_after_queueing(catalog, tmp_path):
-    session = catalog.run()
+def test_child_checks_schedule_after_queueing(census, tmp_path):
+    session = census.run()
     manifest = io.read(session / "manifest.json")
-    fit = screen_protocol.cohorts(manifest, catalog.rows)["fit"]
+    fit = screen_protocol.cohorts(manifest, census.rows)["fit"]
     manifest["protocol"]["engine_sha256"] = "0" * 64
     io.save(session / "manifest.json", manifest)
     with pytest.raises(ValueError, match="worker launch"):
         screen_selection._generate(session, tmp_path, fit)
-    assert len(catalog.calls) == 4
+    assert len(census.calls) == 4
 
 
-def test_reject_same_prompt_in_two_families_before_generation(catalog):
-    catalog.rows[-1]["tokens"] = catalog.rows[0]["tokens"]
+def test_reject_same_prompt_in_two_families_before_generation(census):
+    census.rows[-1]["tokens"] = census.rows[0]["tokens"]
     with pytest.raises(ValueError, match="question family"):
-        catalog.run()
-    assert catalog.calls == []
+        census.run()
+    assert census.calls == []

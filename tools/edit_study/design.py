@@ -4,13 +4,13 @@ import re
 from pathlib import Path
 
 from quiblet import investigator as gen
+from quiblet.cases import verified_json
 from quiblet.learning import validate_sampling
 from quiblet.learning.teacher import make_teacher
 from quiblet.supervision import fingerprint
 from quiblet.team_investigator import ROOT, validate_config
 from quiblet.workspace_tools import team_tools
 from tools.edit_study import inputs, lessons, optimizer, workspace_results
-from tools.paired_sft import pilot
 
 ARMS = ("base", *optimizer.ARMS)
 SECONDS = 10_800
@@ -29,11 +29,7 @@ def output(name):
 
 
 def sources():
-    return {
-        str(path.relative_to(ROOT)): gen.sha(path)
-        for folder in (Path(__file__).parent, Path(pilot.__file__).parent)
-        for path in sorted(folder.glob("*.py"))
-    }
+    return {str(path.relative_to(ROOT)): gen.sha(path) for path in sorted(Path(__file__).parent.glob("*.py"))}
 
 
 def config(original):
@@ -112,12 +108,14 @@ def workspaces(cfg):
     return variants
 
 
-def workspace_plan():
-    code = sources()
-    original = inputs.inputs()
-    variants = workspaces(config(original["config"]))
+def settings(original):
+    return dict(original["settings"], epochs=optimizer.SETTINGS["epochs"], sft_lr=optimizer.SETTINGS["lr"])
+
+
+def query_policy(original):
+    """Use the same verified checkpoint for workspace comparisons and student prefixes."""
     folder = output("20261224") / "jobs/fit/update"
-    fit = inputs._read(folder / "fit.json", QUERY_FIT)
+    fit = verified_json(folder / "fit.json", QUERY_FIT)
     policy = fit["policies"]["query"]
     if (
         fit["versions"] != original["provenance"]["worker_versions"]
@@ -126,6 +124,14 @@ def workspace_plan():
         raise ValueError("Expected the original query adapter and worker versions")
     dims = gen.read(Path(original["model"]) / "config.json")["text_config"]
     optimizer._verify_adapter(folder, "query", policy, original["base"]["base"], dims)
+    return policy
+
+
+def workspace_plan():
+    code = sources()
+    original = inputs.inputs()
+    variants = workspaces(config(original["config"]))
+    policy = query_policy(original)
     if code != sources() or tuple(variants) != workspace_results.ARMS:
         raise ValueError("Workspace comparison changed during preflight")
     return dict(
@@ -173,9 +179,7 @@ def preflight():
         config=cfg,
         model=original["model"],
         base=original["base"],
-        settings=dict(
-            original["settings"], epochs=optimizer.SETTINGS["epochs"], sft_lr=optimizer.SETTINGS["lr"]
-        ),
+        settings=settings(original),
         cases=dict(version=1, cases=list(train.values()) + list(targets.values())),
         jobs=queue,
         controls=original["controls"],

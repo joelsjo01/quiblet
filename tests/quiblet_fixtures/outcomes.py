@@ -20,9 +20,9 @@ def grades(recovered=24, gains_kept=24, stable_losses=0):
     ]
 
 
-def rules():
+def rules(*, guard="guard"):
     contract = suite_data()["contract"]
-    contract["behaviors"]["guard"] = {
+    contract["behaviors"][guard] = {
         **contract["behaviors"]["regression"],
         "role": "guard",
         "min_recovery": 0.0,

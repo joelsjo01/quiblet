@@ -1,7 +1,6 @@
 """Public catalog qualification with staged tiny models and scripted grade records."""
 
 import json
-import platform
 from pathlib import Path
 
 import pytest
@@ -14,6 +13,7 @@ from quiblet.learning.cases import require_screen_qualification
 from quiblet.learning.comparison import compare_controls
 from quiblet.learning.rollout import Episode
 from quiblet.supervision import ControlledInterrupt, ExecutionControl
+from quiblet_fixtures.markers import requires_seatbelt
 from quiblet_fixtures.student import call
 
 
@@ -272,7 +272,7 @@ def test_catalog_protection_across_cases_and_formats(tmp_path, catalog, monkeypa
         cases.validate_plan(plan)
 
 
-@pytest.mark.skipif(platform.system() != "Darwin", reason="Production execution sandbox needs macOS")
+@requires_seatbelt
 def test_registered_catalog_episode_launch_test_finish_replay_and_grade(tmp_path, catalog, monkeypatch):
     entry = catalog[0]
     session, record = scripted_episode(

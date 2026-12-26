@@ -1,6 +1,5 @@
 """Verify percentages against direct paired counts and an actual generative repair."""
 
-import platform
 from functools import partial
 from pathlib import Path
 
@@ -12,6 +11,7 @@ from quiblet import investigator, overnight, team_investigator
 from quiblet.cases import read_json, write_json
 from quiblet.learning.assessment import assess_attempt, score_outcomes
 from quiblet.learning.cases import get_case
+from quiblet_fixtures.markers import requires_seatbelt
 from quiblet_fixtures.outcomes import grades, rules
 from quiblet_fixtures.student import call, generate
 
@@ -205,7 +205,7 @@ def test_benchmark_rejection_is_correctable_but_worker_outage_invalidates_attemp
     assert "Public benchmark worker" in invalid["reason"] and not invalid["eligible_for_rl"]
 
 
-@pytest.mark.skipif(platform.system() != "Darwin", reason="Production execution sandbox needs macOS")
+@requires_seatbelt
 def test_real_private_grade_and_session_integrity(tmp_path, monkeypatch):
     session, case, record = run_fixture(
         tmp_path,

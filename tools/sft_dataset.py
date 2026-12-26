@@ -1,16 +1,21 @@
 """Verify or reproduce the private Quiblet SFT dataset. No teacher or optimizer runs."""
 
 import argparse
+import io
+import subprocess
+import sys
+import tarfile
+import tempfile
 from pathlib import Path
 
-from quiblet import investigator as gen
-from quiblet.cases import atomic_json
+from quiblet.cases import atomic_json, read_json
 from quiblet.supervision import fingerprint
 
 ROOT = Path(__file__).resolve().parents[1]
 DATASET = ROOT / "data/generated/quiblet-sft-v1.json"
-# Pin the complete package, including every prompt, label, weight and source mapping.
+# Pin every prompt, label, weight and source mapping, separately from the reconstruction code.
 RELEASE = "fe67a9a0f77e2419ea18677555ede80b24b1480e9c1af59c95404ff91fd74a81"
+COLLECTION = "7bf84bb44a036d00967cbb11d7ff75166422a9b1"
 
 
 def _check(dataset):
@@ -21,84 +26,37 @@ def _check(dataset):
 
 def load(path=DATASET):
     """Load independently of the collection directories. Only items go to the optimizer."""
-    return _check(gen.read(path))
+    return _check(read_json(path))
 
 
-def _package(items, audit):
-    """Keep provenance outside the optimizer rows, with no independent questions or answers."""
-    from tools import repair_followup
-
-    original = repair_followup.parent_study().plan
-    sources, demonstrations = {}, {}
-    jobs = {row["job"] for row in audit["weights"]}
-    if fingerprint(items) != audit["items_sha256"]:
-        raise ValueError("Audited training items changed")
-    for name in audit["sources"]:
-        root = ROOT / "artifacts" / name
-        reg = gen.read(root / "registration.json")
-        results = gen.read(root / "study.json")["results"]
-        sources[name] = dict(
-            registration=gen.sha(root / "registration.json"),
-            study=gen.sha(root / "study.json"),
+def _reconstruct():
+    """Run the registered sources in a separate interpreter without switching the checkout."""
+    try:
+        archive = subprocess.check_output(
+            [
+                "git",
+                "--no-replace-objects",
+                "archive",
+                "--format=tar",
+                COLLECTION,
+                "quiblet",
+                "tools",
+                "configs",
+            ],
+            cwd=ROOT,
         )
-        for job in reg["plan"]["jobs"]:
-            key = job["id"]
-            if key not in jobs:
-                continue
-            result = results[key]
-            grade = result["grade"]
-            if key in demonstrations or grade["split"] != "train" or not grade["assisted"]:
-                raise ValueError("Expected distinct teacher demonstrations from training cases")
-            demonstrations[key] = dict(
-                source=name,
-                seed=job["seed"],
-                case=job["case"],
-                scenario=job["scenario"],
-                student_prefix=job.get("prefix") or (job.get("origin") or {}).get("job"),
-                start_turn=grade["start_turn"],
-                assessment=result["grade_sha256"],
-                selected_patch=grade.get("patch_sha256"),
-            )
-    targets = {}
-    for c in original["cases"]["cases"]:
-        if not audit["cases"][c["id"]]["decisions"]:
-            continue
-        bundle = Path(c["directory"]) / "bundle/case.json"
-        targets[c["id"]] = dict(
-            **{k: c[k] for k in ("kind", "lineage", "family", "mechanism", "panel_sha256")},
-            case_sha256=fingerprint(c),
-            public_files=gen.read(bundle)["files"],
-        )
-    for row, index in zip(items, audit["weights"], strict=True):
-        demo = demonstrations[index["job"]]
-        if (
-            row["case"] != targets[demo["case"]]["case_sha256"]
-            or row["assessment"] != demo["assessment"]
-            or row["turn"] != index["turn"]
-            or row["turn"] < demo["start_turn"]
-            or row["weight"] != index["weight"]
-        ):
-            raise ValueError("Decision does not match its teacher and training case")
-    return dict(
-        version=1,
-        split="train",
-        mode="sft",
-        investigator=gen.read(Path(original["model"]) / "quiblet-manifest.json"),
-        student_sha256=original["student"]["sha256"],
-        collection_config=original["config"],
-        training_cases=targets,
-        sources=sources,
-        demonstrations=demonstrations,
-        audit=audit,
-        items=items,
-    )
+    except (FileNotFoundError, subprocess.CalledProcessError) as error:
+        raise RuntimeError(f"Rebuilding requires Git and collection commit {COLLECTION}") from error
+    with tempfile.TemporaryDirectory() as work:
+        with tarfile.open(fileobj=io.BytesIO(archive)) as files:
+            files.extractall(work, filter="data")
+        subprocess.run([sys.executable, "-IB", str(ROOT / "tools/_rebuild_sft.py")], cwd=work, check=True)
+        return read_json(Path(work) / DATASET.relative_to(ROOT))
 
 
 def rebuild():
-    """Recreate v1 from the six collections without replacing a file already on disk."""
-    from tools.lesson_pool import build
-
-    dataset = _check(_package(*build(early=True)))
+    """Verify all six collections before publishing a missing file. Never replace a release."""
+    dataset = _check(_reconstruct())
     DATASET.parent.mkdir(parents=True, exist_ok=True)
     if not DATASET.exists():
         atomic_json(DATASET, dataset, replace=False)

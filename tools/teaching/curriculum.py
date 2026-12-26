@@ -4,11 +4,11 @@ from quiblet.learning.teacher import make_teacher
 from quiblet.supervision import fingerprint
 from quiblet.team_investigator import ROOT
 from quiblet.workspace_tools import team_tools
-from tools import teaching_edits, teaching_transfer
-from tools.edit_study import collection, data, design, programs
-from tools.teaching_histories import history
+from tools.edit_study import data, design
+from tools.teaching import admission, edits, programs, transfer
+from tools.teaching.histories import history
 
-EDITS = {**programs.PROGRAMS, **teaching_edits.PROGRAMS, **teaching_transfer.PROGRAMS}
+EDITS = {**programs.PROGRAMS, **edits.PROGRAMS, **transfer.PROGRAMS}
 
 # Additional *training* panels qualified for investigation. None of their old
 # candidate submissions qualified as demonstrations. Keep all original rules.
@@ -102,7 +102,7 @@ def script(
     else:
         finish = dict(action="finish", test=chosen)
         if gains:
-            finish["reason"] = collection.retention_reason(*gains)
+            finish["reason"] = admission.retention_reason(*gains)
         actions.append(finish)
     labels.append(len(actions) - 1)
     if chosen is not None and len(actions) < design.TURNS:

@@ -4,7 +4,7 @@
 
 ## Verified repairs
 
-Of **21 candidates** in the [collection study](04-training-research.md#choosing-among-21-training-candidates), **14** produced a pair of verified lessons. Each pair teaches the same successful actions from two starting points. The [selection procedure](../tools/diversity_portfolio.py) chose **12** to balance target lineages, behavior and repair methods.
+Of **21 candidates** in the [collection study](04-training-research.md#choosing-among-21-training-candidates), **14** produced a pair of verified lessons. Each pair teaches the same successful actions from two starting points. The [selection procedure](https://github.com/joelsjo01/quiblet/blob/7bf84bb44a036d00967cbb11d7ff75166422a9b1/tools/diversity_portfolio.py) chose **12** to balance target lineages, behavior and repair methods.
 
 The tables report **scripted repairs on independent questions**. Public questions guided the choice of program. For each case, the public set and separate scoring set each contain the number of questions shown, excluding unused reserves. Only the public set enters the investigator’s workspace.
 

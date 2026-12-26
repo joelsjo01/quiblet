@@ -81,10 +81,37 @@ def validate(job):
             raise ValueError("Labels must fit the vocabulary and unquantized context")
 
 
+def _regular(path):
+    if path.is_symlink() or not path.is_file() or path.stat().st_nlink != 1:
+        raise ValueError(f"Expected an independent update file at {path}")
+    return path
+
+
+def _load(path, shapes, types=None):
+    """Authenticate and validate each training tensor on the host without importing MLX."""
+    import numpy as np
+    from safetensors import safe_open
+
+    types = types or {}
+    with safe_open(_regular(path), framework="numpy") as f:
+        if (f.metadata() or {}).get("base_sha256") != gen.BONSAI_FILES["model.safetensors"]:
+            raise ValueError(f"Training tensors belong to another base at {path}")
+        if set(f.keys()) != shapes.keys():
+            raise ValueError(f"Unexpected tensors at {path}")
+        tensors = {key: f.get_tensor(key) for key in shapes}
+    for key, shape in shapes.items():
+        value = tensors[key]
+        if (
+            value.shape != shape
+            or value.dtype not in types.get(key, (np.float32,))
+            or not np.isfinite(value).all()
+        ):
+            raise ValueError(f"Invalid {key} tensor at {path}")
+    return tensors
+
+
 def _verify_features(folder, job, dims, receipts):
     import numpy as np
-
-    from tools.paired_sft.checkpoint import _load, _regular
 
     size = dims["hidden_size"]
     total = 0
@@ -125,8 +152,6 @@ def _verify_features(folder, job, dims, receipts):
 
 
 def _verify_adapter(folder, name, policy, base, dims):
-    from tools.paired_sft.checkpoint import _load, _regular
-
     file = _regular(folder / f"{name}.safetensors")
     spec = ARMS[name]
     expected = dict(base=base, **spec, adapter=str(file), sha256=gen.sha(file))
@@ -150,8 +175,6 @@ def _verify_adapter(folder, name, policy, base, dims):
 
 def verify(path, result, job):
     """Validate fresh and resumed fits using only saved files and the host runtime."""
-    from tools.paired_sft.checkpoint import _regular
-
     folder = path.parent
     validate(job)
     if (
