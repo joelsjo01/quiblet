@@ -69,6 +69,8 @@ By default the control compares the updated checkpoint with itself. Supply `--he
 
 ## Investigate a healthy update from the beginning
 
+This historical control tests the general investigation launcher. The guided repair collection excludes healthy targets. Its optional stop decision concerns a confirmed regression with no acceptable tested repair.
+
 Use `--standalone-healthy` to give Bonsai its own fresh investigation of a changed checkpoint expected to preserve useful behavior. Supply a suite with the same four independent splits. Use only `guard` roles and give every behavior a positive `min_updated_accuracy`. Both checkpoints must clear that accuracy floor and satisfy the declared preservation criteria on qualification. The final checker repeats these measurements on unseen questions and requires an explicitly submitted empty patch. Stopping without submitting leaves the trial incomplete.
 
 Supply `--blind-start` for every trial in a blind comparison. Bonsai can run its own public measurements in either mode.

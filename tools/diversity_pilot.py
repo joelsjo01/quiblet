@@ -18,6 +18,12 @@ GRADER = digest(content_grade.__file__)
 
 
 def source(slug, kind):
+    if slug in ("voice-native", "voice-position"):
+        from tools import transfer_cases
+
+        if kind != transfer_cases.KINDS[slug]:
+            raise ValueError("Incorrect checkpoint provenance")
+        return transfer_cases, transfer_cases
     if kind == "natural":
         from tools import diverse_sources, diverse_tasks
 

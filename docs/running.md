@@ -69,6 +69,30 @@ Read `artifacts/readme-study/jobs/fit/update/checkpoint.json` for the adapter, o
 
 For a bounded two-attempt RL trial, add `--pair` when creating the fixture and choose new directories throughout. This calibration permits a single informative case. Equal rewards skip the update. The [study guide](04-training-research.md#operating-the-local-study) describes real training registries, matched attempts, reference policies and supervised controls.
 
+## Verify the supervised dataset
+
+The private [v1 dataset](../data/generated/quiblet-sft-v1.json) contains [292 supervised decisions](04-training-research.md#repair-coverage-and-decision-quality). It stays outside Git. Verify a local copy with `.venv/bin/python -B -m tools.sft_dataset`. This checks the entire package against the fingerprint in [the loader](../tools/sft_dataset.py). The original collection folders and model weights are unnecessary for this check.
+
+Use `tools.sft_dataset.load()["items"]` for the optimizer. Keep the sequence order, native token IDs, loss masks and weights unchanged. The other fields identify the investigator, collection settings, cases, demonstrations and audit trail. The original tool histories may include local paths. Review privacy and licenses before sharing.
+
+On the original machine, `.venv/bin/python -B -m tools.sft_dataset --rebuild` reconstructs admission and weighting from six registered collections. It checks the resulting fingerprint and writes only a missing v1 file. Keep original evidence, case bundles, model cache and registered sources for this operation. Neither command starts an optimizer.
+
+## Collect supervised decisions
+
+The [fresh collection](04-training-research.md#rebuilding-the-teaching-set-from-scratch) runs locally on the original machine. It requires the pinned case registries including the additional list-order case, public bundles, independent panels, pilot, model cache and saved query adapter. The collector runs scripted interventions, captures new student histories and independently checks submissions. Earlier teaching runs are unnecessary. No training or API access occurs.
+
+```sh
+.venv/bin/python -B -m tools.teaching --name curriculum-3 --check
+caffeinate -i .venv/bin/python -Bu -m tools.teaching --name curriculum-3
+.venv/bin/python -B -m tools.edit_study status --name curriculum-3
+```
+
+Use the status command in another terminal. Keep the registered sources unchanged while collecting. Create `artifacts/edit-study-curriculum-3/PAUSE` for a controlled pause. Once paused, remove only that marker and repeat the same collection command. A new registration needs a fresh output name.
+
+The last investigation is followed by a full audit. Wait for `report.json` in the collection directory. Check `mixture.json` for rejected trajectories, admitted turns, methods, gaps and the digest of `decisions.json`. The latter contains native prompt tokens, labelled responses, masks, weights and evidence identifiers. Keep the registration and original job records for verification. Review the gaps, case and method weights, family and program shortcuts and the distinct successful patches before training. The worker reserves 24 GiB of free space before each job. On macOS, verified byte-identical patches can share disk blocks after execution.
+
+For the December collection, `PYTHONPATH=. .venv/bin/python -B artifacts/teaching-analysis-20261225/coverage.py` checks the completed report against the registration, study and decisions. It shows which methods succeeded on more than one backbone family and which targets with missing answer values contributed repairs. Pass `--first-pair` to verify only the opening comparison after both trials commit. The script reads local analysis files and leaves the collection unchanged.
+
 ## Compare supervised adapters
 
 The [edit study](04-training-research.md#learning-to-test-and-submit-a-weight-edit) compares frozen Bonsai, a feed-forward adapter and an equally sized adapter that also trains attention queries. It requires the [original local case registry](models.md#supervised-pilot), model cache, independent panels and measured controls. A fresh clone can use the [tiny case](#train-on-the-tiny-case) instead.

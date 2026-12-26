@@ -4,7 +4,7 @@ Train a small pretrained language model to design experiments, diagnose learned 
 
 ## What counts as success
 
-- A real update must demonstrate both a meaningful gain to preserve and a regression to recover. Include healthy cases and reward a justified decision to leave their weights unchanged.
+- Teach repair only on updates with both a meaningful gain to preserve and a demonstrated regression to recover. Healthy-target detection is outside the task. If the experiment budget is exhausted and all tested repairs are inadequate, record a decision to submit nothing separately. It earns no repair credit.
 - Choose thresholds, related-question groups, model lineages and independent splits before testing. Limit exploratory feedback to public examples. Freeze the strategy and patch before independent checking.
 - Measure gains retained, regressions recovered, previously correct answers lost and whether the run finished. Record compute and elapsed time for preparation, inference, failed experiments, checking and training.
 - Compare against leaving the update alone, rollback and development-selected weight blends. Compare frozen, supervised and RL-trained investigators with equivalent information and budgets. Report guided repair and blind discovery separately.

@@ -1,6 +1,6 @@
 # Next experiment
 
-Expand supervised learning in the [revised guided workspace](04-training-research.md#revising-the-guided-workspace). Teach the transition from inspection to a measured edit and distinguish gains available from gains kept. Compare with the saved attention-query + feed-forward checkpoint and frozen Bonsai under the same interface and budgets. No investigator has qualified for a development comparison.
+Use [supervised dataset v1](running.md#verify-the-supervised-dataset) for the next local SFT comparison. Its [292 decisions](04-training-research.md#repair-coverage-and-decision-quality) cover 15 training targets. Review the adapter design and training budget before fitting. Compare with the saved attention-query + feed-forward checkpoint and frozen Bonsai under the same interface and budgets. Keep Search 360M available for future work on preserving arithmetic answers unique to the update.
 
 **Teach a change of approach.** In the adapter comparison both query-adapter routing submissions erased every new gain. In the workspace comparison six blends in one routing attempt still failed to preserve the learned behavior. Use verified examples of trying a different edit, selecting a safer earlier version and declining a harmful submission. A justified stop needs its own assessment. Keep repair credit tied to independent success. Compare with simple blends and keep separate cases for the next comparison.
 

@@ -6,7 +6,7 @@ These are the findings from the development runs that shaped the current product
 
 On a RoBERTa update, a numerical method that protected the classification margins of previously correct examples recovered 3 of 37 regressions, corrected two additional errors and kept all 1,380 previously correct answers. On another update it chose to leave the weights alone. On Waterbirds, a different candidate corrected 149 errors and introduced 12. A better total score can hide real damage.
 
-This narrowed the research question. A useful investigator should find a better repair, choose a valuable experiment or recognize when to leave healthy weights alone. Picking from a fixed menu of patches was too narrow to test that ability. The current investigator gets Python, the actual weights and room to invent a method. Weight blending, full rollback and leaving the update alone provide conventional comparisons.
+This narrowed the research question. A useful investigator should find a better repair, choose a valuable experiment or decline to submit a harmful edit. Picking from a fixed menu of patches was too narrow to test that ability. The current investigator gets Python, the actual weights and room to invent a method. Weight blending, full rollback and leaving the update alone provide conventional comparisons.
 
 ## One investigator and a persistent workspace
 

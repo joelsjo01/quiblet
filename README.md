@@ -32,7 +32,7 @@ flowchart LR
 
 1. **Build a case.** [Qualify the update](docs/cases.md) on separate examples. It must show a gain worth keeping and a regression worth repairing. Define acceptable side effects before the investigation.
 2. **Investigate.** Bonsai reads public answers, inspects weights and writes Python edits. A formal `test` runs the program on a fresh copy of the updated model and measures the patch on both public splits.
-3. **Verify.** With `finish`, Bonsai submits the exact version saved by a test. The [checker](quiblet/learning/assessment.py) rebuilds the patch and checks the target against private examples. On a healthy control, an explicit empty patch keeps the weights unchanged. Stopping without submitting is a separate outcome.
+3. **Verify.** With `finish`, Bonsai submits the exact version saved by a test. The [checker](quiblet/learning/assessment.py) rebuilds the patch and checks the target against private examples. If every tested repair is inadequate, Bonsai can stop without submitting. This earns no repair credit.
 
 ### Why the workspace matters
 
@@ -64,7 +64,9 @@ A separate supervised comparison reuses successful actions from the same attempt
 
 ## Models and data
 
-Of 21 candidate cases, 14 produced verified repairs. The first supervised pilot used **12 checkpoint pairs** across four model families. Each has a demonstration and a correction. The two training sets each contain **74 teacher decisions** and **11,903 labeled tokens**.
+The [supervised dataset](docs/04-training-research.md#repair-coverage-and-decision-quality) contains **292 decisions** and **51,230 labeled tokens** from 15 targets. It covers 41 verified repairs, choosing between alternatives and declining a submission after six inadequate attempts. [Verify the private dataset locally](docs/running.md#verify-the-supervised-dataset).
+
+The table below describes the earlier pilot. Of 21 candidate cases, 14 produced verified repairs. The pilot used **12 checkpoint pairs** across four model families. Each has a demonstration and a correction. The two training sets each contain **74 teacher decisions** and **11,903 labeled tokens**.
 
 | Role | Starting model | Updated targets |
 | --- | --- | --- |
